@@ -204,6 +204,93 @@ def draw_keycap_pill(canvas: np.ndarray, keys: list[str], cx: int, cy: int, alph
     blit_rgba_center(canvas, np.array(img, dtype=np.uint8), cx, cy, alpha=alpha)
 
 
+def make_lifted_card(img_path: Path, box: tuple[int, int, int, int], target_w: int, border_rgba: tuple[int, int, int, int], radius: int = 16) -> np.ndarray:
+    """Crop a real 2x HiDPI Tote pane into a lifted rounded card with crisp hairline border and soft drop shadow."""
+    x0, y0, x1, y1 = box
+    crop = Image.open(img_path).convert('RGB').crop((x0, y0, x1, y1))
+    tw = target_w
+    th = int(round(crop.height * (tw / crop.width)))
+    crop = crop.resize((tw, th), Image.Resampling.LANCZOS)
+    pad = 28
+    canvas = Image.new('RGBA', (tw + pad * 2, th + pad * 2), (0, 0, 0, 0))
+    # Soft ambient drop shadow
+    shadow = Image.new('RGBA', (tw + pad * 2, th + pad * 2), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow)
+    sd.rounded_rectangle([pad, pad + 8, pad + tw, pad + th + 8], radius=radius, fill=(0, 0, 0, 125))
+    shadow_arr = np.array(shadow, dtype=np.uint8)
+    shadow_arr = cv2.GaussianBlur(shadow_arr, (0, 0), 12)
+    canvas = Image.alpha_composite(canvas, Image.fromarray(shadow_arr))
+    # Rounded card mask
+    mask = Image.new('L', (tw, th), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, tw - 1, th - 1], radius=radius, fill=255)
+    canvas.paste(crop.convert('RGBA'), (pad, pad), mask)
+    ImageDraw.Draw(canvas).rounded_rectangle([pad, pad, pad + tw - 1, pad + th - 1], radius=radius, outline=border_rgba, width=2)
+    return np.array(canvas, dtype=np.uint8)
+
+
+def draw_dashed_curve(canvas: np.ndarray, p0: tuple[float, float], pc: tuple[float, float], p1: tuple[float, float],
+                      progress: float, color_rgb: tuple[int, int, int] = (76, 154, 124), alpha: float = 1.0) -> None:
+    """Draw an animated dashed quadratic bezier drafting curve with triangular arrowhead."""
+    if progress <= 0.02 or alpha <= 0.01:
+        return
+    overlay = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay)
+    steps = 72
+    pts = []
+    for s in range(steps + 1):
+        t = (s / steps) * progress
+        x = (1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * pc[0] + t ** 2 * p1[0]
+        y = (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * pc[1] + t ** 2 * p1[1]
+        pts.append((x, y))
+    rgba = (*color_rgb, int(255 * alpha))
+    for k in range(0, len(pts) - 2, 4):
+        d.line(pts[k:min(len(pts), k + 3)], fill=rgba, width=3)
+    if progress > 0.12 and len(pts) >= 3:
+        ex, ey = pts[-1]
+        px, py = pts[-3]
+        ang = math.atan2(ey - py, ex - px)
+        ah = 11.0
+        left = (ex - ah * math.cos(ang - 0.52), ey - ah * math.sin(ang - 0.52))
+        right = (ex - ah * math.cos(ang + 0.52), ey - ah * math.sin(ang + 0.52))
+        d.polygon([(ex + 2 * math.cos(ang), ey + 2 * math.sin(ang)), left, right], fill=rgba)
+    arr = np.array(overlay, dtype=np.uint8)
+    a = arr[..., 3:4].astype(np.float32) / 255.0
+    mask = a[..., 0] > 0.002
+    canvas[mask] = np.clip(canvas[mask].astype(np.float32) * (1.0 - a[mask]) + arr[mask, :3].astype(np.float32) * a[mask], 0, 255).astype(np.uint8)
+
+
+def draw_bundle_flow_pill(canvas: np.ndarray, cx: int, cy: int, progress: float, alpha: float = 1.0) -> None:
+    """Draw a minimal 1 -> 2 -> 3 -> MCP drafting pill echoing Tote's real ClipListRow bundle badges."""
+    if alpha <= 0.01:
+        return
+    tw, th = 304, 48
+    img = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([2, 2, tw - 3, th - 3], radius=10, fill=(25, 30, 28, 240), outline=(58, 71, 65, 220), width=2)
+    f_num = ImageFont.truetype(str(FONT_MONO), 17)
+    f_lbl = ImageFont.truetype(str(FONT_MED), 16)
+    cx_pos = 24
+    for idx, label in enumerate(['1', '2', '3']):
+        active = progress >= idx * 0.22
+        bg = (76, 154, 124, 255) if active else (38, 47, 43, 255)
+        fg = (18, 21, 20, 255) if active else (152, 164, 158, 255)
+        d.rounded_rectangle([cx_pos, 11, cx_pos + 26, 37], radius=5, fill=bg)
+        bb = d.textbbox((0, 0), label, font=f_num)
+        d.text((cx_pos + (26 - (bb[2] - bb[0])) // 2 - bb[0], 11 + (26 - (bb[3] - bb[1])) // 2 - bb[1]), label, font=f_num, fill=fg)
+        cx_pos += 36
+    # Subtle arrow
+    d.line([(cx_pos + 4, 24), (cx_pos + 38, 24)], fill=(76, 154, 124, 230), width=2)
+    d.polygon([(cx_pos + 44, 24), (cx_pos + 36, 19), (cx_pos + 36, 29)], fill=(76, 154, 124, 230))
+    # MCP badge
+    mcp_x = cx_pos + 56
+    d.rounded_rectangle([mcp_x, 10, tw - 16, 38], radius=6, fill=(27, 47, 39, 255), outline=(76, 154, 124, 210), width=1)
+    lbl = 'MCP Bundle'
+    bb = d.textbbox((0, 0), lbl, font=f_lbl)
+    d.text((mcp_x + ((tw - 16 - mcp_x) - (bb[2] - bb[0])) // 2 - bb[0], 10 + (28 - (bb[3] - bb[1])) // 2 - bb[1]),
+           lbl, font=f_lbl, fill=(124, 201, 171, 255))
+    blit_rgba_center(canvas, np.array(img, dtype=np.uint8), cx, cy, alpha=alpha)
+
+
 def draw_caption(canvas: np.ndarray, patch: np.ndarray, frame: int, start: int, end: int, cy: float = 61.0) -> None:
     if frame < start or frame >= end:
         return
@@ -262,16 +349,27 @@ def main() -> None:
     red_front = fx.Front(red_order, cell=11, jitter=0.055, seed=11)
     pine_plate = np.full((WIN_H, WIN_W, 3), PINE_DARK, dtype=np.uint8)
 
-    # Pre-build captions (1 short line, optically centered, Inter Medium 52px ~5% H, crisp readable!)
+    # Pre-build lifted 2x HiDPI JSON cards for Act 5's Paco-inspired drafting beat (no clutter, real pixels!)
+    lifted_raw = make_lifted_card(CAP_DIR / '08_preview_raw_json.png', (1006, 346, 1978, 728), 708, (58, 71, 65, 235), radius=14)
+    lifted_red = make_lifted_card(CAP_DIR / '09_preview_redacted.png', (1006, 346, 1978, 728), 708, (76, 154, 124, 230), radius=14)
+    lifted_ctx_base = make_canvas(DARK_BG)
+    # Build full 1920x1080 target plate of the completed lifted comparison for smooth fx.bands handoff
+    lifted_full_end = make_canvas(DARK_BG)
+    blit_rgba_center(lifted_full_end, lifted_raw, 492, 540)
+    blit_rgba_center(lifted_full_end, lifted_red, 1428, 540)
+    draw_dashed_curve(lifted_full_end, (868, 502), (960, 444), (1052, 502), 1.0, (76, 154, 124), 0.95)
+    draw_keycap_pill(lifted_full_end, ['CTRL', 'R'], 960, 562, alpha=1.0, dark=True)
+
+    # Pre-build captions (1 short line, optically centered, Inter Medium 48px, crisp benefit-led copy)
     caps = {
         'c1': render_text_patch('Everything you copy.', FONT_MED, 48, DARK_TEXT),
-        'c2': render_text_patch('Right under your cursor.', FONT_MED, 48, DARK_TEXT),
+        'c2': render_text_patch('Find it right under your cursor.', FONT_MED, 48, DARK_TEXT),
         'c3': render_text_patch('Code, colors, and links.', FONT_MED, 48, DARK_TEXT),
         'c4': render_text_patch('Check contrast as you paste.', FONT_MED, 48, DARK_TEXT),
-        'c5': render_text_patch('Redact in one keystroke.', FONT_MED, 48, DARK_TEXT),
-        'c6': render_text_patch('Annotate any screenshot.', FONT_MED, 48, DARK_TEXT),
+        'c5': render_text_patch('Mask secrets before you paste.', FONT_MED, 48, DARK_TEXT),
+        'c6': render_text_patch('Mark it up. No extra app.', FONT_MED, 48, DARK_TEXT),
         'c7': render_text_patch('Search text inside images.', FONT_MED, 48, DARK_TEXT),
-        'c8': render_text_patch('Draft and share over MCP.', FONT_MED, 48, DARK_TEXT),
+        'c8': render_text_patch('Share only what you pick.', FONT_MED, 48, DARK_TEXT),
         'c9_dark': render_text_patch('Dark slate or crisp paper.', FONT_MED, 48, DARK_TEXT),
         'c9_light': render_text_patch('Dark slate or crisp paper.', FONT_MED, 48, LIGHT_TEXT),
         'c10': render_text_patch('Local-first. Zero cloud.', FONT_MED, 48, DARK_TEXT),
@@ -415,13 +513,33 @@ def main() -> None:
             draw_caption(c, caps['c4'], i, 376, 486)
             return c
 
-        # ── ACT 5: SIGNATURE FX — Advancing Matte Secret Redaction (f 486..756) ──
+        # ── ACT 5: SIGNATURE FX — Lifted JSON Card -> CTRL+R Curve -> Advancing Matte Redaction (f 486..756) ──
         if i < 756:
             c = make_canvas(DARK_BG)
-            if i < 528:
-                plate = p['08_preview_raw_json.png']
-            elif i < 576:
-                t = ease_in_out_cubic((i - 528) / 47.0)
+            if i < 576:
+                # Paco-inspired Draftsman's Desk lifted card beat (real 2x pixels, zero clutter!)
+                p_l = ease_out_expo(phase(i, 486, 504))
+                blit_rgba_center(c, lifted_raw, 492, 540, alpha=p_l, dy=(1.0 - p_l) * 26.0)
+                curve_p = ease_in_out_cubic(phase(i, 504, 524))
+                draw_dashed_curve(c, (868, 502), (960, 444), (1052, 502), curve_p, (76, 154, 124), alpha=min(1.0, p_l))
+                if i >= 504:
+                    ka = ease_out_expo(phase(i, 504, 514))
+                    draw_keycap_pill(c, ['CTRL', 'R'], 960, 562, alpha=ka, dark=True)
+                if i >= 520:
+                    p_r = ease_out_expo(phase(i, 520, 538))
+                    blit_rgba_center(c, lifted_red, 1428, 540, alpha=p_r, dy=(1.0 - p_r) * 22.0)
+                draw_caption(c, caps['c5'], i, 492, 756)
+                return c
+            if i < 592:
+                # Crisp handoff from lifted beat into full Tote window mid-redaction
+                t = ease_out_cubic((i - 576) / 16.0)
+                full_red = make_canvas(DARK_BG)
+                place_window(full_red, p['08_preview_raw_json.png'], win_mask)
+                c = fx.bands(lifted_full_end, full_red, t, cuts=[H // 2], order=[0.0, 0.35], axis='x', lag=0.2, blur=14, direction=-1)
+                draw_caption(c, caps['c5'], i, 492, 756)
+                return c
+            if i < 632:
+                t = ease_in_out_cubic((i - 592) / 39.0)
                 raw = p['08_preview_raw_json.png']
                 masked = p['09_preview_redacted.png']
                 cov, rim = red_front.at(t, softness=0.03, width=0.04)
@@ -429,20 +547,16 @@ def main() -> None:
                 rim = rim * red_sel
                 swapped = fx.matte(raw, masked, cov)
                 plate = fx.spill(swapped, rim, PINE_DARK, radius=20, gain=0.45)
-            elif i < 672:
+            elif i < 686:
                 plate = p['09_preview_redacted.png']
-            elif i < 684:
-                t = ease_out_expo((i - 672) / 12.0)
+            elif i < 698:
+                t = ease_out_expo((i - 686) / 12.0)
                 plate = fx.matte(p['09_preview_redacted.png'], p['10_transform_palette.png'],
                                  np.full((WIN_H, WIN_W), t, dtype=np.float32))
             else:
                 plate = p['10_transform_palette.png']
             place_window(c, plate, win_mask)
-            # Tactile keycap prompt CTRL + R right at trigger!
-            if 506 <= i < 584:
-                ka = min(ease_out_expo(phase(i, 506, 516)), 1.0 - ease_in_out_cubic(phase(i, 568, 584)))
-                draw_keycap_pill(c, ['CTRL', 'R'], W // 2, 1002, alpha=ka, dark=True)
-            draw_caption(c, caps['c5'], i, 520, 756)
+            draw_caption(c, caps['c5'], i, 492, 756)
             return c
 
         # ── ACT 6: Images Gallery -> Resolution Cut -> User-Guide Annotation (f 756..1056) ──
@@ -465,6 +579,9 @@ def main() -> None:
             else:
                 plate = p['15_annotate_step3.png']
             place_window(c, plate, win_mask)
+            if 810 <= i < 874:
+                ka = min(ease_out_expo(phase(i, 810, 822)), 1.0 - ease_in_out_cubic(phase(i, 858, 874)))
+                draw_keycap_pill(c, ['CTRL', 'E'], W // 2, 1002, alpha=ka, dark=True)
             draw_caption(c, caps['c6'], i, 762, 1056)
             return c
 
@@ -512,6 +629,10 @@ def main() -> None:
             else:
                 plate = p['18b_mcp_dark_lower.png']
             place_window(c, plate, win_mask)
+            if 1326 <= i < 1434:
+                ba = min(ease_out_expo(phase(i, 1326, 1340)), 1.0 - ease_in_out_cubic(phase(i, 1418, 1434)))
+                bp = ease_out_cubic(phase(i, 1334, 1378))
+                draw_bundle_flow_pill(c, W // 2, 1002, progress=bp, alpha=ba)
             draw_caption(c, caps['c8'], i, 1218, 1542)
             return c
 

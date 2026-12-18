@@ -274,13 +274,13 @@ def main() -> None:
 
     caps = {
         'c1': render_text_patch('Everything you copy.', FONT_MED, 56, DARK_TEXT),
-        'c2': render_text_patch('Right under your cursor.', FONT_MED, 54, DARK_TEXT),
+        'c2': render_text_patch('Find it right under\nyour cursor.', FONT_MED, 52, DARK_TEXT),
         'c3': render_text_patch('Code, colors, and links.', FONT_MED, 54, DARK_TEXT),
         'c4': render_text_patch('Check contrast\nas you paste.', FONT_MED, 52, DARK_TEXT),
-        'c5': render_text_patch('Redact in one keystroke.', FONT_MED, 54, DARK_TEXT),
-        'c6': render_text_patch('Annotate any screenshot.', FONT_MED, 54, DARK_TEXT),
+        'c5': render_text_patch('Mask secrets before\nyou paste.', FONT_MED, 52, DARK_TEXT),
+        'c6': render_text_patch('Mark it up. No extra app.', FONT_MED, 52, DARK_TEXT),
         'c7': render_text_patch('Search text inside images.', FONT_MED, 52, DARK_TEXT),
-        'c8': render_text_patch('Draft and share\nover MCP.', FONT_MED, 54, DARK_TEXT),
+        'c8': render_text_patch('Share only what\nyou pick.', FONT_MED, 52, DARK_TEXT),
         'c9_d': render_text_patch('Dark slate or crisp paper.', FONT_MED, 52, DARK_TEXT),
         'c9_l': render_text_patch('Dark slate or crisp paper.', FONT_MED, 52, LIGHT_TEXT),
         'c10': render_text_patch('Local-first. Zero cloud.', FONT_MED, 54, DARK_TEXT),
@@ -290,6 +290,78 @@ def main() -> None:
     word_rgba = render_text_patch('Tote', FONT_SEMI, 88, DARK_TEXT)
     sub_rgba = render_text_patch('Clipboard manager, scratchpad,\nand MCP bridge', FONT_REG, 30, DARK_MUTED)
     meta_rgba = render_text_patch('Linux and macOS   Optional BYOK AI', FONT_MONO, 20, PINE_BRIGHT)
+
+    # Pre-build stacked vertical lifted cards for Act 5's portrait redaction beat
+    def make_v_card(img_name: str, border_rgba: tuple[int, int, int, int]) -> np.ndarray:
+        crop = Image.open(CAP_DIR / img_name).convert('RGB').crop((1006, 346, 1978, 728))
+        tw = 880
+        th = int(round(crop.height * (tw / crop.width)))
+        crop = crop.resize((tw, th), Image.Resampling.LANCZOS)
+        pad = 24
+        cv_img = Image.new('RGBA', (tw + pad * 2, th + pad * 2), (0, 0, 0, 0))
+        sh = Image.new('RGBA', (tw + pad * 2, th + pad * 2), (0, 0, 0, 0))
+        ImageDraw.Draw(sh).rounded_rectangle([pad, pad + 8, pad + tw, pad + th + 8], radius=16, fill=(0, 0, 0, 125))
+        cv_img = Image.alpha_composite(cv_img, Image.fromarray(cv2.GaussianBlur(np.array(sh, dtype=np.uint8), (0, 0), 12)))
+        mk = Image.new('L', (tw, th), 0)
+        ImageDraw.Draw(mk).rounded_rectangle([0, 0, tw - 1, th - 1], radius=16, fill=255)
+        cv_img.paste(crop.convert('RGBA'), (pad, pad), mk)
+        ImageDraw.Draw(cv_img).rounded_rectangle([pad, pad, pad + tw - 1, pad + th - 1], radius=16, outline=border_rgba, width=2)
+        return np.array(cv_img, dtype=np.uint8)
+
+    def draw_v_arrow(canvas: np.ndarray, y0: float, y1: float, progress: float) -> None:
+        if progress <= 0.04:
+            return
+        ov = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(ov)
+        ye = y0 + (y1 - y0) * progress
+        # Split cleanly around the CTRL + R keycap pill (y=932..988)
+        y = y0
+        while y < ye - 6:
+            y_end = min(ye, y + 10)
+            if not (y_end > 930 and y < 990):
+                d.line([(W // 2, y), (W // 2, y_end)], fill=(76, 154, 124, 240), width=3)
+            y += 18
+        if progress > 0.72:
+            d.polygon([(W // 2, ye + 6), (W // 2 - 8, ye - 6), (W // 2 + 8, ye - 6)], fill=(76, 154, 124, 240))
+        arr = np.array(ov, dtype=np.uint8)
+        a = arr[..., 3:4].astype(np.float32) / 255.0
+        m = a[..., 0] > 0.002
+        canvas[m] = np.clip(canvas[m].astype(np.float32) * (1.0 - a[m]) + arr[m, :3].astype(np.float32) * a[m], 0, 255).astype(np.uint8)
+
+    def draw_v_bundle_pill(canvas: np.ndarray, cx: int, cy: int, progress: float, alpha: float = 1.0) -> None:
+        if alpha <= 0.01:
+            return
+        tw, th = 340, 54
+        img = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle([2, 2, tw - 3, th - 3], radius=12, fill=(25, 30, 28, 240), outline=(58, 71, 65, 220), width=2)
+        fn = ImageFont.truetype(str(FONT_MONO), 19)
+        fl = ImageFont.truetype(str(FONT_MED), 18)
+        xp = 24
+        for idx, lbl in enumerate(['1', '2', '3']):
+            act = progress >= idx * 0.22
+            d.rounded_rectangle([xp, 12, xp + 30, 42], radius=6, fill=(76, 154, 124, 255) if act else (38, 47, 43, 255))
+            bb = d.textbbox((0, 0), lbl, font=fn)
+            d.text((xp + (30 - (bb[2] - bb[0])) // 2 - bb[0], 12 + (30 - (bb[3] - bb[1])) // 2 - bb[1]),
+                   lbl, font=fn, fill=(18, 21, 20, 255) if act else (152, 164, 158, 255))
+            xp += 40
+        d.line([(xp + 4, 27), (xp + 38, 27)], fill=(76, 154, 124, 230), width=2)
+        d.polygon([(xp + 46, 27), (xp + 36, 21), (xp + 36, 33)], fill=(76, 154, 124, 230))
+        mx = xp + 58
+        d.rounded_rectangle([mx, 11, tw - 18, 43], radius=7, fill=(27, 47, 39, 255), outline=(76, 154, 124, 210), width=1)
+        t_lbl = 'MCP Bundle'
+        bb = d.textbbox((0, 0), t_lbl, font=fl)
+        d.text((mx + ((tw - 18 - mx) - (bb[2] - bb[0])) // 2 - bb[0], 11 + (32 - (bb[3] - bb[1])) // 2 - bb[1]),
+               t_lbl, font=fl, fill=(124, 201, 171, 255))
+        blit_rgba_center(canvas, np.array(img, dtype=np.uint8), cx, cy, alpha=alpha)
+
+    v_raw_card = make_v_card('08_preview_raw_json.png', (58, 71, 65, 235))
+    v_red_card = make_v_card('09_preview_redacted.png', (76, 154, 124, 230))
+    v_lift_end = make_canvas(DARK_BG)
+    blit_rgba_center(v_lift_end, v_raw_card, W // 2, 700)
+    draw_v_arrow(v_lift_end, 895, 1025, 1.0)
+    draw_keycap_pill(v_lift_end, ['CTRL', 'R'], W // 2, 960, alpha=1.0, dark=True)
+    blit_rgba_center(v_lift_end, v_red_card, W // 2, 1230)
 
     # Full dual-plate portrait canvases for Dark -> Light switch
     dual_d = make_canvas(DARK_BG)
@@ -400,24 +472,38 @@ def main() -> None:
 
         if i < 756:
             c = make_canvas(DARK_BG)
-            if i < 528:
-                plate = st['jraw']
-            elif i < 572:
-                t = ease_in_out_cubic((i - 528) / 44.0)
+            if i < 576:
+                pl = ease_out_expo(phase(i, 486, 504))
+                blit_rgba_center(c, v_raw_card, W // 2, 700, alpha=pl, dy=(1.0 - pl) * 28.0)
+                if i >= 502:
+                    ap = ease_in_out_cubic(phase(i, 502, 524))
+                    draw_v_arrow(c, 895, 1025, ap)
+                    draw_keycap_pill(c, ['CTRL', 'R'], W // 2, 960, alpha=ease_out_expo(phase(i, 504, 514)), dark=True)
+                if i >= 520:
+                    pr = ease_out_expo(phase(i, 520, 538))
+                    blit_rgba_center(c, v_red_card, W // 2, 1230, alpha=pr, dy=(1.0 - pr) * 24.0)
+                draw_caption(c, caps['c5'], i, 492, 756)
+                return c
+            if i < 592:
+                full_j = make_canvas(DARK_BG)
+                composite_stage(full_j, st['jraw'], mask, bmask_d, bd_d)
+                c = fx.bands(v_lift_end, full_j, ease_out_cubic((i - 576) / 16.0),
+                             cuts=[H // 2], order=[0.0, 0.35], axis='x', lag=0.2, blur=14, direction=-1)
+                draw_caption(c, caps['c5'], i, 492, 756)
+                return c
+            if i < 632:
+                t = ease_in_out_cubic((i - 592) / 40.0)
                 cov, rim = red_front.at(t, softness=0.03, width=0.04)
                 plate = fx.spill(fx.matte(st['jraw'], st['jred'], cov), rim, PINE_DARK, radius=20, gain=0.45)
-            elif i < 672:
+            elif i < 686:
                 plate = st['jred']
-            elif i < 684:
-                t = ease_out_expo((i - 672) / 12.0)
+            elif i < 698:
+                t = ease_out_expo((i - 686) / 12.0)
                 plate = fx.matte(st['jred'], st['pal'], np.full((VH, VW), t, dtype=np.float32))
             else:
                 plate = st['pal']
             composite_stage(c, plate, mask, bmask_d, bd_d)
-            if 506 <= i < 584:
-                ka = min(ease_out_expo(phase(i, 506, 516)), 1.0 - ease_in_out_cubic(phase(i, 568, 584)))
-                draw_keycap_pill(c, ['CTRL', 'R'], W // 2, KEY_Y, alpha=ka, dark=True)
-            draw_caption(c, caps['c5'], i, 520, 756)
+            draw_caption(c, caps['c5'], i, 492, 756)
             return c
 
         if i < 1056:
@@ -435,6 +521,9 @@ def main() -> None:
             else:
                 plate = st['ann3']
             composite_stage(c, plate, mask, bmask_d, bd_d)
+            if 810 <= i < 874:
+                ka = min(ease_out_expo(phase(i, 810, 822)), 1.0 - ease_in_out_cubic(phase(i, 858, 874)))
+                draw_keycap_pill(c, ['CTRL', 'E'], W // 2, KEY_Y, alpha=ka, dark=True)
             draw_caption(c, caps['c6'], i, 762, 1056)
             return c
 
@@ -467,6 +556,10 @@ def main() -> None:
             else:
                 plate = st['mcp_lo']
             composite_stage(c, plate, mask, bmask_d, bd_d)
+            if 1326 <= i < 1434:
+                ba = min(ease_out_expo(phase(i, 1326, 1340)), 1.0 - ease_in_out_cubic(phase(i, 1418, 1434)))
+                bp = ease_out_cubic(phase(i, 1334, 1378))
+                draw_v_bundle_pill(c, W // 2, KEY_Y, progress=bp, alpha=ba)
             draw_caption(c, caps['c8'], i, 1218, 1542)
             return c
 
