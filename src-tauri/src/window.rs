@@ -420,10 +420,13 @@ pub fn setup_tray(app: &AppHandle, state: Arc<WindowState>) {
             }
         });
 
-    builder = builder.icon(tauri::include_image!("icons/tray-icon.png"));
     #[cfg(target_os = "macos")]
     {
-        builder = builder.icon_as_template(true);
+        builder = builder.icon_templated(tauri::include_image!("icons/tray-icon.png"));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.icon(tauri::include_image!("icons/tray-icon.png"));
     }
 
     if let Err(err) = builder.build(app) {
