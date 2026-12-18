@@ -60,6 +60,10 @@ impl ksni::Tray for ToteLinuxTray {
         let _ = toggle_main_window(&self.app, &self.state);
     }
 
+    fn secondary_activate(&mut self, _x: i32, _y: i32) {
+        let _ = toggle_main_window(&self.app, &self.state);
+    }
+
     fn menu(&self) -> Vec<MenuItem<Self>> {
         vec![
             StandardItem {
