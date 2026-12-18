@@ -351,9 +351,60 @@ pub fn hide_main_window(app: &AppHandle) -> ToteResult<()> {
     Ok(())
 }
 
-/// Expands Tote's main window to a comfortable workspace while the Image Editor
-/// is open (clamped to the active monitor's work area), and restores the previous
-/// compact bounds when closed.
+const EDITOR_TARGET_W_LOGICAL: f64 = 1240.0;
+const EDITOR_TARGET_H_LOGICAL: f64 = 820.0;
+const EDITOR_MARGIN_LOGICAL: f64 = 32.0;
+
+/// Computes expanded Image Editor window bounds anchored to the window's
+/// current center (clamped to the active monitor's work area) so opening
+/// Annotate never jumps the window to the monitor center.
+pub fn compute_expanded_editor_bounds(
+    cur_x: i32,
+    cur_y: i32,
+    cur_w: u32,
+    cur_h: u32,
+    work_x: i32,
+    work_y: i32,
+    work_w: i32,
+    work_h: i32,
+    scale_factor: f64,
+) -> (i32, i32, u32, u32) {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let margin = (EDITOR_MARGIN_LOGICAL * scale).round() as i32;
+    let max_w = (work_w - margin * 2).max(860);
+    let max_h = (work_h - margin * 2).max(540);
+    let target_w = ((EDITOR_TARGET_W_LOGICAL * scale).round() as i32)
+        .max(cur_w as i32)
+        .min(max_w) as u32;
+    let target_h = ((EDITOR_TARGET_H_LOGICAL * scale).round() as i32)
+        .max(cur_h as i32)
+        .min(max_h) as u32;
+
+    let center_x = cur_x + cur_w as i32 / 2;
+    let center_y = cur_y + cur_h as i32 / 2;
+    let desired_x = center_x - target_w as i32 / 2;
+    let desired_y = center_y - target_h as i32 / 2;
+
+    let min_x = work_x + margin;
+    let max_x = (work_x + work_w - target_w as i32 - margin).max(min_x);
+    let min_y = work_y + margin;
+    let max_y = (work_y + work_h - target_h as i32 - margin).max(min_y);
+
+    (
+        desired_x.clamp(min_x, max_x),
+        desired_y.clamp(min_y, max_y),
+        target_w,
+        target_h,
+    )
+}
+
+/// Expands Tote's main window in place to a comfortable workspace while the
+/// Image Editor is open (clamped to the active monitor's work area), and
+/// restores the previous compact bounds when closed.
 pub fn set_editor_window_expanded(
     app: &AppHandle,
     state: &WindowState,
@@ -364,11 +415,16 @@ pub fn set_editor_window_expanded(
         .ok_or_else(|| ToteError::Window("main window not found".to_string()))?;
 
     if expanded {
+        let Ok(cur_pos) = window.outer_position() else {
+            return Ok(());
+        };
+        let Ok(cur_size) = window.outer_size() else {
+            return Ok(());
+        };
+
         if let Ok(mut guard) = state.saved_editor_bounds.lock() {
             if guard.is_none() {
-                if let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) {
-                    *guard = Some((pos, size));
-                }
+                *guard = Some((cur_pos, cur_size));
             }
         }
 
@@ -379,18 +435,27 @@ pub fn set_editor_window_expanded(
             .or_else(|| app.primary_monitor().ok().flatten());
         if let Some(monitor) = monitor {
             let work = monitor.work_area();
-            let scale = monitor.scale_factor().max(1.0);
-            let margin = (32.0 * scale).round() as i32;
-            let max_w = (work.size.width as i32 - margin * 2).max(860);
-            let max_h = (work.size.height as i32 - margin * 2).max(540);
-            let target_w = ((1240.0 * scale).round() as i32).min(max_w) as u32;
-            let target_h = ((820.0 * scale).round() as i32).min(max_h) as u32;
-            let target_x = work.position.x + ((work.size.width as i32 - target_w as i32) / 2).max(0);
-            let target_y = work.position.y + ((work.size.height as i32 - target_h as i32) / 2).max(0);
+            let (target_x, target_y, target_w, target_h) = compute_expanded_editor_bounds(
+                cur_pos.x,
+                cur_pos.y,
+                cur_size.width,
+                cur_size.height,
+                work.position.x,
+                work.position.y,
+                work.size.width as i32,
+                work.size.height as i32,
+                monitor.scale_factor(),
+            );
 
             state.mark_shown();
-            let _ = window.set_size(tauri::PhysicalSize::new(target_w, target_h));
-            let _ = window.set_position(tauri::PhysicalPosition::new(target_x, target_y));
+            // Position before expanding so X11/Mutter doesn't clamp or shove
+            // the larger window at the old edge before moving it.
+            if target_x != cur_pos.x || target_y != cur_pos.y {
+                let _ = window.set_position(tauri::PhysicalPosition::new(target_x, target_y));
+            }
+            if target_w != cur_size.width || target_h != cur_size.height {
+                let _ = window.set_size(tauri::PhysicalSize::new(target_w, target_h));
+            }
         }
     } else if let Some((pos, size)) = state
         .saved_editor_bounds
@@ -399,8 +464,15 @@ pub fn set_editor_window_expanded(
         .and_then(|mut g| g.take())
     {
         state.mark_shown();
-        let _ = window.set_size(size);
-        let _ = window.set_position(pos);
+        let cur_pos = window.outer_position().ok();
+        let cur_size = window.outer_size().ok();
+        // Shrink before restoring position so the smaller window never flashes outside bounds.
+        if cur_size != Some(size) {
+            let _ = window.set_size(size);
+        }
+        if cur_pos != Some(pos) {
+            let _ = window.set_position(pos);
+        }
     }
 
     Ok(())
@@ -682,6 +754,35 @@ mod tests {
         assert_eq!(
             compute_cursor_window_position(1800.0, 1000.0, 1720, 1080, 0, 56, 3840, 2104, 2.0),
             (1560, 716)
+        );
+    }
+
+    #[test]
+    fn expands_editor_anchored_to_current_window_center() {
+        // Off-center window near the left stays anchored around its center (530, 420),
+        // clamped only by the 32px work-area margin rather than jumping to screen center.
+        assert_eq!(
+            compute_expanded_editor_bounds(100, 150, 860, 540, 0, 28, 1920, 1052, 1.0),
+            (32, 60, 1240, 820)
+        );
+
+        // Window already slightly right of center stays centered on itself (1130, 570),
+        // nudged inward just enough to keep the 32px right margin.
+        assert_eq!(
+            compute_expanded_editor_bounds(700, 300, 860, 540, 0, 28, 1920, 1052, 1.0),
+            (510, 160, 1240, 820)
+        );
+
+        // Window already larger than default target is never shrunk.
+        assert_eq!(
+            compute_expanded_editor_bounds(100, 60, 1400, 900, 0, 28, 1920, 1052, 1.0),
+            (100, 60, 1400, 900)
+        );
+
+        // HiDPI 2x scales target and margin proportionally.
+        assert_eq!(
+            compute_expanded_editor_bounds(800, 400, 1720, 1080, 0, 56, 3840, 2104, 2.0),
+            (420, 120, 2480, 1640)
         );
     }
 }

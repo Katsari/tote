@@ -17,6 +17,23 @@ const CLIP_COLUMNS_PREFIXED: &str = "c.id, c.kind, c.content, c.preview, c.langu
     c.width, c.height, c.byte_size, c.ocr_text, c.source_app, c.content_hash, c.pinned,
     c.collection, c.mcp_shared, c.expires_at, c.created_at, c.updated_at";
 
+const CLIP_SUMMARY_COLUMNS_PREFIXED: &str = "c.id, c.kind,
+    CASE WHEN c.kind = 'color' THEN c.content ELSE '' END,
+    c.preview, c.language, c.image_path, c.width, c.height, c.byte_size,
+    CASE WHEN c.kind = 'image' THEN NULLIF(substr(COALESCE(c.ocr_text, ''), 1, 120), '') ELSE NULL END,
+    c.source_app, c.content_hash, c.pinned, c.collection, c.mcp_shared, c.expires_at,
+    c.created_at, c.updated_at";
+
+/// Slim list-row projection omitting full multi-KB `content` and `ocr_text`
+/// payloads so 2,000-row IPC responses stay tiny and instant.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipListItem {
+    #[serde(flatten)]
+    pub clip: Clip,
+    pub summary: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Clip {
@@ -308,6 +325,79 @@ impl Db {
 
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(values), row_to_clip)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn list_clip_summaries(&self, filter: &ClipFilter) -> ToteResult<Vec<ClipListItem>> {
+        self.list_clip_summaries_at(filter, now_ms())
+    }
+
+    pub fn list_clip_summaries_at(
+        &self,
+        filter: &ClipFilter,
+        now: i64,
+    ) -> ToteResult<Vec<ClipListItem>> {
+        let mut sql = format!(
+            "SELECT {CLIP_SUMMARY_COLUMNS_PREFIXED}
+             FROM clips c
+             WHERE (c.expires_at IS NULL OR c.expires_at > ?1 OR c.pinned = 1)"
+        );
+        let mut values: Vec<Value> = vec![Value::Integer(now)];
+        append_filter_clauses(&mut sql, &mut values, filter);
+        append_pagination(&mut sql, &mut values, filter, "c.updated_at DESC");
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(values), |row| {
+            Ok(ClipListItem {
+                clip: row_to_clip(row)?,
+                summary: true,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn search_clip_summaries(
+        &self,
+        query: &str,
+        filter: &ClipFilter,
+    ) -> ToteResult<Vec<ClipListItem>> {
+        self.search_clip_summaries_at(query, filter, now_ms())
+    }
+
+    pub fn search_clip_summaries_at(
+        &self,
+        query: &str,
+        filter: &ClipFilter,
+        now: i64,
+    ) -> ToteResult<Vec<ClipListItem>> {
+        let fts_query = build_fts_query(query);
+        if fts_query.is_empty() {
+            return self.list_clip_summaries_at(filter, now);
+        }
+
+        let mut sql = format!(
+            "SELECT {CLIP_SUMMARY_COLUMNS_PREFIXED}
+             FROM clips_fts f
+             JOIN clips c ON c.rowid = f.rowid
+             WHERE clips_fts MATCH ?1
+               AND (c.expires_at IS NULL OR c.expires_at > ?2 OR c.pinned = 1)"
+        );
+        let mut values: Vec<Value> = vec![Value::Text(fts_query), Value::Integer(now)];
+        append_filter_clauses(&mut sql, &mut values, filter);
+        append_pagination(
+            &mut sql,
+            &mut values,
+            filter,
+            "bm25(clips_fts), c.updated_at DESC",
+        );
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(values), |row| {
+            Ok(ClipListItem {
+                clip: row_to_clip(row)?,
+                summary: true,
+            })
+        })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
@@ -603,6 +693,85 @@ impl Db {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// Renames or merges a collection and all of its descendants (`from/*` -> `to/*`).
+    /// Blocks moving a collection inside one of its own descendants.
+    pub fn rename_collection(&self, from: &str, to: &str) -> ToteResult<usize> {
+        let Some(clean_from) = normalize_collection_path(from) else {
+            return Err(ToteError::InvalidInput("source collection is empty".into()));
+        };
+        let Some(clean_to) = normalize_collection_path(to) else {
+            return Err(ToteError::InvalidInput("target collection is empty".into()));
+        };
+        if clean_from == clean_to {
+            return Ok(0);
+        }
+        let from_lower = clean_from.to_lowercase();
+        let to_lower = clean_to.to_lowercase();
+        if to_lower.starts_with(&format!("{from_lower}/")) {
+            return Err(ToteError::InvalidInput(
+                "cannot move a collection inside its own sub-collection".into(),
+            ));
+        }
+
+        let prefix = format!("{}/%", escape_like_prefix(&clean_from));
+        let prefix_chars = clean_from.chars().count() as i64;
+        let tx = self.conn.unchecked_transaction()?;
+        let exact_updated = tx.execute(
+            "UPDATE clips SET collection = ?1 WHERE collection = ?2",
+            params![clean_to, clean_from],
+        )?;
+        let sub_updated = tx.execute(
+            "UPDATE clips
+             SET collection = ?1 || substr(collection, ?2 + 1)
+             WHERE collection LIKE ?3 ESCAPE '\\'",
+            params![clean_to, prefix_chars, prefix],
+        )?;
+        tx.commit()?;
+
+        let order = self.get_collection_order()?;
+        if !order.is_empty() {
+            let rewritten: Vec<String> = order
+                .into_iter()
+                .map(|entry| rewrite_collection_prefix(&entry, &clean_from, &clean_to))
+                .collect();
+            let _ = self.set_collection_order(&rewritten)?;
+        }
+
+        Ok(exact_updated + sub_updated)
+    }
+
+    /// Removes a collection tag (and its descendants) from clips without deleting the clips.
+    pub fn delete_collection(&self, path: &str) -> ToteResult<usize> {
+        let Some(clean) = normalize_collection_path(path) else {
+            return Ok(0);
+        };
+        let prefix = format!("{}/%", escape_like_prefix(&clean));
+        let tx = self.conn.unchecked_transaction()?;
+        let updated = tx.execute(
+            "UPDATE clips
+             SET collection = NULL
+             WHERE collection = ?1 OR collection LIKE ?2 ESCAPE '\\'",
+            params![clean, prefix],
+        )?;
+        tx.commit()?;
+
+        let order = self.get_collection_order()?;
+        if !order.is_empty() {
+            let lower = clean.to_lowercase();
+            let sub_prefix = format!("{lower}/");
+            let remaining: Vec<String> = order
+                .into_iter()
+                .filter(|entry| {
+                    let el = entry.to_lowercase();
+                    el != lower && !el.starts_with(&sub_prefix)
+                })
+                .collect();
+            let _ = self.set_collection_order(&remaining)?;
+        }
+
+        Ok(updated)
+    }
+
     pub fn clip_count(&self) -> ToteResult<i64> {
         let count: i64 = self
             .conn
@@ -662,6 +831,19 @@ fn escape_like_prefix(value: &str) -> String {
         .replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_")
+}
+
+fn rewrite_collection_prefix(path: &str, from: &str, to: &str) -> String {
+    let p_lower = path.to_lowercase();
+    let f_lower = from.to_lowercase();
+    if p_lower == f_lower {
+        return to.to_string();
+    }
+    if p_lower.starts_with(&format!("{f_lower}/")) {
+        let suffix: String = path.chars().skip(from.chars().count()).collect();
+        return format!("{to}{suffix}");
+    }
+    path.to_string()
 }
 
 fn append_pagination(
@@ -1161,5 +1343,63 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn clip_summaries_omit_large_text_but_keep_color_and_image_ocr_hint() {
+        let db = Db::open_in_memory().unwrap();
+        let big = "SELECT id FROM clips; ".repeat(200);
+        db.upsert_clip_at(NewClip::from_text(big, Some("DataGrip".into()), 1000), 1000).unwrap();
+        db.upsert_clip_at(NewClip::from_text("#295244".into(), Some("Figma".into()), 2000), 2000).unwrap();
+
+        let summaries = db.list_clip_summaries_at(&ClipFilter::default(), 3000).unwrap();
+        assert_eq!(summaries.len(), 2);
+        let color = summaries.iter().find(|s| s.clip.kind == ClipKind::Color).unwrap();
+        let code = summaries.iter().find(|s| s.clip.kind == ClipKind::Code).unwrap();
+        assert!(color.summary);
+        assert_eq!(color.clip.content, "#295244");
+        assert!(code.summary);
+        assert_eq!(code.clip.content, "");
+        assert!(!code.clip.preview.is_empty());
+
+        let search_res = db.search_clip_summaries_at("clips", &ClipFilter::default(), 3000).unwrap();
+        assert_eq!(search_res.len(), 1);
+        assert_eq!(search_res[0].clip.content, "");
+    }
+
+    #[test]
+    fn rename_merge_and_delete_collection_updates_descendants_and_order() {
+        let db = Db::open_in_memory().unwrap();
+        let c1 = db.upsert_clip_at(NewClip::from_text("one".into(), None, 100), 100).unwrap();
+        let c2 = db.upsert_clip_at(NewClip::from_text("two".into(), None, 200), 200).unwrap();
+        let c3 = db.upsert_clip_at(NewClip::from_text("three".into(), None, 300), 300).unwrap();
+        db.set_collection(&c1.id, Some("Work")).unwrap();
+        db.set_collection(&c2.id, Some("Work/Client A")).unwrap();
+        db.set_collection(&c3.id, Some("Archive")).unwrap();
+        db.set_collection_order(&["Work".into(), "Work/Client A".into(), "Archive".into()]).unwrap();
+
+        assert!(db.rename_collection("Work", "Work/Client A/Sub").is_err());
+
+        let moved = db.rename_collection("Work", "Projects").unwrap();
+        assert_eq!(moved, 2);
+        assert_eq!(db.get_clip(&c1.id).unwrap().unwrap().collection.as_deref(), Some("Projects"));
+        assert_eq!(db.get_clip(&c2.id).unwrap().unwrap().collection.as_deref(), Some("Projects/Client A"));
+        assert_eq!(
+            db.get_collection_order().unwrap(),
+            vec!["Projects", "Projects/Client A", "Archive"]
+        );
+
+        let merged = db.rename_collection("Projects", "Archive").unwrap();
+        assert_eq!(merged, 2);
+        assert_eq!(db.get_clip(&c1.id).unwrap().unwrap().collection.as_deref(), Some("Archive"));
+        assert_eq!(db.get_clip(&c2.id).unwrap().unwrap().collection.as_deref(), Some("Archive/Client A"));
+
+        let cleared = db.delete_collection("Archive").unwrap();
+        assert_eq!(cleared, 3);
+        assert!(db.get_clip(&c1.id).unwrap().unwrap().collection.is_none());
+        assert!(db.get_clip(&c2.id).unwrap().unwrap().collection.is_none());
+        assert!(db.get_clip(&c3.id).unwrap().unwrap().collection.is_none());
+        assert!(db.get_collection_order().unwrap().is_empty());
+        assert_eq!(db.clip_count().unwrap(), 3);
     }
 }

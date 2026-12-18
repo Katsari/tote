@@ -1,9 +1,12 @@
+use std::collections::HashSet;
+
 use rusqlite::{OptionalExtension, params};
 
 use crate::config::{DEFAULT_HISTORY_LIMIT, setting_keys};
 use crate::error::ToteResult;
 
 use super::Db;
+use super::clips::normalize_collection_path;
 
 impl Db {
     pub fn get_setting(&self, key: &str) -> ToteResult<Option<String>> {
@@ -48,6 +51,41 @@ impl Db {
             .execute("DELETE FROM settings WHERE key = ?1", params![key])?;
         Ok(affected > 0)
     }
+
+    pub fn get_collection_order(&self) -> ToteResult<Vec<String>> {
+        let Some(raw) = self.get_setting(setting_keys::COLLECTION_ORDER)? else {
+            return Ok(Vec::new());
+        };
+        let parsed: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+        Ok(normalize_collection_order(&parsed))
+    }
+
+    pub fn set_collection_order(&self, order: &[String]) -> ToteResult<Vec<String>> {
+        let normalized = normalize_collection_order(order);
+        if normalized.is_empty() {
+            self.delete_setting(setting_keys::COLLECTION_ORDER)?;
+            return Ok(normalized);
+        }
+        let encoded = serde_json::to_string(&normalized)
+            .map_err(|err| crate::error::ToteError::InvalidInput(err.to_string()))?;
+        self.set_setting(setting_keys::COLLECTION_ORDER, &encoded)?;
+        Ok(normalized)
+    }
+}
+
+fn normalize_collection_order(order: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for raw in order {
+        let Some(clean) = normalize_collection_path(raw) else {
+            continue;
+        };
+        let key = clean.to_lowercase();
+        if seen.insert(key) {
+            out.push(clean);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -79,5 +117,27 @@ mod tests {
         assert!(!db.get_bool_setting(setting_keys::CLICK_TO_COPY));
         db.set_setting(setting_keys::CLICK_TO_COPY, "true").unwrap();
         assert!(db.get_bool_setting(setting_keys::CLICK_TO_COPY));
+    }
+
+    #[test]
+    fn collection_order_normalizes_dedupes_and_resets() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(db.get_collection_order().unwrap().is_empty());
+
+        let saved = db
+            .set_collection_order(&[
+                " Work / Client B ".into(),
+                "work/client b".into(),
+                "   /  ".into(),
+                "SQL".into(),
+                "Work/Client A".into(),
+            ])
+            .unwrap();
+        assert_eq!(saved, vec!["Work/Client B", "SQL", "Work/Client A"]);
+        assert_eq!(db.get_collection_order().unwrap(), saved);
+
+        let cleared = db.set_collection_order(&[]).unwrap();
+        assert!(cleared.is_empty());
+        assert!(db.get_collection_order().unwrap().is_empty());
     }
 }

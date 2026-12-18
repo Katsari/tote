@@ -6,6 +6,8 @@ import type { Clip, ClipQuickFilter } from '~/types/tote'
 import {
   buildCollectionTree,
   formatCollectionBreadcrumb,
+  moveCollectionSibling,
+  reorderCollectionSibling,
 } from '~/utils/collections'
 import { splitShortcutKeys } from '~/utils/format'
 
@@ -21,7 +23,7 @@ const nowMs = ref(Date.now())
 const annotateClip = ref<Clip | null>(null)
 
 function handleAnnotatedClipSaved(updated: Clip) {
-  store.clips.value = store.clips.value.map(c => (c.id === updated.id ? updated : c))
+  store.replaceClip(updated)
 }
 
 // Refresh relative ages and OTP countdowns every 10s while visible.
@@ -46,13 +48,157 @@ const quickFilter = computed<ClipQuickFilter>({
 })
 
 const collectionsMenuOpen = ref(false)
-const collectionTree = computed(() => buildCollectionTree(store.collections.value))
+const reorderingCollections = ref(false)
+const pendingCollectionDrag = ref<{ path: string, startY: number, pointerId: number } | null>(null)
+const draggingCollectionPath = ref<string | null>(null)
+const collectionDropTarget = ref<{ path: string, after: boolean } | null>(null)
+
+const collectionTree = computed(() =>
+  buildCollectionTree(store.collections.value, store.collectionOrder.value),
+)
+
+const collectionSiblingMeta = computed(() => {
+  const byParent = new Map<string, string[]>()
+  for (const node of collectionTree.value) {
+    const key = node.parent ?? ''
+    const arr = byParent.get(key)
+    if (arr) arr.push(node.path)
+    else byParent.set(key, [node.path])
+  }
+  const meta = new Map<string, { idx: number, count: number }>()
+  for (const list of byParent.values()) {
+    for (let i = 0; i < list.length; i++) {
+      meta.set(list[i]!, { idx: i, count: list.length })
+    }
+  }
+  return meta
+})
+
+const canReorderCollections = computed(() => {
+  for (const meta of collectionSiblingMeta.value.values()) {
+    if (meta.count > 1) return true
+  }
+  return false
+})
+
+function clearCollectionDrag() {
+  pendingCollectionDrag.value = null
+  draggingCollectionPath.value = null
+  collectionDropTarget.value = null
+  window.removeEventListener('pointermove', handleCollectionPointerMove)
+  window.removeEventListener('pointerup', handleCollectionPointerUp)
+  window.removeEventListener('pointercancel', clearCollectionDrag)
+}
+
+watch(collectionsMenuOpen, (open) => {
+  if (!open) {
+    reorderingCollections.value = false
+    clearCollectionDrag()
+  }
+})
 
 function selectCollectionFilter(path: string | null) {
   store.selectedCollection.value = path
   collectionsMenuOpen.value = false
   void store.refreshClips()
   focusSearch(false)
+}
+
+function enterCollectionReorder() {
+  collectionsMenuOpen.value = true
+  reorderingCollections.value = true
+}
+
+function finishCollectionReorder() {
+  reorderingCollections.value = false
+  clearCollectionDrag()
+}
+
+function nudgeCollection(path: string, delta: -1 | 1) {
+  const nextOrder = moveCollectionSibling(collectionTree.value, path, delta)
+  if (!nextOrder) return
+  void store.setCollectionOrder(nextOrder)
+}
+
+function resetCollectionOrder() {
+  void store.setCollectionOrder([])
+}
+
+function handleCollectionPointerDown(path: string, event: PointerEvent) {
+  if (!reorderingCollections.value || event.button !== 0) return
+  if (event.target instanceof HTMLElement && event.target.closest('button')) return
+  event.preventDefault()
+  clearCollectionDrag()
+  pendingCollectionDrag.value = { path, startY: event.clientY, pointerId: event.pointerId }
+  window.addEventListener('pointermove', handleCollectionPointerMove)
+  window.addEventListener('pointerup', handleCollectionPointerUp)
+  window.addEventListener('pointercancel', clearCollectionDrag)
+}
+
+function handleCollectionPointerMove(event: PointerEvent) {
+  const pending = pendingCollectionDrag.value
+  if (!pending || event.pointerId !== pending.pointerId) return
+  if (!draggingCollectionPath.value) {
+    if (Math.abs(event.clientY - pending.startY) < 4) return
+    draggingCollectionPath.value = pending.path
+  }
+  const dragPath = draggingCollectionPath.value
+  const hit = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null
+  const rowEl = hit?.closest('[data-popover-collection-path]') as HTMLElement | null
+  const targetPath = rowEl?.dataset.popoverCollectionPath
+  if (!rowEl || !targetPath || targetPath === dragPath) {
+    collectionDropTarget.value = null
+    return
+  }
+  const dragNode = collectionTree.value.find(n => n.path === dragPath)
+  const targetNode = collectionTree.value.find(n => n.path === targetPath)
+  if (!dragNode || !targetNode || dragNode.parent !== targetNode.parent) {
+    collectionDropTarget.value = null
+    return
+  }
+  const rect = rowEl.getBoundingClientRect()
+  const after = event.clientY > rect.top + rect.height / 2
+  if (collectionDropTarget.value?.path !== targetPath || collectionDropTarget.value?.after !== after) {
+    collectionDropTarget.value = { path: targetPath, after }
+  }
+}
+
+function handleCollectionPointerUp(event: PointerEvent) {
+  const pending = pendingCollectionDrag.value
+  if (!pending || event.pointerId !== pending.pointerId) return
+  const dragPath = draggingCollectionPath.value
+  const target = collectionDropTarget.value
+  clearCollectionDrag()
+  if (!dragPath || !target) return
+  const nextOrder = reorderCollectionSibling(collectionTree.value, dragPath, target.path, target.after)
+  if (nextOrder) {
+    void store.setCollectionOrder(nextOrder)
+  }
+}
+
+onBeforeUnmount(() => {
+  clearCollectionDrag()
+})
+
+function handleCollectionRowKeydown(path: string, event: KeyboardEvent) {
+  if (!reorderingCollections.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    finishCollectionReorder()
+    return
+  }
+  if (event.altKey && event.key === 'ArrowUp') {
+    event.preventDefault()
+    event.stopPropagation()
+    nudgeCollection(path, -1)
+    return
+  }
+  if (event.altKey && event.key === 'ArrowDown') {
+    event.preventDefault()
+    event.stopPropagation()
+    nudgeCollection(path, 1)
+  }
 }
 
 const activeCollectionLabel = computed(() =>
@@ -84,8 +230,29 @@ const virtualizerOptions = computed(() => ({
 }))
 
 const rowVirtualizer = useVirtualizer(virtualizerOptions)
-const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems())
 const totalHeight = computed(() => rowVirtualizer.value.getTotalSize())
+const visibleVirtualRows = computed(() => {
+  const items = rowVirtualizer.value.getVirtualItems()
+  const list = store.clips.value
+  const out: Array<{ key: number, index: number, start: number, clip: Clip }> = []
+  for (let i = 0; i < items.length; i++) {
+    const vRow = items[i]!
+    const clip = list[vRow.index]
+    if (clip) {
+      out.push({ key: vRow.index, index: vRow.index, start: vRow.start, clip })
+    }
+  }
+  return out
+})
+
+const bundlePosById = computed(() => {
+  const map = new Map<string, number>()
+  const ids = store.bundleClipIds.value
+  for (let i = 0; i < ids.length; i++) {
+    map.set(ids[i]!, i + 1)
+  }
+  return map
+})
 
 watch(() => store.selectedIndex.value, (idx) => {
   if (idx >= 0 && store.clips.value.length > 0) {
@@ -142,6 +309,8 @@ function handleKeydown(event: KeyboardEvent) {
     || store.settingsOpen.value
     || store.helpOpen.value
     || store.collectionPickerClip.value !== null
+    || store.collectionManagerOpen.value
+    || reorderingCollections.value
     || annotateClip.value !== null
   ) return
 
@@ -257,7 +426,7 @@ onMounted(() => window.addEventListener('keydown', handleKeydown))
 onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
 
 function bundlePosition(clipId: string): number {
-  return store.bundleClipIds.value.indexOf(clipId) + 1
+  return bundlePosById.value.get(clipId) ?? 0
 }
 
 function handleRowSelect(clip: Clip) {
@@ -337,11 +506,11 @@ function closeRowContextMenu() {
         <div class="flex shrink-0 items-center gap-1.5">
           <UPopover
             v-model:open="collectionsMenuOpen"
-            mode="hover"
+            :mode="reorderingCollections ? 'click' : 'hover'"
             :open-delay="60"
             :close-delay="140"
             :content="{ align: 'end', sideOffset: 6 }"
-            :ui="{ content: 'min-w-[200px] max-w-[280px] p-1' }"
+            :ui="{ content: 'min-w-[232px] max-w-[300px] p-1' }"
           >
             <UButton
               size="xs"
@@ -355,48 +524,162 @@ function closeRowContextMenu() {
             </UButton>
 
             <template #content>
-              <div class="max-h-64 space-y-0.5 overflow-y-auto">
-                <button
-                  type="button"
-                  class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--ui-bg-elevated)]"
-                  :class="!store.selectedCollection.value
-                    ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent)]'
-                    : 'text-[var(--tote-text)]'"
-                  @click="selectCollectionFilter(null)"
+              <div class="flex flex-col">
+                <div
+                  v-if="reorderingCollections"
+                  class="mb-1 flex items-center justify-between gap-2 border-b border-[var(--tote-border)] px-2 pb-1.5 pt-0.5 text-[11px]"
                 >
-                  <span class="flex items-center gap-1.5">
-                    <UIcon name="i-lucide-folder" class="size-3.5 shrink-0 opacity-75" />
-                    <span>All collections</span>
-                  </span>
-                  <UIcon v-if="!store.selectedCollection.value" name="i-lucide-check" class="size-3.5 shrink-0" />
-                </button>
+                  <span class="font-medium text-[var(--tote-text)]">Reorder collections</span>
+                  <span class="text-[var(--tote-text-muted)]">Drag or Alt+↑/↓</span>
+                </div>
 
-                <div v-if="collectionTree.length > 0" class="my-1 border-t border-[var(--tote-border)]" />
+                <div class="max-h-64 space-y-0.5 overflow-y-auto">
+                  <template v-if="!reorderingCollections">
+                    <button
+                      type="button"
+                      class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--ui-bg-elevated)]"
+                      :class="!store.selectedCollection.value
+                        ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent)]'
+                        : 'text-[var(--tote-text)]'"
+                      @click="selectCollectionFilter(null)"
+                    >
+                      <span class="flex items-center gap-1.5">
+                        <UIcon name="i-lucide-folder" class="size-3.5 shrink-0 opacity-75" />
+                        <span>All collections</span>
+                      </span>
+                      <UIcon v-if="!store.selectedCollection.value" name="i-lucide-check" class="size-3.5 shrink-0" />
+                    </button>
 
-                <button
-                  v-for="node in collectionTree"
-                  :key="node.path"
-                  type="button"
-                  class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--ui-bg-elevated)]"
-                  :class="store.selectedCollection.value === node.path
-                    ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent)]'
-                    : 'text-[var(--tote-text)]'"
-                  :style="{ paddingLeft: `${8 + node.depth * 14}px` }"
-                  @click="selectCollectionFilter(node.path)"
-                >
-                  <span class="flex min-w-0 items-center gap-1.5 truncate">
-                    <UIcon
-                      :name="node.depth > 0 ? 'i-lucide-corner-down-right' : 'i-lucide-folder'"
-                      class="size-3.5 shrink-0 opacity-75"
+                    <div v-if="collectionTree.length > 0" class="my-1 border-t border-[var(--tote-border)]" />
+                  </template>
+
+                  <template v-for="node in collectionTree" :key="node.path">
+                    <div
+                      v-if="reorderingCollections && collectionDropTarget?.path === node.path && !collectionDropTarget.after"
+                      class="mx-2 h-0.5 rounded-full bg-[var(--tote-accent)]"
                     />
-                    <span class="truncate">{{ node.name }}</span>
-                  </span>
-                  <UIcon
-                    v-if="store.selectedCollection.value === node.path"
-                    name="i-lucide-check"
-                    class="size-3.5 shrink-0"
-                  />
-                </button>
+
+                    <div
+                      v-if="reorderingCollections"
+                      :data-popover-collection-path="node.path"
+                      tabindex="0"
+                      class="flex w-full select-none items-center justify-between gap-1.5 rounded-md px-2 py-1 text-left text-xs text-[var(--tote-text)] transition-[opacity,background-color] duration-100 hover:bg-[var(--ui-bg-elevated)] focus-visible:outline-2 focus-visible:outline-[var(--tote-accent)]"
+                      :class="[
+                        draggingCollectionPath === node.path ? 'cursor-grabbing bg-[var(--tote-surface-selected)] opacity-60' : 'cursor-grab',
+                      ]"
+                      :style="{ paddingLeft: `${6 + node.depth * 14}px` }"
+                      @pointerdown="handleCollectionPointerDown(node.path, $event)"
+                      @keydown="handleCollectionRowKeydown(node.path, $event)"
+                    >
+                      <span class="flex min-w-0 items-center gap-1.5 truncate">
+                        <UIcon
+                          name="i-lucide-grip-vertical"
+                          class="size-3.5 shrink-0 text-[var(--tote-text-muted)]"
+                          aria-hidden="true"
+                        />
+                        <UIcon
+                          :name="node.depth > 0 ? 'i-lucide-corner-down-right' : 'i-lucide-folder'"
+                          class="size-3.5 shrink-0 opacity-75"
+                        />
+                        <span class="truncate">{{ node.name }}</span>
+                      </span>
+                      <span class="flex shrink-0 items-center gap-0.5">
+                        <UButton
+                          size="xs"
+                          square
+                          color="neutral"
+                          variant="ghost"
+                          icon="i-lucide-chevron-up"
+                          :disabled="(collectionSiblingMeta.get(node.path)?.idx ?? 0) === 0"
+                          :aria-label="`Move ${node.name} up`"
+                          @click.stop="nudgeCollection(node.path, -1)"
+                        />
+                        <UButton
+                          size="xs"
+                          square
+                          color="neutral"
+                          variant="ghost"
+                          icon="i-lucide-chevron-down"
+                          :disabled="(collectionSiblingMeta.get(node.path)?.idx ?? 0) >= (collectionSiblingMeta.get(node.path)?.count ?? 1) - 1"
+                          :aria-label="`Move ${node.name} down`"
+                          @click.stop="nudgeCollection(node.path, 1)"
+                        />
+                      </span>
+                    </div>
+
+                    <button
+                      v-else
+                      type="button"
+                      class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--ui-bg-elevated)]"
+                      :class="store.selectedCollection.value === node.path
+                        ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent)]'
+                        : 'text-[var(--tote-text)]'"
+                      :style="{ paddingLeft: `${8 + node.depth * 14}px` }"
+                      @click="selectCollectionFilter(node.path)"
+                    >
+                      <span class="flex min-w-0 items-center gap-1.5 truncate">
+                        <UIcon
+                          :name="node.depth > 0 ? 'i-lucide-corner-down-right' : 'i-lucide-folder'"
+                          class="size-3.5 shrink-0 opacity-75"
+                        />
+                        <span class="truncate">{{ node.name }}</span>
+                      </span>
+                      <UIcon
+                        v-if="store.selectedCollection.value === node.path"
+                        name="i-lucide-check"
+                        class="size-3.5 shrink-0"
+                      />
+                    </button>
+
+                    <div
+                      v-if="reorderingCollections && collectionDropTarget?.path === node.path && collectionDropTarget.after"
+                      class="mx-2 h-0.5 rounded-full bg-[var(--tote-accent)]"
+                    />
+                  </template>
+                </div>
+
+                <div
+                  v-if="reorderingCollections || collectionTree.length > 0"
+                  class="mt-1 flex items-center justify-between gap-2 border-t border-[var(--tote-border)] px-2 pb-0.5 pt-1.5 text-[11px]"
+                >
+                  <template v-if="reorderingCollections">
+                    <button
+                      type="button"
+                      class="text-[var(--tote-text-muted)] transition-colors hover:text-[var(--tote-text)] disabled:opacity-40"
+                      :disabled="store.collectionOrder.value.length === 0"
+                      @click="resetCollectionOrder"
+                    >
+                      Reset A-Z
+                    </button>
+                    <UButton
+                      size="xs"
+                      color="primary"
+                      variant="soft"
+                      @click="finishCollectionReorder"
+                    >
+                      Done
+                    </UButton>
+                  </template>
+                  <template v-else>
+                    <button
+                      type="button"
+                      class="inline-flex cursor-pointer items-center gap-1 text-[var(--tote-text-muted)] transition-colors hover:text-[var(--tote-text)]"
+                      @click.stop="collectionsMenuOpen = false; store.collectionManagerOpen.value = true"
+                    >
+                      <UIcon name="i-lucide-sliders-horizontal" class="size-3" />
+                      <span>Manage</span>
+                    </button>
+                    <button
+                      v-if="canReorderCollections"
+                      type="button"
+                      class="inline-flex cursor-pointer items-center gap-1 font-medium text-[var(--tote-text-muted)] transition-colors hover:text-[var(--tote-text)]"
+                      @click.stop="enterCollectionReorder"
+                    >
+                      <UIcon name="i-lucide-arrow-up-down" class="size-3" />
+                      <span>Edit order</span>
+                    </button>
+                  </template>
+                </div>
               </div>
             </template>
           </UPopover>
@@ -532,6 +815,7 @@ function closeRowContextMenu() {
           :preview-open="store.previewOpen.value"
           :bundle-active="store.bundleClipIds.value.length > 0"
           :bundle-position="bundlePosition"
+          :scroll-element="listContainerRef"
           :now-ms="nowMs"
           @select="handleRowSelect"
           @open-preview="c => { store.selectedClipId.value = c.id; store.previewOpen.value = true }"
@@ -545,26 +829,37 @@ function closeRowContextMenu() {
           class="relative w-full"
           :style="{ height: `${totalHeight}px` }"
         >
-          <template v-for="vRow in virtualRows" :key="store.clips.value[vRow.index]?.id ?? vRow.key">
-            <ClipListRow
-              v-if="store.clips.value[vRow.index]"
-              :clip="store.clips.value[vRow.index]!"
-              :index="vRow.index"
-              :start="vRow.start"
-              :selected="store.selectedIndex.value === vRow.index"
-              :pulsed="store.pulsedClipId.value === store.clips.value[vRow.index]!.id"
-              :copied="store.copiedClipId.value === store.clips.value[vRow.index]!.id"
-              :preview-open="store.previewOpen.value"
-              :bundle-active="store.bundleClipIds.value.length > 0"
-              :bundle-pos="bundlePosition(store.clips.value[vRow.index]!.id)"
-              :now-ms="nowMs"
-              @select="handleRowSelect"
-              @open-preview="c => { store.selectedClipId.value = c.id; store.previewOpen.value = true }"
-              @toggle-bundle="c => store.toggleBundleClip(c)"
-              @quick-copy="handleRowQuickCopy"
-              @contextmenu="openRowContextMenu"
-            />
-          </template>
+          <ClipListRow
+            v-for="row in visibleVirtualRows"
+            :key="row.key"
+            v-memo="[
+              row.clip,
+              row.index,
+              row.start,
+              store.selectedIndex.value === row.index,
+              store.pulsedClipId.value === row.clip.id,
+              store.copiedClipId.value === row.clip.id,
+              store.previewOpen.value,
+              store.bundleClipIds.value.length > 0,
+              bundlePosById.get(row.clip.id) ?? 0,
+              nowMs,
+            ]"
+            :clip="row.clip"
+            :index="row.index"
+            :start="row.start"
+            :selected="store.selectedIndex.value === row.index"
+            :pulsed="store.pulsedClipId.value === row.clip.id"
+            :copied="store.copiedClipId.value === row.clip.id"
+            :preview-open="store.previewOpen.value"
+            :bundle-active="store.bundleClipIds.value.length > 0"
+            :bundle-pos="bundlePosById.get(row.clip.id) ?? 0"
+            :now-ms="nowMs"
+            @select="handleRowSelect"
+            @open-preview="c => { store.selectedClipId.value = c.id; store.previewOpen.value = true }"
+            @toggle-bundle="c => store.toggleBundleClip(c)"
+            @quick-copy="handleRowQuickCopy"
+            @contextmenu="openRowContextMenu"
+          />
         </div>
       </div>
 

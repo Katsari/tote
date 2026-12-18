@@ -19,6 +19,8 @@ export interface Clip {
   expiresAt: number | null
   createdAt: number
   updatedAt: number
+  /** True when loaded from the slim list projection before full content hydration. */
+  summary?: boolean
 }
 
 export interface ClipFilter {

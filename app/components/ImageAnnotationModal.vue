@@ -75,6 +75,19 @@ const backdrop = ref<BackdropConfig>({ ...DEFAULT_BACKDROP })
 const backdropPopoverOpen = ref(false)
 const stageReady = ref(false)
 let closingModal = false
+let windowExpanded = false
+
+function expandEditorWindow(): Promise<void> {
+  if (windowExpanded) return Promise.resolve()
+  windowExpanded = true
+  return bridge.setEditorExpanded(true).catch(() => {})
+}
+
+function restoreEditorWindow() {
+  if (!windowExpanded) return
+  windowExpanded = false
+  void bridge.setEditorExpanded(false).catch(() => {})
+}
 
 const BACKDROP_PADDINGS: Array<{ label: string, value: 32 | 64 | 96 }> = [
   { label: 'S', value: 32 },
@@ -385,7 +398,7 @@ watch(
     if (isOpen) {
       stageReady.value = false
       void Promise.all([
-        bridge.setEditorExpanded(true).catch(() => {}),
+        expandEditorWindow(),
         loadClipImage(),
       ]).then(() => {
         requestAnimationFrame(() => {
@@ -405,14 +418,14 @@ watch(
       draftTextBox.value = null
       selectedId.value = null
       revokeObjectUrl()
-      void bridge.setEditorExpanded(false).catch(() => {})
+      restoreEditorWindow()
     }
   },
   { immediate: true },
 )
 
 onBeforeUnmount(() => {
-  void bridge.setEditorExpanded(false).catch(() => {})
+  restoreEditorWindow()
   revokeObjectUrl()
 })
 

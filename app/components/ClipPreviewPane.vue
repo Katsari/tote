@@ -26,9 +26,10 @@ const savingEdit = ref(false)
 const imageFailed = ref(false)
 const annotateOpen = ref(false)
 let copiedFieldTimer: ReturnType<typeof setTimeout> | null = null
+let urlPreviewTimer: ReturnType<typeof setTimeout> | null = null
 
 function handleAnnotatedSaved(updated: import('~/types/tote').Clip) {
-  store.clips.value = store.clips.value.map(c => (c.id === updated.id ? updated : c))
+  store.replaceClip(updated)
 }
 
 function openAnnotateForCurrentImage() {
@@ -43,6 +44,10 @@ onBeforeUnmount(() => {
   if (copiedFieldTimer) {
     clearTimeout(copiedFieldTimer)
     copiedFieldTimer = null
+  }
+  if (urlPreviewTimer) {
+    clearTimeout(urlPreviewTimer)
+    urlPreviewTimer = null
   }
 })
 
@@ -211,6 +216,10 @@ watch(
   [() => clip.value?.id, () => clip.value?.kind, () => clip.value?.content],
   ([, kind, content]) => {
     const seq = ++urlPreviewRequestSeq
+    if (urlPreviewTimer) {
+      clearTimeout(urlPreviewTimer)
+      urlPreviewTimer = null
+    }
     if (kind !== 'link' || !content?.trim()) {
       urlPreview.value = null
       urlPreviewLoading.value = false
@@ -218,22 +227,26 @@ watch(
     }
     urlPreview.value = null
     urlPreviewLoading.value = true
-    void bridge.fetchUrlPreview(content.trim())
-      .then((res) => {
-        if (seq === urlPreviewRequestSeq) {
-          urlPreview.value = res
-        }
-      })
-      .catch(() => {
-        if (seq === urlPreviewRequestSeq) {
-          urlPreview.value = null
-        }
-      })
-      .finally(() => {
-        if (seq === urlPreviewRequestSeq) {
-          urlPreviewLoading.value = false
-        }
-      })
+    const targetUrl = content.trim()
+    urlPreviewTimer = setTimeout(() => {
+      urlPreviewTimer = null
+      void bridge.fetchUrlPreview(targetUrl)
+        .then((res) => {
+          if (seq === urlPreviewRequestSeq) {
+            urlPreview.value = res
+          }
+        })
+        .catch(() => {
+          if (seq === urlPreviewRequestSeq) {
+            urlPreview.value = null
+          }
+        })
+        .finally(() => {
+          if (seq === urlPreviewRequestSeq) {
+            urlPreviewLoading.value = false
+          }
+        })
+    }, 120)
   },
   { immediate: true },
 )
@@ -424,8 +437,15 @@ async function runTextCleanup() {
 
     <!-- Body -->
     <div class="tote-contain min-h-0 flex-1 overflow-y-auto">
+      <!-- Loading full clip content from slim list projection -->
+      <div v-if="clip.summary && clip.kind !== 'color' && clip.kind !== 'image'" class="flex flex-col gap-2 p-3">
+        <div class="h-3.5 w-3/4 rounded-xs bg-[var(--tote-surface-subtle)]" />
+        <div class="h-3.5 w-full rounded-xs bg-[var(--tote-surface-subtle)]" />
+        <div class="h-3.5 w-2/3 rounded-xs bg-[var(--tote-surface-subtle)]" />
+      </div>
+
       <!-- Inline edit mode -->
-      <div v-if="store.editingClip.value" class="flex h-full flex-col gap-2 p-3">
+      <div v-else-if="store.editingClip.value" class="flex h-full flex-col gap-2 p-3">
         <div class="min-h-0 flex-1 overflow-hidden rounded-md border border-[var(--tote-border-strong)] bg-[var(--tote-bg)]">
           <Suspense>
             <ToteCodeEditor
@@ -702,7 +722,6 @@ async function runTextCleanup() {
       <div v-else-if="clip.kind === 'code'">
         <Suspense v-if="clip.content.length <= 100_000">
           <ToteCodeEditor
-            :key="clip.id"
             :model-value="clip.content"
             :language="previewLanguage"
             readonly

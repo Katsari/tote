@@ -52,9 +52,10 @@ export const toteHighlightStyle = HighlightStyle.define([
   { tag: tags.invalid, color: 'var(--tote-danger)' },
 ])
 
-export function createToteEditorBaseExtensions(options: { showLineNumbers?: boolean, readonly?: boolean } = {}): Extension[] {
+export function createToteEditorBaseExtensions(options: { showLineNumbers?: boolean, readonly?: boolean, compact?: boolean } = {}): Extension[] {
   const showLineNumbers = options.showLineNumbers ?? true
   const readonly = options.readonly ?? false
+  const compact = options.compact ?? false
 
   if (readonly) {
     return [
@@ -70,7 +71,7 @@ export function createToteEditorBaseExtensions(options: { showLineNumbers?: bool
     ...(showLineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : []),
     highlightSpecialChars(),
     history(),
-    foldGutter(),
+    ...(!compact ? [foldGutter()] : []),
     drawSelection(),
     indentOnInput(),
     bracketMatching(),

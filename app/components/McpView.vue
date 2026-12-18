@@ -1,11 +1,38 @@
 <script setup lang="ts">
-import { writeSystemClipboard } from '~/composables/useToteBridge'
-import { clipTypeLabel, formatRelativeAge, formatUserError } from '~/utils/format'
+import type { Clip } from '~/types/tote'
+import { resolveImageSrc, writeSystemClipboard } from '~/composables/useToteBridge'
+import { formatCollectionBreadcrumb } from '~/utils/collections'
+import { clipTypeLabel, formatBytes, formatRelativeAge, formatUserError, lineCount } from '~/utils/format'
 
 const store = useToteStore()
 const toast = useToast()
 const copiedConfig = ref(false)
+const expandedId = ref<string | null>(null)
 let copiedConfigTimer: ReturnType<typeof setTimeout> | null = null
+
+function toggleExpanded(id: string) {
+  expandedId.value = expandedId.value === id ? null : id
+}
+
+function isExpanded(id: string): boolean {
+  return expandedId.value === id
+}
+
+function clipSummaryMeta(clip: Clip): string {
+  const parts: string[] = []
+  if (clip.collection) {
+    parts.push(formatCollectionBreadcrumb(clip.collection))
+  }
+  if (clip.kind === 'image' && clip.width && clip.height) {
+    parts.push(`${clip.width}×${clip.height}`)
+  }
+  else {
+    const lines = lineCount(clip.content)
+    parts.push(lines === 1 ? '1 line' : `${lines} lines`)
+  }
+  parts.push(formatBytes(clip.byteSize))
+  return parts.join('  ')
+}
 
 onBeforeUnmount(() => {
   if (copiedConfigTimer) {
@@ -93,11 +120,16 @@ async function copyConfigSnippet() {
 
     <!-- From Agent -->
     <div class="border-b border-[var(--tote-border)] px-4 py-3">
-      <div class="mb-2 flex items-center justify-between">
-        <h2 class="text-xs font-semibold text-[var(--tote-text)]">
-          From agent
-        </h2>
-        <span class="tote-meta-mono font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <h2 class="text-xs font-semibold text-[var(--tote-text)]">
+            From agent
+          </h2>
+          <p class="text-[11px] text-[var(--tote-text-muted)]">
+            Sent to Tote by an MCP client. Click a row to read the full clip.
+          </p>
+        </div>
+        <span class="tote-meta-mono shrink-0 font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
           {{ store.allAgentClips.value.length }}
         </span>
       </div>
@@ -110,30 +142,101 @@ async function copyConfigSnippet() {
         <div
           v-for="clip in store.allAgentClips.value"
           :key="clip.id"
-          class="flex items-center justify-between gap-3 py-2 text-[13px]"
+          class="flex flex-col"
         >
-          <div class="flex min-w-0 flex-1 items-center gap-2.5">
-            <span class="tote-meta-mono w-8 shrink-0 font-mono text-[11px] font-medium text-[var(--tote-text-muted)]">
-              {{ clipTypeLabel(clip) }}
-            </span>
-            <span dir="auto" class="min-w-0 truncate" :class="clip.kind === 'code' ? 'font-mono' : ''">
-              {{ clip.preview }}
-            </span>
-          </div>
-          <div class="flex shrink-0 items-center gap-2">
-            <span class="tote-meta-mono font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
-              {{ formatRelativeAge(clip.updatedAt) }}
-            </span>
-            <UTooltip text="Paste clip">
-              <UButton
-                size="xs"
-                color="neutral"
-                variant="ghost"
-                icon="i-lucide-clipboard-paste"
-                aria-label="Paste clip"
-                @click="void store.pasteClip(clip)"
+          <div
+            role="button"
+            tabindex="0"
+            :aria-expanded="isExpanded(clip.id)"
+            class="flex cursor-pointer items-center justify-between gap-3 py-2 text-[13px] transition-colors hover:bg-[var(--tote-surface-hover)]"
+            @click="toggleExpanded(clip.id)"
+            @keydown.enter.prevent="toggleExpanded(clip.id)"
+            @keydown.space.prevent="toggleExpanded(clip.id)"
+          >
+            <div class="flex min-w-0 flex-1 items-center gap-2">
+              <UIcon
+                name="i-lucide-chevron-right"
+                class="size-3.5 shrink-0 text-[var(--tote-text-muted)] transition-transform duration-150"
+                :class="isExpanded(clip.id) ? 'rotate-90 text-[var(--tote-text)]' : ''"
               />
-            </UTooltip>
+              <span class="tote-meta-mono w-8 shrink-0 font-mono text-[11px] font-medium text-[var(--tote-text-muted)]">
+                {{ clipTypeLabel(clip) }}
+              </span>
+              <span dir="auto" class="min-w-0 truncate" :class="clip.kind === 'code' ? 'font-mono' : ''">
+                {{ clip.preview }}
+              </span>
+            </div>
+            <div class="flex shrink-0 items-center gap-1.5" @click.stop>
+              <span
+                v-if="clip.collection"
+                class="hidden max-w-[110px] truncate text-[11px] text-[var(--tote-text-muted)] sm:inline"
+              >
+                {{ formatCollectionBreadcrumb(clip.collection) }}
+              </span>
+              <span class="tote-meta-mono font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
+                {{ formatRelativeAge(clip.updatedAt) }}
+              </span>
+              <UTooltip text="Open in Clips preview">
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  icon="i-lucide-arrow-up-right"
+                  aria-label="Open in Clips preview"
+                  @click="void store.openClipInPreview(clip)"
+                />
+              </UTooltip>
+              <UTooltip text="Paste clip">
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  icon="i-lucide-clipboard-paste"
+                  aria-label="Paste clip"
+                  @click="void store.pasteClip(clip)"
+                />
+              </UTooltip>
+            </div>
+          </div>
+
+          <div
+            v-if="isExpanded(clip.id)"
+            class="border-t border-[var(--tote-border)] bg-[var(--tote-surface)] px-3 py-2.5"
+          >
+            <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--tote-text-muted)]">
+              <span class="tote-meta-mono font-mono tabular-nums">{{ clipSummaryMeta(clip) }}</span>
+              <div class="flex items-center gap-1">
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="soft"
+                  icon="i-lucide-copy"
+                  @click="void store.pasteClip(clip, { copyOnly: true })"
+                >
+                  Copy
+                </UButton>
+                <UButton
+                  size="xs"
+                  color="primary"
+                  variant="soft"
+                  icon="i-lucide-arrow-up-right"
+                  @click="void store.openClipInPreview(clip)"
+                >
+                  Open in Clips
+                </UButton>
+              </div>
+            </div>
+            <img
+              v-if="clip.kind === 'image' && resolveImageSrc(clip.imagePath)"
+              :src="resolveImageSrc(clip.imagePath)!"
+              :alt="clip.preview"
+              class="max-h-64 max-w-full rounded-sm border border-[var(--tote-border)] object-contain"
+            >
+            <pre
+              v-else
+              dir="auto"
+              class="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-sm border border-[var(--tote-border)] bg-[var(--tote-bg)] p-2.5 font-mono text-xs leading-relaxed text-[var(--tote-text)] [overflow-wrap:anywhere]"
+            >{{ clip.content }}</pre>
           </div>
         </div>
       </div>
@@ -141,11 +244,16 @@ async function copyConfigSnippet() {
 
     <!-- Shared with agents -->
     <div class="border-b border-[var(--tote-border)] px-4 py-3">
-      <div class="mb-2 flex items-center justify-between">
-        <h2 class="text-xs font-semibold text-[var(--tote-text)]">
-          Shared with agents
-        </h2>
-        <span class="tote-meta-mono font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <h2 class="text-xs font-semibold text-[var(--tote-text)]">
+            Shared with agents
+          </h2>
+          <p class="text-[11px] text-[var(--tote-text-muted)]">
+            Clips you explicitly allowed MCP clients to read.
+          </p>
+        </div>
+        <span class="tote-meta-mono shrink-0 font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
           {{ store.allMcpSharedClips.value.length }}
         </span>
       </div>
@@ -158,37 +266,102 @@ async function copyConfigSnippet() {
         <div
           v-for="clip in store.allMcpSharedClips.value"
           :key="clip.id"
-          class="flex items-center justify-between gap-3 py-2 text-[13px]"
+          class="flex flex-col"
         >
-          <div class="flex min-w-0 flex-1 items-center gap-2.5">
-            <span class="tote-meta-mono w-8 shrink-0 font-mono text-[11px] font-medium text-[var(--tote-text-muted)]">
-              {{ clipTypeLabel(clip) }}
-            </span>
-            <span dir="auto" class="min-w-0 truncate" :class="clip.kind === 'code' ? 'font-mono' : ''">
-              {{ clip.preview }}
-            </span>
+          <div
+            role="button"
+            tabindex="0"
+            :aria-expanded="isExpanded(`shared:${clip.id}`)"
+            class="flex cursor-pointer items-center justify-between gap-3 py-2 text-[13px] transition-colors hover:bg-[var(--tote-surface-hover)]"
+            @click="toggleExpanded(`shared:${clip.id}`)"
+            @keydown.enter.prevent="toggleExpanded(`shared:${clip.id}`)"
+            @keydown.space.prevent="toggleExpanded(`shared:${clip.id}`)"
+          >
+            <div class="flex min-w-0 flex-1 items-center gap-2">
+              <UIcon
+                name="i-lucide-chevron-right"
+                class="size-3.5 shrink-0 text-[var(--tote-text-muted)] transition-transform duration-150"
+                :class="isExpanded(`shared:${clip.id}`) ? 'rotate-90 text-[var(--tote-text)]' : ''"
+              />
+              <span class="tote-meta-mono w-8 shrink-0 font-mono text-[11px] font-medium text-[var(--tote-text-muted)]">
+                {{ clipTypeLabel(clip) }}
+              </span>
+              <span dir="auto" class="min-w-0 truncate" :class="clip.kind === 'code' ? 'font-mono' : ''">
+                {{ clip.preview }}
+              </span>
+            </div>
+            <div class="flex shrink-0 items-center gap-1" @click.stop>
+              <UTooltip text="Open in Clips preview">
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  icon="i-lucide-arrow-up-right"
+                  aria-label="Open in Clips preview"
+                  @click="void store.openClipInPreview(clip)"
+                />
+              </UTooltip>
+              <UTooltip text="Copy clip">
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  icon="i-lucide-copy"
+                  aria-label="Copy clip"
+                  @click="void store.pasteClip(clip, { copyOnly: true })"
+                />
+              </UTooltip>
+              <UTooltip text="Stop sharing with agents">
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  icon="i-lucide-x"
+                  aria-label="Stop sharing clip"
+                  @click="void store.toggleMcpShared(clip)"
+                />
+              </UTooltip>
+            </div>
           </div>
-          <div class="flex shrink-0 items-center gap-1">
-            <UTooltip text="Copy clip">
-              <UButton
-                size="xs"
-                color="neutral"
-                variant="ghost"
-                icon="i-lucide-copy"
-                aria-label="Copy clip"
-                @click="void store.pasteClip(clip, { copyOnly: true })"
-              />
-            </UTooltip>
-            <UTooltip text="Stop sharing with agents">
-              <UButton
-                size="xs"
-                color="neutral"
-                variant="ghost"
-                icon="i-lucide-x"
-                aria-label="Stop sharing clip"
-                @click="void store.toggleMcpShared(clip)"
-              />
-            </UTooltip>
+
+          <div
+            v-if="isExpanded(`shared:${clip.id}`)"
+            class="border-t border-[var(--tote-border)] bg-[var(--tote-surface)] px-3 py-2.5"
+          >
+            <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--tote-text-muted)]">
+              <span class="tote-meta-mono font-mono tabular-nums">{{ clipSummaryMeta(clip) }}</span>
+              <div class="flex items-center gap-1">
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="soft"
+                  icon="i-lucide-copy"
+                  @click="void store.pasteClip(clip, { copyOnly: true })"
+                >
+                  Copy
+                </UButton>
+                <UButton
+                  size="xs"
+                  color="primary"
+                  variant="soft"
+                  icon="i-lucide-arrow-up-right"
+                  @click="void store.openClipInPreview(clip)"
+                >
+                  Open in Clips
+                </UButton>
+              </div>
+            </div>
+            <img
+              v-if="clip.kind === 'image' && resolveImageSrc(clip.imagePath)"
+              :src="resolveImageSrc(clip.imagePath)!"
+              :alt="clip.preview"
+              class="max-h-64 max-w-full rounded-sm border border-[var(--tote-border)] object-contain"
+            >
+            <pre
+              v-else
+              dir="auto"
+              class="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-sm border border-[var(--tote-border)] bg-[var(--tote-bg)] p-2.5 font-mono text-xs leading-relaxed text-[var(--tote-text)] [overflow-wrap:anywhere]"
+            >{{ clip.content }}</pre>
           </div>
         </div>
       </div>

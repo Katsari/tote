@@ -31,6 +31,7 @@ struct JsonRpcRequest {
 /// Local JSON-RPC 2.0 MCP stdio server sharing Tote's SQLite WAL database.
 pub struct McpServer {
     db: Db,
+    images_dir: Option<PathBuf>,
     client_name: String,
 }
 
@@ -38,12 +39,25 @@ impl McpServer {
     pub fn new(db: Db) -> Self {
         Self {
             db,
+            images_dir: None,
+            client_name: "unknown".to_string(),
+        }
+    }
+
+    pub fn with_images_dir(db: Db, images_dir: PathBuf) -> Self {
+        Self {
+            db,
+            images_dir: Some(images_dir),
             client_name: "unknown".to_string(),
         }
     }
 
     pub fn db(&self) -> &Db {
         &self.db
+    }
+
+    pub fn images_dir(&self) -> Option<&std::path::Path> {
+        self.images_dir.as_deref()
     }
 
     pub fn handle_line(&mut self, line: &str) -> Option<String> {
@@ -172,7 +186,10 @@ fn error_response(id: Value, code: i32, message: &str) -> String {
 }
 
 pub fn run_stdio_with_db(db: Db) -> io::Result<()> {
-    let mut server = McpServer::new(db);
+    run_stdio_with_server(McpServer::new(db))
+}
+
+fn run_stdio_with_server(mut server: McpServer) -> io::Result<()> {
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut out = stdout.lock();
@@ -199,7 +216,11 @@ pub fn run_stdio_from_args() -> ToteResult<()> {
     }
     let path = db_path.unwrap_or_else(default_db_path);
     let db = Db::open(&path)?;
-    run_stdio_with_db(db)?;
+    let server = match path.parent() {
+        Some(parent) => McpServer::with_images_dir(db, parent.join(crate::config::IMAGES_DIRNAME)),
+        None => McpServer::new(db),
+    };
+    run_stdio_with_server(server)?;
     Ok(())
 }
 
@@ -263,6 +284,7 @@ mod tests {
                 "tote_search",
                 "tote_read_scratchpad",
                 "tote_push",
+                "tote_push_image",
                 "tote_bundle",
             ]
         );
@@ -431,7 +453,7 @@ mod tests {
             .to_string();
         let clip = server.db().get_clip(&pushed_id).unwrap().unwrap();
         assert_eq!(clip.source_app.as_deref(), Some(MCP_AGENT_SOURCE_APP));
-        assert!(clip.mcp_shared);
+        assert!(!clip.mcp_shared);
         assert!(clip.pinned);
 
         server
@@ -453,5 +475,84 @@ mod tests {
 
         assert!(server.db().verify_mcp_audit_chain().unwrap());
         assert_eq!(server.db().list_mcp_audit_log(10).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn push_image_validates_copies_into_images_dir_and_dedups() {
+        let base = std::env::temp_dir().join(format!("tote-mcp-img-{}", uuid::Uuid::new_v4()));
+        let images_dir = base.join("images");
+        std::fs::create_dir_all(&base).unwrap();
+        let src_png = base.join("sample.png");
+        let mut png_bytes = vec![
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D', b'R',
+            0x00, 0x00, 0x00, 0x02,
+            0x00, 0x00, 0x00, 0x03,
+            0x08, 0x06, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+        ];
+        png_bytes.extend_from_slice(&[0u8; 8]);
+        std::fs::write(&src_png, &png_bytes).unwrap();
+
+        let bad_file = base.join("not-image.txt");
+        std::fs::write(&bad_file, b"hello").unwrap();
+
+        let db = Db::open_in_memory().unwrap();
+        let mut server = McpServer::with_images_dir(db, images_dir.clone());
+        call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "clientInfo": { "name": "Test Client" } }
+            }),
+        );
+        let client = server.db().get_mcp_client_by_name("Test Client").unwrap().unwrap();
+        server.db().set_mcp_client_approved(&client.id, true).unwrap();
+
+        let rejected = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": { "name": "tote_push_image", "arguments": { "path": bad_file.to_str().unwrap() } }
+            }),
+        );
+        assert_eq!(rejected["result"]["isError"], true);
+
+        let pushed = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "tote_push_image",
+                    "arguments": {
+                        "path": src_png.to_str().unwrap(),
+                        "collection": "Work/UI",
+                        "ocr_text": "Icon preview"
+                    }
+                }
+            }),
+        );
+        assert_ne!(pushed["result"]["isError"], true);
+        let payload: Value = serde_json::from_str(pushed["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(payload["kind"], "image");
+        assert_eq!(payload["width"], 2);
+        assert_eq!(payload["height"], 3);
+
+        let clip = server.db().get_clip(payload["id"].as_str().unwrap()).unwrap().unwrap();
+        assert!(!clip.mcp_shared);
+        assert_eq!(clip.source_app.as_deref(), Some(MCP_AGENT_SOURCE_APP));
+        assert_eq!(clip.collection.as_deref(), Some("Work/UI"));
+        assert_eq!(clip.ocr_text.as_deref(), Some("Icon preview"));
+        let stored_path = std::path::PathBuf::from(clip.image_path.unwrap());
+        assert!(stored_path.starts_with(&images_dir));
+        assert!(stored_path.is_file());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

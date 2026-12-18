@@ -41,7 +41,7 @@ watch(imageSrc, () => {
     role="option"
     :aria-selected="props.selected"
     draggable="true"
-    class="group absolute left-0 top-0 flex h-9 w-full cursor-pointer select-none items-center gap-2.5 overflow-hidden border-b border-[var(--tote-border)] px-3 text-[13px] transition-colors duration-100"
+    class="tote-row-contain group absolute left-0 top-0 flex h-9 w-full cursor-pointer select-none items-center gap-2.5 overflow-hidden border-b border-[var(--tote-border)] px-3 text-[13px]"
     :class="[
       props.selected
         ? 'bg-[var(--tote-surface-selected)] text-[var(--tote-text)]'
@@ -71,7 +71,7 @@ watch(imageSrc, () => {
       </button>
       <span
         v-else
-        class="tote-meta-mono w-4 shrink-0 text-right font-mono text-[11px] tabular-nums transition-colors duration-100"
+        class="tote-meta-mono w-4 shrink-0 text-right font-mono text-[11px] tabular-nums"
         :class="props.selected ? 'font-semibold text-[var(--tote-accent-text)]' : 'text-[var(--tote-text-muted)]'"
       >
         {{ props.index < 9 ? props.index + 1 : '' }}
@@ -106,7 +106,7 @@ watch(imageSrc, () => {
         />
         <span
           v-else
-          class="tote-meta-mono max-w-[36px] truncate font-mono text-[11px] font-medium tracking-[0.02em] transition-colors duration-100"
+          class="tote-meta-mono max-w-[36px] truncate font-mono text-[11px] font-medium tracking-[0.02em]"
           :class="props.selected ? 'text-[var(--tote-accent-text)]' : 'text-[var(--tote-text-muted)]'"
         >
           {{ clipTypeLabel(props.clip) }}

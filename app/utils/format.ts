@@ -1,5 +1,7 @@
 import type { Clip } from '~/types/tote'
 
+const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
+
 export function formatRelativeAge(timestampMs: number, nowMs = Date.now()): string {
   const diffSec = Math.max(0, Math.floor((nowMs - timestampMs) / 1000))
   if (diffSec < 10) return 'now'
@@ -12,7 +14,7 @@ export function formatRelativeAge(timestampMs: number, nowMs = Date.now()): stri
   if (diffDay < 14) return `${diffDay}d`
   const diffWeek = Math.floor(diffDay / 7)
   if (diffWeek < 8) return `${diffWeek}w`
-  return new Date(timestampMs).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return SHORT_DATE_FORMATTER.format(timestampMs)
 }
 
 export function formatBytes(bytes: number): string {

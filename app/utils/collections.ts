@@ -56,13 +56,29 @@ export function formatCollectionBreadcrumb(path: string | null | undefined): str
 /**
  * Builds a depth-first flat list of tree nodes from collection paths.
  * Implicit parent collections (e.g. "Work" for "Work/Client A") are synthesized automatically.
+ * When `order` is provided, siblings follow their order index first, then sort alphabetically.
  */
-export function buildCollectionTree(paths: readonly string[]): CollectionTreeNode[] {
+export function buildCollectionTree(
+  paths: readonly string[],
+  order?: readonly string[],
+): CollectionTreeNode[] {
   interface InternalNode {
     path: string
     name: string
     parent: string | null
     children: Map<string, InternalNode>
+  }
+
+  const rank = new Map<string, number>()
+  if (order && order.length > 0) {
+    for (let i = 0; i < order.length; i++) {
+      const clean = normalizeCollectionPath(order[i])
+      if (!clean) continue
+      const key = clean.toLowerCase()
+      if (!rank.has(key)) {
+        rank.set(key, i)
+      }
+    }
   }
 
   const roots = new Map<string, InternalNode>()
@@ -94,9 +110,12 @@ export function buildCollectionTree(paths: readonly string[]): CollectionTreeNod
 
   const out: CollectionTreeNode[] = []
   const visit = (map: Map<string, InternalNode>, depth: number) => {
-    const sorted = Array.from(map.values()).sort((a, b) =>
-      a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
-    )
+    const sorted = Array.from(map.values()).sort((a, b) => {
+      const ra = rank.get(a.path.toLowerCase()) ?? Number.POSITIVE_INFINITY
+      const rb = rank.get(b.path.toLowerCase()) ?? Number.POSITIVE_INFINITY
+      if (ra !== rb) return ra - rb
+      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+    })
     for (const node of sorted) {
       out.push({
         path: node.path,
@@ -110,6 +129,122 @@ export function buildCollectionTree(paths: readonly string[]): CollectionTreeNod
 
   visit(roots, 0)
   return out
+}
+
+function replaceParentSiblingOrder(
+  nodes: readonly CollectionTreeNode[],
+  parent: string | null,
+  newSiblingPaths: readonly string[],
+): string[] {
+  const next: string[] = []
+  let inserted = false
+  for (const node of nodes) {
+    if (node.parent === parent) {
+      if (!inserted) {
+        inserted = true
+        next.push(...newSiblingPaths)
+      }
+    }
+    else {
+      next.push(node.path)
+    }
+  }
+  return next
+}
+
+/**
+ * Normalizes and deduplicates a flat collection order list.
+ */
+export function normalizeCollectionOrder(order: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of order) {
+    const clean = normalizeCollectionPath(raw)
+    if (!clean) continue
+    const key = clean.toLowerCase()
+    if (!seen.has(key)) {
+      seen.add(key)
+      out.push(clean)
+    }
+  }
+  return out
+}
+
+/**
+ * Moves a collection up (-1) or down (+1) among its siblings within the same parent.
+ * Returns null if the move is out of bounds or the path is missing.
+ */
+export function moveCollectionSibling(
+  nodes: readonly CollectionTreeNode[],
+  path: string,
+  delta: -1 | 1,
+): string[] | null {
+  const target = nodes.find(n => n.path === path)
+  if (!target) return null
+  const siblings = nodes.filter(n => n.parent === target.parent).map(n => n.path)
+  const fromIdx = siblings.indexOf(path)
+  const toIdx = fromIdx + delta
+  if (fromIdx < 0 || toIdx < 0 || toIdx >= siblings.length) return null
+  const [item] = siblings.splice(fromIdx, 1)
+  siblings.splice(toIdx, 0, item!)
+  return replaceParentSiblingOrder(nodes, target.parent, siblings)
+}
+
+/**
+ * Reorders `dragPath` before or after `targetPath` when both share the same parent.
+ * Returns null if the drop is invalid or results in no change.
+ */
+export function reorderCollectionSibling(
+  nodes: readonly CollectionTreeNode[],
+  dragPath: string,
+  targetPath: string,
+  placeAfter: boolean,
+): string[] | null {
+  if (!dragPath || !targetPath || dragPath === targetPath) return null
+  const dragNode = nodes.find(n => n.path === dragPath)
+  const targetNode = nodes.find(n => n.path === targetPath)
+  if (!dragNode || !targetNode || dragNode.parent !== targetNode.parent) return null
+  const siblings = nodes.filter(n => n.parent === dragNode.parent).map(n => n.path)
+  const fromIdx = siblings.indexOf(dragPath)
+  if (fromIdx < 0) return null
+  siblings.splice(fromIdx, 1)
+  let toIdx = siblings.indexOf(targetPath)
+  if (toIdx < 0) return null
+  if (placeAfter) toIdx += 1
+  siblings.splice(toIdx, 0, dragPath)
+  return replaceParentSiblingOrder(nodes, dragNode.parent, siblings)
+}
+
+/**
+ * Returns true when `candidate` equals `parent` or lives inside it as a sub-collection.
+ */
+export function isDescendantOrSameCollection(
+  parent: string | null | undefined,
+  candidate: string | null | undefined,
+): boolean {
+  const p = normalizeCollectionPath(parent)
+  const c = normalizeCollectionPath(candidate)
+  if (!p || !c) return false
+  const pl = p.toLowerCase()
+  const cl = c.toLowerCase()
+  return cl === pl || cl.startsWith(`${pl}/`)
+}
+
+/**
+ * Rewrites `path` when moving/renaming collection `from` to `to`, preserving nested suffixes.
+ */
+export function rewriteCollectionPrefix(path: string, from: string, to: string): string {
+  const cleanPath = normalizeCollectionPath(path)
+  const cleanFrom = normalizeCollectionPath(from)
+  const cleanTo = normalizeCollectionPath(to)
+  if (!cleanPath || !cleanFrom || !cleanTo) return path
+  const pl = cleanPath.toLowerCase()
+  const fl = cleanFrom.toLowerCase()
+  if (pl === fl) return cleanTo
+  if (pl.startsWith(`${fl}/`)) {
+    return `${cleanTo}${cleanPath.slice(cleanFrom.length)}`
+  }
+  return cleanPath
 }
 
 /**

@@ -98,6 +98,7 @@ function mountEditor() {
     ...createToteEditorBaseExtensions({
       showLineNumbers: props.showLineNumbers,
       readonly: props.readonly,
+      compact: props.compact,
     }),
     languageCompartment.of([]),
     placeholderCompartment.of(!props.readonly && props.placeholder ? cmPlaceholder(props.placeholder) : []),
@@ -144,7 +145,11 @@ watch(() => props.modelValue, (next) => {
   suppressChange = true
   view.dispatch({
     changes: { from: 0, to: current.length, insert: next },
+    ...(props.readonly ? { selection: { anchor: 0 }, scrollIntoView: false } : {}),
   })
+  if (props.readonly) {
+    view.scrollDOM.scrollTop = 0
+  }
   suppressChange = false
 })
 

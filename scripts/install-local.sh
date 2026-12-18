@@ -26,7 +26,12 @@ done
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TOTE_BIN="${REPO_ROOT}/src-tauri/target/release/tote"
 MCP_BIN="${REPO_ROOT}/src-tauri/target/release/tote-mcp"
-ICON_SRC="${REPO_ROOT}/src-tauri/icons/128x128.png"
+ICON_DIR="${REPO_ROOT}/src-tauri/icons"
+ICON_32="${ICON_DIR}/32x32.png"
+ICON_64="${ICON_DIR}/64x64.png"
+ICON_128="${ICON_DIR}/128x128.png"
+ICON_256="${ICON_DIR}/128x128@2x.png"
+ICON_SVG="${ICON_DIR}/icon.svg"
 
 if [ ! -x "$TOTE_BIN" ]; then
   echo "Missing release binary: ${TOTE_BIN}" >&2
@@ -40,19 +45,24 @@ if [ ! -x "$MCP_BIN" ]; then
   exit 1
 fi
 
-if [ ! -f "$ICON_SRC" ]; then
-  echo "Missing icon file: ${ICON_SRC}" >&2
+if [ ! -f "$ICON_128" ]; then
+  echo "Missing icon file: ${ICON_128}" >&2
   exit 1
 fi
 
 BIN_DIR="${HOME}/.local/bin"
-ICON_DEST="${HOME}/.local/share/icons/hicolor/128x128/apps/tote.png"
+HICOLOR_DIR="${HOME}/.local/share/icons/hicolor"
+ICON_DEST="${HICOLOR_DIR}/256x256/apps/tote.png"
 APPS_DIR="${HOME}/.local/share/applications"
 DESKTOP_DEST="${APPS_DIR}/tote.desktop"
 
 install -Dm755 "$TOTE_BIN" "${BIN_DIR}/tote"
 install -Dm755 "$MCP_BIN" "${BIN_DIR}/tote-mcp"
-install -Dm644 "$ICON_SRC" "$ICON_DEST"
+[ -f "$ICON_32" ] && install -Dm644 "$ICON_32" "${HICOLOR_DIR}/32x32/apps/tote.png"
+[ -f "$ICON_64" ] && install -Dm644 "$ICON_64" "${HICOLOR_DIR}/64x64/apps/tote.png"
+install -Dm644 "$ICON_128" "${HICOLOR_DIR}/128x128/apps/tote.png"
+[ -f "$ICON_256" ] && install -Dm644 "$ICON_256" "${HICOLOR_DIR}/256x256/apps/tote.png"
+[ -f "$ICON_SVG" ] && install -Dm644 "$ICON_SVG" "${HICOLOR_DIR}/scalable/apps/tote.svg"
 
 DESKTOP_CONTENT="[Desktop Entry]
 Type=Application

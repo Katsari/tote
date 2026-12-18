@@ -13,7 +13,13 @@ import type {
   UrlPreview,
 } from '~/types/tote'
 import { DEFAULT_APP_SETTINGS } from '~/utils/aiConfig'
-import { matchesCollectionFilter, normalizeCollectionPath } from '~/utils/collections'
+import {
+  isDescendantOrSameCollection,
+  matchesCollectionFilter,
+  normalizeCollectionOrder,
+  normalizeCollectionPath,
+  rewriteCollectionPrefix,
+} from '~/utils/collections'
 import {
   createSeedClips,
   createSeedMcpAuditLog,
@@ -27,15 +33,25 @@ export function isTauri(): boolean {
 
 // Browser-only in-memory store for `pnpm dev` outside Tauri.
 let mockClips: Clip[] | null = null
+let mockSearchHaystack = new Map<string, string>()
 let mockScratchpads: Scratchpad[] | null = null
 let mockMcpClients: McpClient[] | null = null
 let mockMcpAuditLog: McpAuditEntry[] | null = null
 let mockAppSettings: AppSettings | null = null
 let mockActiveBundle: string | null = null
+let mockCollectionOrder: string[] = []
 let mockDocked = false
 
+function resolveMockClipCount(): number | undefined {
+  if (typeof window === 'undefined') return undefined
+  const raw = new URLSearchParams(window.location.search).get('mockCount')
+  if (!raw) return undefined
+  const parsed = Number.parseInt(raw, 10)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 10_000) : undefined
+}
+
 function ensureMocks() {
-  if (!mockClips) mockClips = createSeedClips()
+  if (!mockClips) mockClips = createSeedClips(resolveMockClipCount())
   if (!mockScratchpads) mockScratchpads = createSeedScratchpads()
   if (!mockMcpClients) mockMcpClients = createSeedMcpClients()
   if (!mockMcpAuditLog) mockMcpAuditLog = createSeedMcpAuditLog()
@@ -49,9 +65,25 @@ function ensureMocks() {
   }
 }
 
+function buildSearchHaystack(clip: Clip): string {
+  return [clip.content, clip.ocrText, clip.sourceApp, clip.collection, clip.language]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
+}
+
+function getMockHaystack(clip: Clip): string {
+  let cached = mockSearchHaystack.get(clip.id)
+  if (cached === undefined) {
+    cached = buildSearchHaystack(clip)
+    mockSearchHaystack.set(clip.id, cached)
+  }
+  return cached
+}
+
 function applyMockFilter(clips: Clip[], filter?: ClipFilter): Clip[] {
   const now = Date.now()
-  return clips
+  const filtered = clips
     .filter((c) => {
       if (c.expiresAt != null && c.expiresAt <= now && !c.pinned) return false
       if (filter?.kind && c.kind !== filter.kind) return false
@@ -62,6 +94,10 @@ function applyMockFilter(clips: Clip[], filter?: ClipFilter): Clip[] {
       return true
     })
     .sort((a, b) => b.updatedAt - a.updatedAt)
+
+  const offset = Math.max(0, filter?.offset ?? 0)
+  const limit = filter?.limit != null ? Math.max(1, Math.min(2000, filter.limit)) : filtered.length
+  return offset === 0 && limit >= filtered.length ? filtered : filtered.slice(offset, offset + limit)
 }
 
 let coreModulePromise: Promise<typeof import('@tauri-apps/api/core')> | null = null
@@ -152,17 +188,39 @@ export function useToteBridge() {
     if (isTauri()) return tauriInvoke<Clip[]>('search_clips', { query, filter: filter ?? null })
     const { clips } = ensureMocks()
     const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
-    const filtered = applyMockFilter(clips, filter)
-    if (terms.length === 0) return filtered.map(c => ({ ...c }))
-    return filtered
-      .filter((c) => {
-        const haystack = [c.content, c.ocrText, c.sourceApp, c.collection, c.language]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase()
-        return terms.every(t => haystack.includes(t))
-      })
-      .map(c => ({ ...c }))
+    if (terms.length === 0) return applyMockFilter(clips, filter).map(c => ({ ...c }))
+    const matched = clips.filter((c) => {
+      const haystack = getMockHaystack(c)
+      return terms.every(t => haystack.includes(t))
+    })
+    return applyMockFilter(matched, filter).map(c => ({ ...c }))
+  }
+
+  function toMockSummary(clip: Clip): Clip {
+    return {
+      ...clip,
+      content: clip.kind === 'color' ? clip.content : '',
+      ocrText: clip.kind === 'image' && clip.ocrText ? clip.ocrText.slice(0, 120) : null,
+      summary: true,
+    }
+  }
+
+  async function listClipSummaries(filter?: ClipFilter): Promise<Clip[]> {
+    if (isTauri()) return tauriInvoke<Clip[]>('list_clip_summaries', { filter: filter ?? null })
+    const { clips } = ensureMocks()
+    return applyMockFilter(clips, filter).map(toMockSummary)
+  }
+
+  async function searchClipSummaries(query: string, filter?: ClipFilter): Promise<Clip[]> {
+    if (isTauri()) return tauriInvoke<Clip[]>('search_clip_summaries', { query, filter: filter ?? null })
+    const { clips } = ensureMocks()
+    const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
+    if (terms.length === 0) return applyMockFilter(clips, filter).map(toMockSummary)
+    const matched = clips.filter((c) => {
+      const haystack = getMockHaystack(c)
+      return terms.every(t => haystack.includes(t))
+    })
+    return applyMockFilter(matched, filter).map(toMockSummary)
   }
 
   async function getClip(id: string): Promise<Clip | null> {
@@ -177,7 +235,10 @@ export function useToteBridge() {
     const clip = await getClip(id)
     if (!clip) throw new Error('Clip not found')
     try {
-      await writeSystemClipboard(clip.content)
+      const payload = clip.kind === 'image' && options?.plainText && clip.imagePath
+        ? clip.imagePath
+        : clip.content
+      await writeSystemClipboard(payload)
     }
     catch {
       // Clipboard API may require focus/HTTPS in headless browser.
@@ -191,6 +252,7 @@ export function useToteBridge() {
     const idx = clips.findIndex(c => c.id === id)
     if (idx === -1) return false
     clips.splice(idx, 1)
+    mockSearchHaystack.delete(id)
     return true
   }
 
@@ -203,6 +265,7 @@ export function useToteBridge() {
     }
     const restored = { ...clip }
     clips.unshift(restored)
+    mockSearchHaystack.set(restored.id, buildSearchHaystack(restored))
     return { ...restored }
   }
 
@@ -223,6 +286,7 @@ export function useToteBridge() {
     if (!clip) throw new Error('Clip not found')
     clip.collection = normalizeCollectionPath(collection)
     clip.updatedAt = Date.now()
+    mockSearchHaystack.set(clip.id, buildSearchHaystack(clip))
     return { ...clip }
   }
 
@@ -245,6 +309,7 @@ export function useToteBridge() {
     clip.preview = content.replace(/\s+/g, ' ').trim().slice(0, 160)
     clip.byteSize = new TextEncoder().encode(content).length
     clip.updatedAt = Date.now()
+    mockSearchHaystack.set(clip.id, buildSearchHaystack(clip))
     return { ...clip }
   }
 
@@ -252,6 +317,58 @@ export function useToteBridge() {
     if (isTauri()) return tauriInvoke<string[]>('list_collections')
     const { clips } = ensureMocks()
     return Array.from(new Set(clips.map(c => c.collection).filter((v): v is string => Boolean(v)))).sort()
+  }
+
+  async function getCollectionOrder(): Promise<string[]> {
+    if (isTauri()) return tauriInvoke<string[]>('get_collection_order')
+    return [...mockCollectionOrder]
+  }
+
+  async function setCollectionOrder(order: string[]): Promise<string[]> {
+    if (isTauri()) return tauriInvoke<string[]>('set_collection_order', { order })
+    mockCollectionOrder = normalizeCollectionOrder(order)
+    return [...mockCollectionOrder]
+  }
+
+  async function renameCollection(from: string, to: string): Promise<number> {
+    if (isTauri()) return tauriInvoke<number>('rename_collection', { from, to })
+    const cleanFrom = normalizeCollectionPath(from)
+    const cleanTo = normalizeCollectionPath(to)
+    if (!cleanFrom || !cleanTo) throw new Error('Collection name cannot be empty')
+    if (cleanFrom === cleanTo) return 0
+    if (isDescendantOrSameCollection(cleanFrom, cleanTo)) {
+      throw new Error('Cannot move a collection inside its own sub-collection')
+    }
+    const { clips } = ensureMocks()
+    let updated = 0
+    for (const clip of clips) {
+      if (clip.collection && isDescendantOrSameCollection(cleanFrom, clip.collection)) {
+        clip.collection = rewriteCollectionPrefix(clip.collection, cleanFrom, cleanTo)
+        mockSearchHaystack.set(clip.id, buildSearchHaystack(clip))
+        updated += 1
+      }
+    }
+    mockCollectionOrder = normalizeCollectionOrder(
+      mockCollectionOrder.map(p => rewriteCollectionPrefix(p, cleanFrom, cleanTo)),
+    )
+    return updated
+  }
+
+  async function deleteCollection(path: string): Promise<number> {
+    if (isTauri()) return tauriInvoke<number>('delete_collection', { path })
+    const clean = normalizeCollectionPath(path)
+    if (!clean) return 0
+    const { clips } = ensureMocks()
+    let updated = 0
+    for (const clip of clips) {
+      if (clip.collection && isDescendantOrSameCollection(clean, clip.collection)) {
+        clip.collection = null
+        mockSearchHaystack.set(clip.id, buildSearchHaystack(clip))
+        updated += 1
+      }
+    }
+    mockCollectionOrder = mockCollectionOrder.filter(p => !isDescendantOrSameCollection(clean, p))
+    return updated
   }
 
   async function listScratchpads(): Promise<Scratchpad[]> {
@@ -389,6 +506,7 @@ export function useToteBridge() {
     if (clip.kind !== 'image') throw new Error('OCR is only supported for image clips')
     clip.ocrText = clip.ocrText || 'Sample OCR output (browser preview mode).'
     clip.updatedAt = Date.now()
+    mockSearchHaystack.set(clip.id, buildSearchHaystack(clip))
     return { ...clip }
   }
 
@@ -514,6 +632,8 @@ export function useToteBridge() {
     getHealth,
     listClips,
     searchClips,
+    listClipSummaries,
+    searchClipSummaries,
     getClip,
     pasteClip,
     deleteClip,
@@ -523,6 +643,10 @@ export function useToteBridge() {
     toggleMcpShared,
     updateClipContent,
     listCollections,
+    getCollectionOrder,
+    setCollectionOrder,
+    renameCollection,
+    deleteCollection,
     listScratchpads,
     saveScratchpad,
     createScratchpad,

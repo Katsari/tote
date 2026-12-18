@@ -7,6 +7,11 @@ import type {
   PasteOptions,
   TransformId,
 } from '~/types/tote'
+import {
+  isDescendantOrSameCollection,
+  matchesCollectionFilter,
+  rewriteCollectionPrefix,
+} from '~/utils/collections'
 import { redactSecrets, runTransform } from '~/utils/transforms'
 import { recordMcpAudit } from '~/utils/audit'
 import { formatUserError } from '~/utils/format'
@@ -32,12 +37,13 @@ export interface UseToteClipsDeps {
 }
 
 export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRemove, onMcpChanged }: UseToteClipsDeps) {
-  const clips: Ref<Clip[]> = ref([])
+  const clips = shallowRef<Clip[]>([])
   const loadingClips = ref(true)
   const searchQuery = ref('')
   const quickFilter = ref<ClipQuickFilter>('all')
   const selectedCollection = ref<string | null>(null)
-  const collections = ref<string[]>([])
+  const collections = shallowRef<string[]>([])
+  const collectionOrder = shallowRef<string[]>([])
   const selectedClipId = ref<string | null>(null)
   const ocrStatus = ref<OcrStatus | null>(null)
   const ocrRunningId = ref<string | null>(null)
@@ -49,7 +55,9 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
   let copiedTimer: ReturnType<typeof setTimeout> | null = null
   let pulseRafId: number | null = null
   const inFlightDeletes = new Set<string>()
+  const hydratingIds = new Set<string>()
   let undoingRedaction = false
+  let refreshSeq = 0
 
   function triggerClipPulse(clipId: string) {
     if (pulseTimer) {
@@ -114,10 +122,25 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
     }
   })
 
+  const clipIndexById = computed(() => {
+    const map = new Map<string, number>()
+    const list = clips.value
+    for (let i = 0; i < list.length; i++) {
+      map.set(list[i]!.id, i)
+    }
+    return map
+  })
+
+  function getClipById(id: string): Clip | undefined {
+    const idx = clipIndexById.value.get(id)
+    return idx !== undefined ? clips.value[idx] : undefined
+  }
+
   const selectedIndex = computed(() => {
-    if (!selectedClipId.value) return clips.value.length > 0 ? 0 : -1
-    const idx = clips.value.findIndex(c => c.id === selectedClipId.value)
-    return idx === -1 ? (clips.value.length > 0 ? 0 : -1) : idx
+    if (clips.value.length === 0) return -1
+    if (!selectedClipId.value) return 0
+    const idx = clipIndexById.value.get(selectedClipId.value)
+    return idx === undefined ? 0 : idx
   })
 
   const selectedClip = computed<Clip | null>(() => {
@@ -125,8 +148,16 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
     return idx >= 0 ? (clips.value[idx] ?? null) : null
   })
 
+  function matchesActiveFilter(clip: Clip): boolean {
+    if (quickFilter.value === 'pins' && !clip.pinned) return false
+    if (quickFilter.value === 'images' && clip.kind !== 'image') return false
+    if (quickFilter.value === 'code' && clip.kind !== 'code') return false
+    if (selectedCollection.value && !matchesCollectionFilter(clip.collection, selectedCollection.value)) return false
+    return true
+  }
+
   function buildFilter(): ClipFilter {
-    const filter: ClipFilter = { limit: 300 }
+    const filter: ClipFilter = { limit: 2000 }
     if (quickFilter.value === 'pins') filter.pinned = true
     else if (quickFilter.value === 'images') filter.kind = 'image'
     else if (quickFilter.value === 'code') filter.kind = 'code'
@@ -139,27 +170,104 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
       selectedClipId.value = null
       return
     }
-    if (!selectedClipId.value || !clips.value.some(c => c.id === selectedClipId.value)) {
+    if (!selectedClipId.value || !clipIndexById.value.has(selectedClipId.value)) {
       selectedClipId.value = clips.value[0]?.id ?? null
     }
   }
 
   function replaceLocalClip(updated: Clip) {
-    const idx = clips.value.findIndex(c => c.id === updated.id)
-    if (idx !== -1) {
-      clips.value[idx] = updated
+    const idx = clipIndexById.value.get(updated.id)
+    if (idx === undefined) return
+    const next = clips.value.slice()
+    next[idx] = updated
+    clips.value = next
+  }
+
+  function prependOrBumpClip(clip: Clip): boolean {
+    if (searchQuery.value.trim().length > 0) return false
+    const matches = matchesActiveFilter(clip)
+    const existingIdx = clipIndexById.value.get(clip.id)
+    if (!matches) {
+      if (existingIdx !== undefined) {
+        const next = clips.value.slice()
+        next.splice(existingIdx, 1)
+        clips.value = next
+        syncSelection()
+      }
+      return true
+    }
+    const next = clips.value.slice()
+    if (existingIdx !== undefined) {
+      next.splice(existingIdx, 1)
+    }
+    next.unshift(clip)
+    if (next.length > 2000) next.length = 2000
+    clips.value = next
+    if (!selectedClipId.value) {
+      selectedClipId.value = clip.id
+    }
+    return true
+  }
+
+  async function ensureClipLoaded(clipOrId: Clip | string): Promise<Clip | null> {
+    const id = typeof clipOrId === 'string' ? clipOrId : clipOrId.id
+    const current = getClipById(id) ?? (typeof clipOrId === 'string' ? null : clipOrId)
+    if (current && !current.summary) return current
+    if (hydratingIds.has(id)) return current
+    hydratingIds.add(id)
+    try {
+      const full = await bridge.getClip(id)
+      if (full) {
+        const hydrated = { ...full, summary: false }
+        replaceLocalClip(hydrated)
+        return hydrated
+      }
+      return current
+    }
+    catch {
+      return current
+    }
+    finally {
+      hydratingIds.delete(id)
     }
   }
 
+  watch(selectedClipId, (nextId) => {
+    if (nextId) {
+      const current = getClipById(nextId)
+      if (current?.summary) {
+        void ensureClipLoaded(nextId)
+      }
+    }
+  }, { immediate: true })
+
   async function refreshClips() {
+    const seq = ++refreshSeq
     const filter = buildFilter()
     const query = searchQuery.value.trim()
     try {
-      const next = query ? await bridge.searchClips(query, filter) : await bridge.listClips(filter)
-      clips.value = next
+      const next = query ? await bridge.searchClipSummaries(query, filter) : await bridge.listClipSummaries(filter)
+      if (seq !== refreshSeq) return
+      // Preserve already-hydrated full clips when refreshing the list.
+      const prevById = new Map<string, Clip>()
+      for (const c of clips.value) {
+        if (!c.summary) prevById.set(c.id, c)
+      }
+      clips.value = next.map((item) => {
+        const prev = prevById.get(item.id)
+        if (prev && prev.updatedAt === item.updatedAt && prev.contentHash === item.contentHash) {
+          return { ...prev, collection: item.collection, pinned: item.pinned, mcpShared: item.mcpShared }
+        }
+        return item
+      })
       syncSelection()
+      const active = selectedClip.value
+      if (active?.summary) {
+        void ensureClipLoaded(active.id)
+      }
     }
     catch (err) {
+      if (seq !== refreshSeq) return
       logClientError('clip.search', err, { hasQuery: query.length > 0 })
       toast.add({
         title: 'Could not load clips',
@@ -168,7 +276,9 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
       })
     }
     finally {
-      loadingClips.value = false
+      if (seq === refreshSeq) {
+        loadingClips.value = false
+      }
     }
   }
 
@@ -178,6 +288,77 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
     }
     catch {
       // Non-fatal metadata fetch.
+    }
+  }
+
+  async function refreshCollectionOrder() {
+    try {
+      collectionOrder.value = await bridge.getCollectionOrder()
+    }
+    catch {
+      // Non-fatal metadata fetch.
+    }
+  }
+
+  async function setCollectionOrder(order: string[]) {
+    const previous = collectionOrder.value
+    collectionOrder.value = order
+    try {
+      collectionOrder.value = await bridge.setCollectionOrder(order)
+    }
+    catch (err) {
+      collectionOrder.value = previous
+      toast.add({
+        title: 'Could not save collection order',
+        description: formatUserError(err, 'Try reordering again.'),
+        color: 'error',
+      })
+    }
+  }
+
+  async function renameCollection(from: string, to: string): Promise<boolean> {
+    try {
+      const count = await bridge.renameCollection(from, to)
+      if (selectedCollection.value && isDescendantOrSameCollection(from, selectedCollection.value)) {
+        selectedCollection.value = rewriteCollectionPrefix(selectedCollection.value, from, to)
+      }
+      await Promise.all([refreshCollections(), refreshCollectionOrder(), refreshClips()])
+      toast.add({
+        title: 'Collection updated',
+        description: count > 0 ? `Updated ${count} ${count === 1 ? 'clip' : 'clips'}.` : undefined,
+      })
+      return true
+    }
+    catch (err) {
+      toast.add({
+        title: 'Could not update collection',
+        description: formatUserError(err, 'Choose a valid destination and try again.'),
+        color: 'error',
+      })
+      return false
+    }
+  }
+
+  async function deleteCollection(path: string): Promise<boolean> {
+    try {
+      const count = await bridge.deleteCollection(path)
+      if (selectedCollection.value && isDescendantOrSameCollection(path, selectedCollection.value)) {
+        selectedCollection.value = null
+      }
+      await Promise.all([refreshCollections(), refreshCollectionOrder(), refreshClips()])
+      toast.add({
+        title: 'Collection removed',
+        description: count > 0 ? `Cleared from ${count} ${count === 1 ? 'clip' : 'clips'}. Clips were kept.` : 'Clips were kept.',
+      })
+      return true
+    }
+    catch (err) {
+      toast.add({
+        title: 'Could not remove collection',
+        description: formatUserError(err, 'Try again in a moment.'),
+        color: 'error',
+      })
+      return false
     }
   }
 
@@ -267,12 +448,14 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
     try {
       const ok = await bridge.deleteClip(clip.id)
       if (ok) {
-        const idx = clips.value.findIndex(c => c.id === clip.id)
-        clips.value = clips.value.filter(c => c.id !== clip.id)
+        const idx = clipIndexById.value.get(clip.id) ?? -1
+        const next = clips.value.slice()
+        if (idx !== -1) next.splice(idx, 1)
+        clips.value = next
         onBundleRemove(clip.id)
         if (selectedClipId.value === clip.id) {
-          const nextIdx = Math.min(Math.max(idx, 0), clips.value.length - 1)
-          selectedClipId.value = clips.value[nextIdx]?.id ?? null
+          const nextIdx = Math.min(Math.max(idx, 0), next.length - 1)
+          selectedClipId.value = next[nextIdx]?.id ?? null
         }
         let undone = false
         toast.add({
@@ -426,38 +609,39 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
 
   async function applyTransform(clip: Clip, transformId: TransformId, mode: 'copy' | 'replace' = 'copy') {
     const startedAt = nowMs()
+    const targetClip = (clip.summary ? await ensureClipLoaded(clip) : clip) ?? clip
     try {
       let output: string
       let redactedCount: number | undefined
       let redactedCategories: string[] | undefined
 
       if (transformId === 'redact-secrets') {
-        const res = redactSecrets(clip.content)
+        const res = redactSecrets(targetClip.content)
         output = res.output
         redactedCount = res.count
         redactedCategories = res.categories
       }
       else {
-        output = await runTransform(transformId, clip.content, { language: clip.language })
+        output = await runTransform(transformId, targetClip.content, { language: targetClip.language })
       }
 
       if (transformId === 'redact-secrets') {
         const summary = formatRedactionSummary(redactedCount ?? 0, redactedCategories ?? [])
         if (mode === 'replace') {
-          const ok = await updateClipContent(clip, output, { silent: previewOpen.value })
+          const ok = await updateClipContent(targetClip, output, { silent: previewOpen.value })
           if (!ok) return
         }
         else {
           await writeSystemClipboard(output)
-          triggerClipPulse(clip.id)
-          triggerClipCopied(clip.id)
+          triggerClipPulse(targetClip.id)
+          triggerClipCopied(targetClip.id)
         }
         redactionReceipt.value = {
-          clipId: clip.id,
+          clipId: targetClip.id,
           count: redactedCount ?? 0,
           categories: Array.from(new Set(redactedCategories ?? [])),
           mode,
-          previousContent: clip.content,
+          previousContent: targetClip.content,
         }
         if (!previewOpen.value) {
           toast.add({
@@ -470,14 +654,14 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
         }
       }
       else if (mode === 'replace') {
-        const ok = await updateClipContent(clip, output)
+        const ok = await updateClipContent(targetClip, output)
         if (ok && transformId === 'fix-wrapped-lines') {
           announce?.('Unwrapped')
         }
       }
       else {
         await writeSystemClipboard(output)
-        triggerClipPulse(clip.id)
+        triggerClipPulse(targetClip.id)
         if (transformId === 'fix-wrapped-lines') {
           announce?.('Unwrapped and copied')
         }
@@ -485,7 +669,7 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
       }
 
       logClientEvent(transformId === 'redact-secrets' ? 'clip.redact' : 'clip.transform', {
-        clip: { id: clip.id, kind: clip.kind, byteSize: clip.byteSize },
+        clip: { id: targetClip.id, kind: targetClip.kind, byteSize: targetClip.byteSize },
         transform: {
           id: transformId,
           mode,
@@ -496,7 +680,7 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
     }
     catch (err) {
       logClientError('clip.transform', err, {
-        clip: { id: clip.id, kind: clip.kind },
+        clip: { id: targetClip.id, kind: targetClip.kind },
         transform: { id: transformId, mode },
         durationMs: elapsedMs(startedAt),
       })
@@ -555,6 +739,7 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
     quickFilter,
     selectedCollection,
     collections,
+    collectionOrder,
     selectedClipId,
     selectedIndex,
     selectedClip,
@@ -569,6 +754,14 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
     undoRedaction,
     refreshClips,
     refreshCollections,
+    refreshCollectionOrder,
+    setCollectionOrder,
+    renameCollection,
+    deleteCollection,
+    ensureClipLoaded,
+    getClipById,
+    replaceClip: replaceLocalClip,
+    prependOrBumpClip,
     selectIndex,
     moveSelection,
     pasteClip,

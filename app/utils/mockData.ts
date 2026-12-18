@@ -17,11 +17,11 @@ const SAMPLE_SCREENSHOT_DATA_URI =
       '</svg>',
   )
 
-export function createSeedClips(): Clip[] {
+export function createSeedClips(count?: number): Clip[] {
   const now = Date.now()
   const mins = (n: number) => now - n * 60_000
 
-  return [
+  const seed: Clip[] = [
     {
       id: 'clip-1',
       kind: 'code',
@@ -263,6 +263,161 @@ export function createSeedClips(): Clip[] {
       updatedAt: mins(240),
     },
   ]
+
+  if (!count || count <= seed.length) return seed
+  return [...seed, ...generateExtraMockClips(count - seed.length, now, seed.length + 1)]
+}
+
+const STRESS_COLLECTIONS = [
+  'Work',
+  'Work/Client A',
+  'Work/Client A/SQL',
+  'Work/Client B',
+  'Work/Meetings',
+  'SQL',
+  'SQL/Migrations',
+  'SQL/Reports',
+  'Commands',
+  'Commands/Docker',
+  'Commands/Git',
+  'Prompts',
+  'Prompts/Review',
+  'Design',
+  null,
+  null,
+  null,
+] as const
+
+const STRESS_APPS = ['Cursor', 'Ghostty', 'Firefox', 'Slack', 'Figma', 'DataGrip', 'Code', 'MCP Agent'] as const
+const STRESS_COLORS = ['#295244', '#4c9a7c', '#121514', '#f7f8f6', '#b91c1c', '#2563eb', '#d97706', '#7c3aed'] as const
+const STRESS_LANGS = ['TS', 'SQL', 'SH', 'JSON', 'RS', 'PY', 'HTML', 'CSS'] as const
+
+const STRESS_THUMB_DATA_URI =
+  'data:image/svg+xml;utf8,'
+  + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">'
+    + '<rect width="320" height="200" fill="#191e1c"/>'
+    + '<rect x="16" y="16" width="288" height="168" rx="6" fill="#121514" stroke="#28312d"/>'
+    + '<rect x="32" y="40" width="120" height="10" rx="3" fill="#4c9a7c"/>'
+    + '<rect x="32" y="66" width="240" height="8" rx="3" fill="#2d3934"/>'
+    + '<rect x="32" y="84" width="190" height="8" rx="3" fill="#2d3934"/>'
+    + '<rect x="32" y="114" width="220" height="8" rx="3" fill="#262f2b"/>'
+    + '<rect x="32" y="132" width="160" height="8" rx="3" fill="#262f2b"/>'
+    + '</svg>',
+  )
+
+function generateExtraMockClips(extraCount: number, now: number, startNum: number): Clip[] {
+  const out: Clip[] = new Array(extraCount)
+  // Deterministic LCG so benchmarks and visual tests reproduce identically.
+  let seed = 0x517CC1B7
+  const nextRand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed
+  }
+
+  for (let i = 0; i < extraCount; i++) {
+    const num = startNum + i
+    const r = nextRand()
+    const bucket = r % 100
+    const ageMs = (i + 15) * 72 * 60_000 // spreads across ~100 days
+    const ts = now - ageMs
+    const sourceApp = STRESS_APPS[r % STRESS_APPS.length]!
+    const collection = STRESS_COLLECTIONS[(r >>> 4) % STRESS_COLLECTIONS.length] ?? null
+    const pinned = (r % 23) === 0
+    const mcpShared = (r % 17) === 0
+
+    let kind: Clip['kind'] = 'text'
+    let language: string | null = null
+    let content = ''
+    let imagePath: string | null = null
+    let width: number | null = null
+    let height: number | null = null
+    let ocrText: string | null = null
+    let byteSize = 0
+
+    if (bucket < 36) {
+      kind = 'code'
+      language = STRESS_LANGS[(r >>> 8) % STRESS_LANGS.length]!
+      if (language === 'SQL') {
+        content = `SELECT id, customer_name, total_cents, created_at\nFROM orders_2026\nWHERE status = 'paid' AND region = 'us-east-${num % 4}'\nORDER BY created_at DESC\nLIMIT ${25 + (num % 75)};`
+      }
+      else if (language === 'JSON') {
+        content = `{"requestId":"req-${num}","service":"tote-sync","collection":"${collection ?? 'inbox'}","latencyMs":${12 + (num % 180)},"ok":true,"items":[${num % 9},${(num + 1) % 9}]}`
+      }
+      else if (language === 'SH') {
+        content = `pnpm exec vitest run tests/collections.test.ts --reporter=verbose # run ${num}\ncargo test --manifest-path src-tauri/Cargo.toml --lib`
+      }
+      else if (language === 'RS') {
+        content = `pub fn clip_batch_${num}(limit: i64) -> Vec<String> {\n    (0..limit).map(|i| format!("clip-{i}")).collect()\n}`
+      }
+      else if (language === 'HTML') {
+        content = `<section class="panel-${num}"><h2>Release ${num}</h2><p>Updated virtual list recycling and search cancellation.</p></section>`
+      }
+      else if (language === 'CSS') {
+        content = `.row-${num} {\n  contain: strict;\n  height: 36px;\n  background-color: var(--tote-surface);\n}`
+      }
+      else if (language === 'PY') {
+        content = `def summarize_clip_${num}(items: list[dict]) -> int:\n    return sum(item.get("byteSize", 0) for item in items if item.get("pinned"))`
+      }
+      else {
+        content = `export function handleBatch${num}(rows: readonly { id: string, updatedAt: number }[]) {\n  const cutoff = Date.now() - 86_400_000 * ${(num % 14) + 1}\n  return rows.filter(r => r.updatedAt >= cutoff).map(r => r.id)\n}`
+      }
+      byteSize = content.length
+    }
+    else if (bucket < 62) {
+      kind = 'text'
+      content = `Note #${num}: Follow up on performance batch ${num % 12} for ${collection ?? 'general triage'}. Verify scroll smoothness, collection ordering, and keyboard navigation on Linux X11 and Wayland.`
+      byteSize = content.length
+    }
+    else if (bucket < 80) {
+      kind = 'link'
+      content = `https://docs.example.com/releases/v${num % 9}/notes?item=${num}&utm_source=digest&utm_medium=email`
+      byteSize = content.length
+    }
+    else if (bucket < 92) {
+      kind = 'image'
+      language = 'IMG'
+      imagePath = STRESS_THUMB_DATA_URI
+      width = 1280
+      height = 720
+      byteSize = 24_000 + (num % 80_000)
+      ocrText = `Screenshot #${num} from ${sourceApp}\nBuild passed in ${(1.2 + (num % 40) * 0.1).toFixed(1)}s`
+      content = `Image 1280x720 #${num}`
+    }
+    else {
+      kind = 'color'
+      language = 'HEX'
+      content = STRESS_COLORS[num % STRESS_COLORS.length]!
+      byteSize = content.length
+    }
+
+    const preview = kind === 'image'
+      ? `Screenshot #${num} (${sourceApp})`
+      : content.replace(/\s+/g, ' ').trim().slice(0, 160)
+
+    out[i] = {
+      id: `clip-${num}`,
+      kind,
+      content,
+      preview,
+      language,
+      imagePath,
+      width,
+      height,
+      byteSize,
+      ocrText,
+      sourceApp,
+      contentHash: `stress-${num}`,
+      pinned,
+      collection,
+      mcpShared,
+      expiresAt: null,
+      createdAt: ts,
+      updatedAt: ts,
+    }
+  }
+
+  return out
 }
 
 export function createSeedScratchpads(): Scratchpad[] {

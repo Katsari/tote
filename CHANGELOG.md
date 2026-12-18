@@ -7,6 +7,24 @@ and Tote follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-18
+
+### Added
+
+- **collections:** Inline sibling reordering (`Edit order` inside the Collections popover with pointer drag-and-drop and `Alt+Arrow` keys), persisted `collection_order` setting, and **Manage collections** modal for renaming, merging, removing tags (keeping clips), and drag-to-reparenting across folders.
+- **mcp:** `tote_push_image` tool to push local PNG, JPEG, WebP, or GIF images (up to 20 MB) directly into Tote's gallery under **From agent** with deduplication and safe containment.
+- **mcp:** Inline click-to-expand preview drawers and **Open in Clips** jump buttons in both **From agent** and **Shared with agents** lists.
+- **perf:** Slim `ClipListItem` summary projection (`list_clip_summaries` / `search_clip_summaries`) with lazy full-clip hydration, `shallowRef` state, O(1) index maps, `v-memo` row recycling, `contain: strict` rows, virtualized `ClipImageGrid`, reused CodeMirror preview instance, and cached `Intl.DateTimeFormat`.
+- **icons:** Regenerated crisp even-integer `128×128` SVG logo and bundled `32×32`, `64×64`, `128×128`, `256×256`, `1024×1024` PNGs, scalable SVG, Windows `icon.ico`, and macOS `icon.icns`.
+
+### Fixed
+
+- **editor:** Expand Image Annotation window in place around its current center (positioning before resizing, shrinking before restoring) to eliminate the center-jump glitch on Linux X11/Mutter.
+- **editor:** Tighten CodeMirror line-number and fold gutters with flush edge-to-edge active-line highlights in preview edit and Scratchpad.
+- **collections:** Center icon hover boxes with `square` buttons and replace HTML5 drag with pointer-event dragging to eliminate WebKitGTK drag-ghost glitches.
+- **paste:** `Shift+Enter` / **Paste file path** on image clips now pastes the validated local file path instead of `"Image W×H"`.
+- **mcp:** `tote_push` no longer sets `mcp_shared = true`, so agent-sent clips stay cleanly in **From agent** instead of duplicating into **Shared with agents**.
+
 ## [0.1.0] - 2026-12-18
 
 ### Features

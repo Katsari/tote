@@ -11,7 +11,7 @@ use rusqlite::Connection;
 use crate::error::ToteResult;
 
 pub use audit::{McpAuditEntry, McpClient};
-pub use clips::{Clip, ClipFilter, NewClip};
+pub use clips::{Clip, ClipFilter, ClipListItem, NewClip, normalize_collection_path};
 pub use scratchpad::Scratchpad;
 
 pub(super) const PREVIEW_MAX_CHARS: usize = 160;

@@ -7,7 +7,8 @@ Everything stays on your device. No account, no cloud sync, no subscription.
 ## What you can do with Tote
 
 - **Find and paste anything in a second:** Opens right under your cursor so you never lose your place. Search text, code, links, colors, and text inside screenshots, paste with `Enter` or `1`–`9`, or drag and drop clips straight into browsers, editors, and chat apps.
-- **Browse and annotate screenshots on the spot:** Switch to the **Images** tab for a clean thumbnail gallery. Press `E` (or click **Annotate**) to draw arrows, rectangles, lines, freehand notes, highlights, circled step numbers (`1, 2, 3…`) for user guides, text labels, pixelate redactions, or crop — then copy and paste straight back into your app.
+- **Browse and annotate screenshots on the spot:** Switch to the **Images** tab for a virtualized thumbnail gallery. Press `E` (or click **Annotate**) to draw arrows, rectangles, lines, freehand notes, highlights, circled step numbers (`1, 2, 3…`) for user guides, text labels, pixelate redactions, or crop — then copy and paste straight back into your app. Use `Shift+Enter` (or **Paste file path**) on any image to paste its local file path into terminals or prompts.
+- **Organize with nested collections:** Group clips with slash paths (`Work/Client A`), reorder siblings inline inside the **Collections** popover (`Edit order`), or open **Manage** to drag-to-reparent across folders, rename, merge, or remove collection tags without deleting clips.
 - **Read text inside images offline:** Run local OCR on any screenshot to copy text or make it searchable, with zero cloud uploads.
 - **Rich previews for links, colors, and code:**
   - **Colors:** Tweak copied colors with the built-in color picker, check light/dark WCAG contrast, and copy as `HEX`, `RGB`, or `HSL`.
@@ -23,11 +24,11 @@ Download the latest package from [GitHub Releases](https://github.com/Katsari/to
 
 - **Ubuntu / Pop!_OS / Debian (`.deb`):**
   ```bash
-  sudo apt install ./Tote_0.1.0_amd64.deb
+  sudo apt install ./Tote_0.2.2_amd64.deb
   ```
 - **Fedora / RHEL (`.rpm`):**
   ```bash
-  sudo dnf install ./Tote-0.1.0-1.x86_64.rpm
+  sudo dnf install ./Tote-0.2.2-1.x86_64.rpm
   ```
 - **Arch Linux (AUR):** [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD)
 - **macOS (Homebrew Cask):** [`packaging/homebrew/Casks/tote.rb`](packaging/homebrew/Casks/tote.rb)
@@ -51,7 +52,7 @@ windowrule = float on, move onscreen cursor -120 -142, size 860 540, match:class
 | --- | --- |
 | Open or hide Tote | `Super+Alt+V` (customizable in Settings) |
 | Paste selected clip | `Enter` |
-| Paste as plain text | `Shift+Enter` |
+| Paste as plain text / image file path | `Shift+Enter` |
 | Quick paste top 9 | `1`–`9` (or `Alt+1`–`9` while searching) |
 | Preview selected clip | `Ctrl+Space` or double-click |
 | Edit text or annotate image | `Ctrl+E` or `E` |
@@ -84,7 +85,7 @@ Tote includes a local stdio MCP server (`tote-mcp`). Add it to your agent's MCP 
 }
 ```
 
-Available tools: `tote_get_pinned`, `tote_search`, `tote_read_scratchpad`, `tote_bundle`, `tote_push`, and `tote_read_latest` (off by default). Every response is redacted for secrets and logged locally.
+Available tools: `tote_get_pinned`, `tote_search`, `tote_read_scratchpad`, `tote_bundle`, `tote_push`, `tote_push_image`, and `tote_read_latest` (off by default). Every text response is redacted for secrets and logged locally. Agent-pushed items land under **From agent** (not duplicated into **Shared with agents**) and expand inline with an **Open in Clips** shortcut.
 
 ## Build from source
 

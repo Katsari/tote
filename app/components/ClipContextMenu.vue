@@ -109,7 +109,7 @@ function run(fn: () => void) {
       >
         <span class="flex items-center gap-2">
           <UIcon name="i-lucide-remove-formatting" class="size-3.5 text-[var(--tote-text-muted)]" />
-          <span>Paste as plain text</span>
+          <span>{{ props.clip.kind === 'image' ? 'Paste file path' : 'Paste as plain text' }}</span>
         </span>
         <span class="inline-flex items-center gap-0.5">
           <UKbd value="shift" size="sm" />

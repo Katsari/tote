@@ -16,6 +16,7 @@ export const useToteStore = createSharedComposable(() => {
   const previewOpen = ref(false)
   const paletteOpen = ref(false)
   const collectionPickerClip = ref<Clip | null>(null)
+  const collectionManagerOpen = ref(false)
   const editingClip = ref(false)
   const revealTick = ref(0)
   const liveAnnouncement = ref('')
@@ -72,7 +73,7 @@ export const useToteStore = createSharedComposable(() => {
   const scratchpadStore = useToteScratchpad({
     bridge,
     toast,
-    clips: clipsStore.clips,
+    getClipById: clipsStore.getClipById,
     activeTab,
   })
 
@@ -94,6 +95,7 @@ export const useToteStore = createSharedComposable(() => {
       bridge.getOcrStatus().catch(() => null),
       clipsStore.refreshClips(),
       clipsStore.refreshCollections(),
+      clipsStore.refreshCollectionOrder(),
       scratchpadStore.loadScratchpads(),
       settingsStore.refreshMcpData(),
     ])
@@ -121,8 +123,15 @@ export const useToteStore = createSharedComposable(() => {
           },
           sourceApp: clip.sourceApp ?? undefined,
         }, 'debug')
-        void clipsStore.refreshClips()
-        void settingsStore.refreshMcpData()
+        if (!clipsStore.prependOrBumpClip(clip)) {
+          void clipsStore.refreshClips()
+        }
+        if (clip.collection) {
+          void clipsStore.refreshCollections()
+        }
+        if (clip.mcpShared || clip.sourceApp === 'MCP Agent') {
+          void settingsStore.refreshMcpData()
+        }
       }),
       bridge.onWindowShown(() => {
         revealTick.value += 1
@@ -158,8 +167,18 @@ export const useToteStore = createSharedComposable(() => {
     previewOpen,
     paletteOpen,
     collectionPickerClip,
+    collectionManagerOpen,
     openCollectionPicker: (clip: Clip) => {
       collectionPickerClip.value = clip
+    },
+    openClipInPreview: async (clip: Clip) => {
+      clipsStore.searchQuery.value = ''
+      clipsStore.quickFilter.value = 'all'
+      clipsStore.selectedCollection.value = null
+      activeTab.value = 'clips'
+      previewOpen.value = true
+      await clipsStore.refreshClips()
+      clipsStore.selectedClipId.value = clip.id
     },
     editingClip,
     revealTick,

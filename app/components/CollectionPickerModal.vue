@@ -25,7 +25,7 @@ const newName = ref('')
 const saving = ref(false)
 
 const allCollectionNodes = computed(() =>
-  buildCollectionTree([...DEFAULT_COLLECTIONS, ...store.collections.value]),
+  buildCollectionTree([...DEFAULT_COLLECTIONS, ...store.collections.value], store.collectionOrder.value),
 )
 
 const parentOptions = computed(() => [

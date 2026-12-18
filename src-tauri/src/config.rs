@@ -45,6 +45,7 @@ pub mod setting_keys {
     pub const OPEN_AT_CURSOR: &str = "open_at_cursor";
     pub const MCP_ALLOW_READ_LATEST: &str = "mcp_allow_read_latest";
     pub const ACTIVE_BUNDLE: &str = "active_bundle";
+    pub const COLLECTION_ORDER: &str = "collection_order";
     pub const AI_PROVIDER: &str = "ai_provider";
     pub const AI_API_KEY: &str = "ai_api_key";
     pub const AI_BASE_URL: &str = "ai_base_url";

@@ -9,11 +9,11 @@ import type { ToteBridge } from '~/composables/useToteBridge'
 export interface UseToteScratchpadDeps {
   bridge: ToteBridge
   toast: ReturnType<typeof useToast>
-  clips: Ref<Clip[]>
+  getClipById: (id: string) => Clip | undefined
   activeTab: Ref<ToteTab>
 }
 
-export function useToteScratchpad({ bridge, toast, clips, activeTab }: UseToteScratchpadDeps) {
+export function useToteScratchpad({ bridge, toast, getClipById, activeTab }: UseToteScratchpadDeps) {
   const scratchpads = ref<Scratchpad[]>([])
   const bundleClipIds = ref<string[]>([])
   const activeBundle = ref<string | null>(null)
@@ -98,7 +98,8 @@ export function useToteScratchpad({ bridge, toast, clips, activeTab }: UseToteSc
     try {
       const selected: Clip[] = []
       for (const id of bundleClipIds.value) {
-        const found = clips.value.find(c => c.id === id) ?? await bridge.getClip(id)
+        const local = getClipById(id)
+        const found = (local && !local.summary) ? local : await bridge.getClip(id)
         if (found) selected.push(found)
       }
       if (selected.length < 2) {

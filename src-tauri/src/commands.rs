@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use clipboard_rs::WatcherShutdown;
@@ -12,7 +12,9 @@ use crate::config::{
     DEFAULT_AI_EFFORT_COMPLEX, DEFAULT_AI_EFFORT_QUICK, DEFAULT_HISTORY_LIMIT, DEFAULT_SHORTCUT,
     setting_keys,
 };
-use crate::db::{Clip, ClipFilter, Db, McpAuditEntry, McpClient, Scratchpad, now_ms};
+use crate::db::{
+    Clip, ClipFilter, ClipListItem, Db, McpAuditEntry, McpClient, Scratchpad, now_ms,
+};
 use crate::error::{ToteError, ToteResult};
 use crate::mcp::default_db_path;
 use crate::ocr::{OcrStatus, get_ocr_status as probe_ocr_status, run_ocr};
@@ -109,6 +111,27 @@ pub fn search_clips(
 }
 
 #[tauri::command]
+pub fn list_clip_summaries(
+    state: State<'_, AppState>,
+    filter: Option<ClipFilter>,
+) -> ToteResult<Vec<ClipListItem>> {
+    let db = state.lock_db()?;
+    let _ = db.prune_expired(now_ms());
+    db.list_clip_summaries(&filter.unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn search_clip_summaries(
+    state: State<'_, AppState>,
+    query: String,
+    filter: Option<ClipFilter>,
+) -> ToteResult<Vec<ClipListItem>> {
+    let db = state.lock_db()?;
+    let _ = db.prune_expired(now_ms());
+    db.search_clip_summaries(&query, &filter.unwrap_or_default())
+}
+
+#[tauri::command]
 pub fn get_clip(state: State<'_, AppState>, id: String) -> ToteResult<Option<Clip>> {
     state.lock_db()?.get_clip(&id)
 }
@@ -133,7 +156,8 @@ pub fn paste_clip(
         let safe_path = resolve_safe_image_path(&state.images_dir, img_path)?;
         state.paste_backend.copy_image(&safe_path)?;
     } else {
-        state.paste_backend.copy_text(&clip.content)?;
+        let text = plain_text_payload(&clip, &state.images_dir)?;
+        state.paste_backend.copy_text(&text)?;
     }
 
     if !opts.copy_only {
@@ -146,6 +170,20 @@ pub fn paste_clip(
     }
 
     Ok(state.paste_backend.trigger_paste(&opts))
+}
+
+fn plain_text_payload(clip: &Clip, images_dir: &Path) -> ToteResult<String> {
+    if clip.kind == ClipKind::Image {
+        let Some(ref img_path) = clip.image_path else {
+            return Err(ToteError::NotFound(format!(
+                "image path for clip {}",
+                clip.id
+            )));
+        };
+        let safe_path = resolve_safe_image_path(images_dir, img_path)?;
+        return Ok(safe_path.to_string_lossy().into_owned());
+    }
+    Ok(clip.content.clone())
 }
 
 #[tauri::command]
@@ -201,6 +239,33 @@ pub fn update_clip_content(
 #[tauri::command]
 pub fn list_collections(state: State<'_, AppState>) -> ToteResult<Vec<String>> {
     state.lock_db()?.list_collections()
+}
+
+#[tauri::command]
+pub fn get_collection_order(state: State<'_, AppState>) -> ToteResult<Vec<String>> {
+    state.lock_db()?.get_collection_order()
+}
+
+#[tauri::command]
+pub fn set_collection_order(
+    state: State<'_, AppState>,
+    order: Vec<String>,
+) -> ToteResult<Vec<String>> {
+    state.lock_db()?.set_collection_order(&order)
+}
+
+#[tauri::command]
+pub fn rename_collection(
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+) -> ToteResult<usize> {
+    state.lock_db()?.rename_collection(&from, &to)
+}
+
+#[tauri::command]
+pub fn delete_collection(state: State<'_, AppState>, path: String) -> ToteResult<usize> {
+    state.lock_db()?.delete_collection(&path)
 }
 
 #[tauri::command]
@@ -750,6 +815,52 @@ mod tests {
 
         let traversal = images_dir.join("../secret.txt");
         assert!(resolve_safe_image_path(&images_dir, traversal.to_str().unwrap()).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn plain_text_payload_returns_image_path_for_images_and_content_for_text() {
+        let base = std::env::temp_dir().join(format!("tote-plain-img-{}", uuid::Uuid::new_v4()));
+        let images_dir = base.join("images");
+        std::fs::create_dir_all(&images_dir).unwrap();
+        let img = images_dir.join("shot.png");
+        std::fs::write(&img, b"png").unwrap();
+
+        let img_clip = Clip {
+            id: "img-1".into(),
+            kind: ClipKind::Image,
+            content: "Image 640×360".into(),
+            preview: "Image 640×360".into(),
+            language: Some("IMG".into()),
+            image_path: Some(img.to_string_lossy().into_owned()),
+            width: Some(640),
+            height: Some(360),
+            byte_size: 3,
+            ocr_text: None,
+            source_app: None,
+            content_hash: "h1".into(),
+            pinned: false,
+            collection: None,
+            mcp_shared: false,
+            expires_at: None,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let resolved = plain_text_payload(&img_clip, &images_dir).unwrap();
+        assert_eq!(resolved, img.canonicalize().unwrap().to_string_lossy());
+
+        let text_clip = Clip {
+            id: "txt-1".into(),
+            kind: ClipKind::Text,
+            content: "hello plain text".into(),
+            image_path: None,
+            ..img_clip
+        };
+        assert_eq!(
+            plain_text_payload(&text_clip, &images_dir).unwrap(),
+            "hello plain text"
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

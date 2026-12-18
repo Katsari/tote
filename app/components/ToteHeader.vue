@@ -39,17 +39,17 @@ const navTabsUi = {
         class="inline-flex shrink-0 items-center justify-center"
       >
         <svg
-          viewBox="0 0 100 100"
+          viewBox="0 0 128 128"
           width="20"
           height="20"
           fill="none"
           aria-hidden="true"
           class="pointer-events-none shrink-0"
         >
-          <rect x="16" y="18" width="68" height="18" rx="9" fill="var(--tote-text)" />
-          <rect x="16" y="42" width="18" height="18" rx="9" fill="var(--tote-text)" opacity="0.3" />
-          <rect x="41" y="42" width="18" height="40" rx="9" fill="var(--tote-text)" />
-          <rect x="66" y="42" width="18" height="18" rx="9" fill="var(--tote-accent)" />
+          <rect x="20" y="20" width="88" height="24" rx="12" fill="var(--tote-text)" />
+          <rect x="20" y="54" width="24" height="24" rx="12" fill="var(--tote-text)" opacity="0.34" />
+          <rect x="52" y="54" width="24" height="54" rx="12" fill="var(--tote-text)" />
+          <rect x="84" y="54" width="24" height="24" rx="12" fill="var(--tote-accent)" />
         </svg>
       </span>
       <UTabs
