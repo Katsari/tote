@@ -17,6 +17,10 @@
     "skills:sync": "npx @tanstack/intent@latest install"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.122",
+    "@ai-sdk/google": "^4.0.143",
+    "@ai-sdk/openai": "^4.0.137",
+    "@ai-sdk/openai-compatible": "^3.0.107",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-css": "^6.3.1",

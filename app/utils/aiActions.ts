@@ -1,7 +1,14 @@
 import type { LanguageModel } from 'ai'
 import type { RequestLogger } from 'evlog'
-import type { AiActionId, AppSettings } from '~/types/tote'
-import { AI_PROVIDER_DEFAULTS, isAiConfigured } from '~/utils/aiConfig'
+import type { AiActionId, AiReasoningEffort, AppSettings } from '~/types/tote'
+import {
+  AI_PROVIDER_DEFAULTS,
+  DEFAULT_AI_EFFORT_COMPLEX,
+  DEFAULT_AI_EFFORT_QUICK,
+  isAiConfigured,
+  normalizeReasoningEffort,
+  resolveProviderBaseUrl,
+} from '~/utils/aiConfig'
 import { elapsedMs, logClientError, logClientEvent, nowMs } from '~/utils/logger'
 import { redactSecrets } from '~/utils/transforms'
 
@@ -24,19 +31,23 @@ export interface AiActionResult {
   estimatedCost: number | null
 }
 
-export type ReasoningEffort = 'low' | 'medium'
-
 export const AI_REQUEST_TIMEOUT_MS = 25_000
 
-const HARDER_AI_ACTIONS = new Set<AiActionId>([
+const COMPLEX_AI_ACTIONS = new Set<AiActionId>([
   'explain-error',
   'format-agent-prompt',
   'screenshot-to-context',
   'polish-bundle',
 ])
 
-export function reasoningEffortForAction(action: AiActionId): ReasoningEffort {
-  return HARDER_AI_ACTIONS.has(action) ? 'medium' : 'low'
+export function reasoningEffortForAction(
+  action: AiActionId,
+  settings?: Partial<Pick<AppSettings, 'aiEffortQuick' | 'aiEffortComplex'>>,
+): AiReasoningEffort {
+  if (COMPLEX_AI_ACTIONS.has(action)) {
+    return normalizeReasoningEffort(settings?.aiEffortComplex, DEFAULT_AI_EFFORT_COMPLEX)
+  }
+  return normalizeReasoningEffort(settings?.aiEffortQuick, DEFAULT_AI_EFFORT_QUICK)
 }
 
 export interface RunAiActionOptions {
@@ -48,16 +59,6 @@ export interface RunAiActionOptions {
   fetchFn?: typeof fetch
   /** Optional request timeout override in milliseconds. */
   timeoutMs?: number
-}
-
-type ProviderCallOptions = {
-  prompt: Array<{
-    role: string
-    content: string | Array<{ type: string, text?: string }>
-  }>
-  abortSignal?: AbortSignal
-  maxOutputTokens?: number
-  temperature?: number
 }
 
 function createClientRequestLogger(sink?: Record<string, unknown>): RequestLogger {
@@ -103,104 +104,20 @@ function createClientRequestLogger(sink?: Record<string, unknown>): RequestLogge
   return logger as unknown as RequestLogger
 }
 
-function flattenMessages(prompt: ProviderCallOptions['prompt']): {
-  system: string
-  messages: Array<{ role: 'user' | 'assistant', content: string }>
-} {
-  const systemParts: string[] = []
-  const messages: Array<{ role: 'user' | 'assistant', content: string }> = []
-
-  for (const part of prompt) {
-    const text = typeof part.content === 'string'
-      ? part.content
-      : part.content
-          .filter(item => item.type === 'text' && typeof item.text === 'string')
-          .map(item => item.text as string)
-          .join('\n')
-
-    if (part.role === 'system') {
-      systemParts.push(text)
-    }
-    else if (part.role === 'assistant') {
-      messages.push({ role: 'assistant', content: text })
-    }
-    else {
-      messages.push({ role: 'user', content: text })
-    }
-  }
-
-  return { system: systemParts.join('\n\n'), messages }
-}
-
-function buildUsage(inputTotal?: number, outputTotal?: number) {
-  const input = typeof inputTotal === 'number' ? inputTotal : undefined
-  const output = typeof outputTotal === 'number' ? outputTotal : undefined
-  return {
-    inputTokens: {
-      total: input,
-      noCache: input,
-      cacheRead: undefined,
-      cacheWrite: undefined,
-    },
-    outputTokens: {
-      total: output,
-      text: output,
-      reasoning: undefined,
-    },
-  }
-}
-
-function mapFinishReason(raw?: string | null): 'stop' | 'length' | 'content-filter' | 'tool-calls' | 'error' | 'other' {
-  switch (raw) {
-    case 'stop':
-    case 'end_turn':
-    case 'stop_sequence':
-      return 'stop'
-    case 'length':
-    case 'max_tokens':
-      return 'length'
-    case 'content_filter':
-      return 'content-filter'
-    case 'tool_calls':
-    case 'tool_use':
-      return 'tool-calls'
-    default:
-      return 'other'
-  }
-}
-
-async function readProviderErrorMessage(response: Response): Promise<string> {
-  try {
-    const data = await response.json() as {
-      error?: { message?: string } | string
-      message?: string
-    }
-    const raw = typeof data.error === 'string'
-      ? data.error
-      : data.error?.message ?? data.message ?? ''
-    const clean = raw.replace(/\s+/g, ' ').trim()
-    return clean.length > 160 ? `${clean.slice(0, 157)}...` : clean
-  }
-  catch {
-    return ''
-  }
-}
-
 /**
- * Builds a minimal AI SDK v4-compatible BYOK language model using standard `fetch`,
- * avoiding extra provider SDK packages in the desktop bundle.
+ * Lazily instantiates an official Vercel AI SDK provider model for the selected BYOK provider.
+ * Each provider package is dynamically imported on demand so unused providers stay out of memory.
  */
-export function createByokModel(
+export async function createByokModel(
   settings: Pick<AppSettings, 'aiProvider' | 'aiApiKey' | 'aiBaseUrl' | 'aiModel'>,
-  fetchFn: typeof fetch = fetch,
-  reasoningEffort?: ReasoningEffort,
-): LanguageModel {
+  fetchFn?: typeof fetch,
+): Promise<LanguageModel> {
   if (settings.aiProvider === 'disabled') {
     throw new Error('BYOK AI is disabled in Settings.')
   }
 
   const defaults = AI_PROVIDER_DEFAULTS[settings.aiProvider]
-  const baseUrl = (settings.aiBaseUrl.trim() || defaults.baseUrl).replace(/\/+$/, '')
+  const baseURL = resolveProviderBaseUrl(settings.aiProvider, settings.aiBaseUrl)
   const modelId = settings.aiModel.trim() || defaults.model
   const apiKey = settings.aiApiKey.trim()
 
@@ -208,119 +125,35 @@ export function createByokModel(
     throw new Error(`Add an API key for ${defaults.label} in Settings.`)
   }
 
-  const isAnthropic = settings.aiProvider === 'anthropic'
-
-  const model = {
-    specificationVersion: 'v4' as const,
-    provider: `tote-byok-${settings.aiProvider}`,
-    modelId,
-    supportedUrls: {},
-    async doGenerate(options: ProviderCallOptions) {
-      const { system, messages } = flattenMessages(options.prompt)
-
-      if (isAnthropic) {
-        const response = await fetchFn(`${baseUrl}/messages`, {
-          method: 'POST',
-          signal: options.abortSignal,
-          headers: {
-            'content-type': 'application/json',
-            'x-api-key': apiKey,
-            'anthropic-version': '2023-06-01',
-            'anthropic-dangerous-direct-browser-access': 'true',
-          },
-          body: JSON.stringify({
-            model: modelId,
-            max_tokens: options.maxOutputTokens ?? 4096,
-            ...(system ? { system } : {}),
-            ...(typeof options.temperature === 'number' ? { temperature: options.temperature } : {}),
-            messages,
-          }),
-        })
-
-        if (!response.ok) {
-          const detail = await readProviderErrorMessage(response)
-          throw new Error(detail ? `Anthropic request failed (${response.status}): ${detail}` : `Anthropic request failed (${response.status}).`)
-        }
-
-        const data = await response.json() as {
-          content?: Array<{ type: string, text?: string }>
-          stop_reason?: string
-          usage?: { input_tokens?: number, output_tokens?: number }
-        }
-        const text = (data.content ?? [])
-          .filter(block => block.type === 'text' && typeof block.text === 'string')
-          .map(block => block.text as string)
-          .join('\n')
-          .trim()
-
-        return {
-          content: [{ type: 'text' as const, text }],
-          finishReason: { unified: mapFinishReason(data.stop_reason), raw: data.stop_reason },
-          usage: buildUsage(data.usage?.input_tokens, data.usage?.output_tokens),
-          warnings: [],
-        }
-      }
-
-      const headers: Record<string, string> = {
-        'content-type': 'application/json',
-      }
-      if (apiKey) {
-        headers.authorization = `Bearer ${apiKey}`
-      }
-
-      const openAiMessages = [
-        ...(system ? [{ role: 'system' as const, content: system }] : []),
-        ...messages,
-      ]
-
-      const supportsReasoningEffort = settings.aiProvider === 'google'
-        || settings.aiProvider === 'openai'
-        || settings.aiProvider === 'openrouter'
-
-      const response = await fetchFn(`${baseUrl}/chat/completions`, {
-        method: 'POST',
-        signal: options.abortSignal,
-        headers,
-        body: JSON.stringify({
-          model: modelId,
-          messages: openAiMessages,
-          ...(supportsReasoningEffort && reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
-          ...(typeof options.maxOutputTokens === 'number' ? { max_tokens: options.maxOutputTokens } : {}),
-          ...(typeof options.temperature === 'number' ? { temperature: options.temperature } : {}),
-        }),
-      })
-
-      if (!response.ok) {
-        const detail = await readProviderErrorMessage(response)
-        throw new Error(detail ? `${defaults.label} request failed (${response.status}): ${detail}` : `${defaults.label} request failed (${response.status}).`)
-      }
-
-      const data = await response.json() as {
-        choices?: Array<{
-          message?: { content?: string | null }
-          finish_reason?: string | null
-        }>
-        usage?: { prompt_tokens?: number, completion_tokens?: number }
-      }
-      const choice = data.choices?.[0]
-      const text = (choice?.message?.content ?? '').trim()
-
-      return {
-        content: [{ type: 'text' as const, text }],
-        finishReason: {
-          unified: mapFinishReason(choice?.finish_reason),
-          raw: choice?.finish_reason ?? undefined,
-        },
-        usage: buildUsage(data.usage?.prompt_tokens, data.usage?.completion_tokens),
-        warnings: [],
-      }
-    },
-    async doStream() {
-      throw new Error('Streaming is not used by Tote V1 AI actions.')
-    },
+  switch (settings.aiProvider) {
+    case 'google': {
+      const { createGoogle } = await import('@ai-sdk/google')
+      return createGoogle({ apiKey, baseURL, fetch: fetchFn })(modelId)
+    }
+    case 'openai': {
+      const { createOpenAI } = await import('@ai-sdk/openai')
+      return createOpenAI({ apiKey, baseURL, fetch: fetchFn })(modelId)
+    }
+    case 'anthropic': {
+      const { createAnthropic } = await import('@ai-sdk/anthropic')
+      return createAnthropic({
+        apiKey,
+        baseURL,
+        headers: { 'anthropic-dangerous-direct-browser-access': 'true' },
+        fetch: fetchFn,
+      })(modelId)
+    }
+    case 'openrouter':
+    case 'ollama': {
+      const { createOpenAICompatible } = await import('@ai-sdk/openai-compatible')
+      return createOpenAICompatible({
+        name: settings.aiProvider,
+        baseURL,
+        ...(apiKey ? { apiKey } : {}),
+        fetch: fetchFn,
+      })(modelId)
+    }
   }
-
-  return model as unknown as LanguageModel
 }
 
 function redactField(value?: string | null): { text: string, count: number } {
@@ -330,17 +163,25 @@ function redactField(value?: string | null): { text: string, count: number } {
   return { text: res.output, count: res.count }
 }
 
+const TEXT_ACTION_SYSTEM_PROMPTS: Record<
+  Exclude<AiActionId, 'screenshot-to-context' | 'polish-bundle'>,
+  string
+> = {
+  'cleanup-text': 'You clean up pasted developer notes and text. Fix broken whitespace, typos, and formatting while preserving meaning, code, and redaction placeholders. Output only the cleaned text.',
+  'summarize-clip': 'You summarize and explain clipboard text in plain language. Start with a 1-sentence takeaway, then short plain-language key points using light Markdown formatting (bold labels and inline code where helpful) so it is simple and easy to scan. Preserve key facts, code identifiers, and redaction placeholders.',
+  'format-agent-prompt': 'You turn rough notes into a clear prompt for a coding agent. Structure it with Goal (what to do or fix) and Details (concrete facts, paths, or code from the clip). Only add optional sections like Error/Logs or Done when if the clip actually contains them. Never invent facts or empty headings. Preserve code snippets, errors, and redaction placeholders. Output clean Markdown only.',
+  'explain-error': 'You explain software errors and logs in plain language. State the likely root cause and the most probable fix concisely. Preserve code identifiers and redaction placeholders.',
+  'translate-clip': 'You translate between English and neutral Latin American Spanish. If the input is mainly English, translate it to Spanish; if mainly Spanish, translate it to English. Keep code blocks, inline code, URLs, and redaction placeholders unchanged. Output only the translation.',
+}
+
 function buildPrompt(action: AiActionId, input: AiActionInput): {
   system: string
   prompt: string
   redactedCount: number
 } {
-  let redactedCount = 0
-
   if (action === 'screenshot-to-context') {
     const ocr = redactField(input.ocrText)
     const note = redactField(input.note)
-    redactedCount += ocr.count + note.count
     if (!ocr.text && !note.text) {
       throw new Error('Run OCR first or add a note before generating structured context.')
     }
@@ -355,73 +196,83 @@ function buildPrompt(action: AiActionId, input: AiActionInput): {
     return {
       system: 'You are a concise technical assistant preparing clipboard context for a developer. Output clean Markdown only.',
       prompt: parts.join('\n\n'),
-      redactedCount,
+      redactedCount: ocr.count + note.count,
     }
   }
 
   if (action === 'polish-bundle') {
     const bundle = redactField(input.bundleMarkdown ?? input.text)
-    redactedCount += bundle.count
     if (!bundle.text) {
       throw new Error('Compile a Context Bundle before polishing it.')
     }
     return {
       system: 'You are a concise technical editor. Tighten and organize this Markdown context bundle without removing code, errors, or redaction placeholders.',
       prompt: `Polish this Context Bundle for clarity and readability while preserving all facts and redacted placeholders:\n\n${bundle.text}`,
-      redactedCount,
+      redactedCount: bundle.count,
     }
   }
 
   const text = redactField(input.text)
-  redactedCount += text.count
   if (!text.text) {
     throw new Error('No text provided for AI transform.')
   }
 
-  if (action === 'summarize-clip') {
-    return {
-      system: 'You summarize and explain clipboard text in plain language. Start with a 1-sentence takeaway, then short plain-language key points using light Markdown formatting (bold labels and inline code where helpful) so it is simple and easy to scan. Preserve key facts, code identifiers, and redaction placeholders.',
-      prompt: text.text,
-      redactedCount,
-    }
-  }
-
-  if (action === 'format-agent-prompt') {
-    return {
-      system: 'You turn rough notes into a clear prompt for a coding agent. Structure it with Goal (what to do or fix) and Details (concrete facts, paths, or code from the clip). Only add optional sections like Error/Logs or Done when if the clip actually contains them. Never invent facts or empty headings. Preserve code snippets, errors, and redaction placeholders. Output clean Markdown only.',
-      prompt: text.text,
-      redactedCount,
-    }
-  }
-
-  if (action === 'explain-error') {
-    return {
-      system: 'You explain software errors and logs in plain language. State the likely root cause and the most probable fix concisely. Preserve code identifiers and redaction placeholders.',
-      prompt: text.text,
-      redactedCount,
-    }
-  }
-
-  if (action === 'translate-clip') {
-    return {
-      system: 'You translate between English and neutral Latin American Spanish. If the input is mainly English, translate it to Spanish; if mainly Spanish, translate it to English. Keep code blocks, inline code, URLs, and redaction placeholders unchanged. Output only the translation.',
-      prompt: text.text,
-      redactedCount,
-    }
-  }
-
   return {
-    system: 'You clean up pasted developer notes and text. Fix broken whitespace, typos, and formatting while preserving meaning, code, and redaction placeholders. Output only the cleaned text.',
+    system: TEXT_ACTION_SYSTEM_PROMPTS[action],
     prompt: text.text,
-    redactedCount,
+    redactedCount: text.count,
   }
 }
 
+function extractApiErrorMessage(err: Record<string, unknown>): string {
+  const fromObj = (value: unknown): string => {
+    if (!value || typeof value !== 'object') return ''
+    const rec = value as Record<string, unknown>
+    if (typeof rec.error === 'string' && rec.error.trim()) return rec.error
+    if (rec.error && typeof rec.error === 'object') {
+      const nested = (rec.error as Record<string, unknown>).message
+      if (typeof nested === 'string' && nested.trim()) return nested
+    }
+    if (typeof rec.message === 'string' && rec.message.trim()) return rec.message
+    return ''
+  }
+
+  const fromData = fromObj(err.data)
+  if (fromData) return fromData
+
+  if (typeof err.responseBody === 'string' && err.responseBody.trim()) {
+    try {
+      const parsed = fromObj(JSON.parse(err.responseBody))
+      if (parsed) return parsed
+    } catch {
+      return err.responseBody
+    }
+  }
+
+  return err instanceof Error ? err.message : ''
+}
+
+function formatAiError(err: unknown, providerLabel: string, timeoutMs: number): Error {
+  if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+    return new Error(`AI request timed out after ${Math.round(timeoutMs / 1000)}s. Try again or pick a faster model.`)
+  }
+  if (err && typeof err === 'object' && 'statusCode' in err) {
+    const rec = err as Record<string, unknown>
+    const status = rec.statusCode
+    const clean = extractApiErrorMessage(rec).replace(/\s+/g, ' ').trim()
+    const summary = clean.length > 180 ? `${clean.slice(0, 177)}...` : clean
+    if (typeof status === 'number') {
+      return new Error(summary ? `${providerLabel} request failed (${status}): ${summary}` : `${providerLabel} request failed (${status}).`)
+    }
+  }
+  return err instanceof Error ? err : new Error(String(err))
+}
+
 /**
- * Runs one of Tote's strictly opt-in BYOK AI actions using AI SDK `generateText`
+ * Runs one of Tote's strictly opt-in BYOK AI actions using Vercel AI SDK `generateText`
  * and `evlog/ai` telemetry with `prompt: false`, `output: false`, and `toolInputs: false`.
  *
- * Always import this module dynamically so `ai` and `evlog/ai` stay out of the initial bundle.
+ * Always import this module dynamically so `ai`, `@ai-sdk/*`, and `evlog/ai` stay out of the initial bundle.
  */
 export async function runAiAction(
   action: AiActionId,
@@ -435,16 +286,18 @@ export async function runAiAction(
 
   const startedAt = nowMs()
   const { system, prompt, redactedCount } = buildPrompt(action, input)
-  const effort = reasoningEffortForAction(action)
+  const effort = reasoningEffortForAction(action, settings)
   const timeoutMs = options.timeoutMs ?? AI_REQUEST_TIMEOUT_MS
   const provider = settings.aiProvider === 'disabled' ? 'custom-mock' : settings.aiProvider
+  const providerLabel = settings.aiProvider === 'disabled'
+    ? 'AI'
+    : AI_PROVIDER_DEFAULTS[settings.aiProvider].label
   const modelName = settings.aiModel.trim()
     || (settings.aiProvider !== 'disabled' ? AI_PROVIDER_DEFAULTS[settings.aiProvider].model : 'mock')
 
-  const baseModel = options.model ?? createByokModel(settings, options.fetchFn, effort)
-
   try {
-    const [{ generateText }, { createToteAILogger, createToteAITelemetry }] = await Promise.all([
+    const [baseModel, { generateText }, { createToteAILogger, createToteAITelemetry }] = await Promise.all([
+      options.model ? Promise.resolve(options.model) : createByokModel(settings, options.fetchFn),
       import('ai'),
       import('~/utils/aiLogger'),
     ])
@@ -462,6 +315,7 @@ export async function runAiAction(
       model: wrappedModel,
       system,
       prompt,
+      reasoning: effort,
       maxRetries: 0,
       abortSignal: AbortSignal.timeout(timeoutMs),
       telemetry: {
@@ -504,10 +358,7 @@ export async function runAiAction(
     }
   }
   catch (err) {
-    const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
-    const finalErr = isTimeout
-      ? new Error(`AI request timed out after ${Math.round(timeoutMs / 1000)}s. Try again or pick a faster model.`)
-      : err
+    const finalErr = formatAiError(err, providerLabel, timeoutMs)
     logClientError('ai.action', finalErr, {
       ai: { action, effort, provider, model: modelName, redactedCount },
       durationMs: elapsedMs(startedAt),

@@ -7,7 +7,10 @@ use tauri::{AppHandle, State};
 
 use crate::classifier::ClipKind;
 use crate::clipboard::{ClipboardSuppressor, remove_orphaned_images};
-use crate::config::{DEFAULT_HISTORY_LIMIT, DEFAULT_SHORTCUT, setting_keys};
+use crate::config::{
+    DEFAULT_AI_EFFORT_COMPLEX, DEFAULT_AI_EFFORT_QUICK, DEFAULT_HISTORY_LIMIT, DEFAULT_SHORTCUT,
+    setting_keys,
+};
 use crate::db::{Clip, ClipFilter, Db, McpAuditEntry, McpClient, Scratchpad, now_ms};
 use crate::error::{ToteError, ToteResult};
 use crate::mcp::default_db_path;
@@ -208,6 +211,23 @@ fn default_history_limit() -> usize {
     DEFAULT_HISTORY_LIMIT
 }
 
+fn default_ai_effort_quick() -> String {
+    DEFAULT_AI_EFFORT_QUICK.to_string()
+}
+
+fn default_ai_effort_complex() -> String {
+    DEFAULT_AI_EFFORT_COMPLEX.to_string()
+}
+
+fn normalize_effort(value: &str, fallback: &str) -> String {
+    let trimmed = value.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -215,6 +235,10 @@ pub struct AppSettings {
     pub ai_api_key: String,
     pub ai_base_url: String,
     pub ai_model: String,
+    #[serde(default = "default_ai_effort_quick")]
+    pub ai_effort_quick: String,
+    #[serde(default = "default_ai_effort_complex")]
+    pub ai_effort_complex: String,
     pub ignored_apps: String,
     pub mcp_allow_read_latest: bool,
     #[serde(default = "default_global_shortcut")]
@@ -315,6 +339,14 @@ pub fn get_app_settings(state: State<'_, AppState>) -> ToteResult<AppSettings> {
         ai_api_key: db.get_setting(setting_keys::AI_API_KEY)?.unwrap_or_default(),
         ai_base_url: db.get_setting(setting_keys::AI_BASE_URL)?.unwrap_or_default(),
         ai_model: db.get_setting(setting_keys::AI_MODEL)?.unwrap_or_default(),
+        ai_effort_quick: db
+            .get_setting(setting_keys::AI_EFFORT_QUICK)?
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(default_ai_effort_quick),
+        ai_effort_complex: db
+            .get_setting(setting_keys::AI_EFFORT_COMPLEX)?
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(default_ai_effort_complex),
         ignored_apps: db.get_setting(setting_keys::IGNORED_APPS)?.unwrap_or_default(),
         mcp_allow_read_latest: read_allow_read_latest(&db),
         global_shortcut: db
@@ -354,6 +386,11 @@ pub fn set_app_settings(
         rebind_global_shortcut(&app, &state.window_state, &normalized_shortcut)?;
     }
 
+    let normalized_effort_quick =
+        normalize_effort(&settings.ai_effort_quick, DEFAULT_AI_EFFORT_QUICK);
+    let normalized_effort_complex =
+        normalize_effort(&settings.ai_effort_complex, DEFAULT_AI_EFFORT_COMPLEX);
+
     let (normalized_provider, orphaned_images) = {
         let db = state.lock_db()?;
         let prev_history_limit = db.get_history_limit();
@@ -366,6 +403,8 @@ pub fn set_app_settings(
         db.set_setting(setting_keys::AI_API_KEY, settings.ai_api_key.trim())?;
         db.set_setting(setting_keys::AI_BASE_URL, settings.ai_base_url.trim())?;
         db.set_setting(setting_keys::AI_MODEL, settings.ai_model.trim())?;
+        db.set_setting(setting_keys::AI_EFFORT_QUICK, &normalized_effort_quick)?;
+        db.set_setting(setting_keys::AI_EFFORT_COMPLEX, &normalized_effort_complex)?;
         db.set_setting(setting_keys::IGNORED_APPS, settings.ignored_apps.trim())?;
         db.set_setting(setting_keys::GLOBAL_SHORTCUT, &normalized_shortcut)?;
         db.set_setting(
@@ -408,6 +447,8 @@ pub fn set_app_settings(
         ai_api_key: settings.ai_api_key.trim().to_string(),
         ai_base_url: settings.ai_base_url.trim().to_string(),
         ai_model: settings.ai_model.trim().to_string(),
+        ai_effort_quick: normalized_effort_quick,
+        ai_effort_complex: normalized_effort_complex,
         ignored_apps: settings.ignored_apps.trim().to_string(),
         mcp_allow_read_latest: settings.mcp_allow_read_latest,
         global_shortcut: normalized_shortcut,

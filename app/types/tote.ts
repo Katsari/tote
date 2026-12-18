@@ -67,6 +67,16 @@ export interface McpSettings {
 
 export type AiProvider = 'disabled' | 'openai' | 'anthropic' | 'google' | 'openrouter' | 'ollama'
 
+export type AiReasoningEffort =
+  | 'provider-default'
+  | 'none'
+  | 'minimal'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'xhigh'
+  | 'max'
+
 export type AiActionId =
   | 'screenshot-to-context'
   | 'polish-bundle'
@@ -81,6 +91,8 @@ export interface AppSettings {
   aiApiKey: string
   aiBaseUrl: string
   aiModel: string
+  aiEffortQuick: string
+  aiEffortComplex: string
   ignoredApps: string
   mcpAllowReadLatest: boolean
   globalShortcut: string

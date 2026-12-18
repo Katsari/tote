@@ -4,8 +4,11 @@ import { writeSystemClipboard } from '~/composables/useToteBridge'
 import { formatUserError } from '~/utils/format'
 import {
   AI_PROVIDER_DEFAULTS,
+  DEFAULT_AI_EFFORT_COMPLEX,
+  DEFAULT_AI_EFFORT_QUICK,
   DEFAULT_APP_SETTINGS,
   GLOBAL_SHORTCUT_PRESETS,
+  resolveProviderBaseUrl,
   resolveProviderChange,
 } from '~/utils/aiConfig'
 
@@ -46,7 +49,11 @@ const historyLimitOptions: Array<{ label: string, value: number }> = [
 watch(open, (isOpen) => {
   if (isOpen) {
     store.settingsError.value = null
-    draft.value = { ...store.appSettings.value }
+    const next = { ...store.appSettings.value }
+    if (next.aiProvider !== 'disabled' && next.aiBaseUrl.trim()) {
+      next.aiBaseUrl = resolveProviderBaseUrl(next.aiProvider, next.aiBaseUrl)
+    }
+    draft.value = next
   }
 }, { immediate: true })
 
@@ -182,6 +189,35 @@ async function save() {
                   class="w-full font-mono"
                 />
               </label>
+
+              <div class="grid grid-cols-2 gap-2.5">
+                <label class="flex flex-col gap-1">
+                  <span class="font-medium text-[var(--tote-text)]">Quick tasks effort</span>
+                  <UInput
+                    v-model="draft.aiEffortQuick"
+                    size="sm"
+                    autocomplete="off"
+                    spellcheck="false"
+                    :placeholder="DEFAULT_AI_EFFORT_QUICK"
+                    class="w-full font-mono"
+                  />
+                </label>
+
+                <label class="flex flex-col gap-1">
+                  <span class="font-medium text-[var(--tote-text)]">Complex tasks effort</span>
+                  <UInput
+                    v-model="draft.aiEffortComplex"
+                    size="sm"
+                    autocomplete="off"
+                    spellcheck="false"
+                    :placeholder="DEFAULT_AI_EFFORT_COMPLEX"
+                    class="w-full font-mono"
+                  />
+                </label>
+              </div>
+              <span class="text-[11px] text-[var(--tote-text-muted)]">
+                Quick: clean up, summarize, translate. Complex: explain error, agent prompt, screenshot, bundle. Values: provider-default, none, minimal, low, medium, high, xhigh, max.
+              </span>
             </template>
           </div>
 

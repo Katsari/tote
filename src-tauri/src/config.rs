@@ -6,6 +6,8 @@ pub const IMAGES_DIRNAME: &str = "images";
 
 pub const DEFAULT_SHORTCUT: &str = "Super+Alt+V";
 pub const DEFAULT_HISTORY_LIMIT: usize = 1000;
+pub const DEFAULT_AI_EFFORT_QUICK: &str = "low";
+pub const DEFAULT_AI_EFFORT_COMPLEX: &str = "medium";
 pub const MCP_AGENT_SOURCE_APP: &str = "MCP Agent";
 
 pub const DEFAULT_IGNORED_APPS: &[&str] = &[
@@ -45,4 +47,6 @@ pub mod setting_keys {
     pub const AI_API_KEY: &str = "ai_api_key";
     pub const AI_BASE_URL: &str = "ai_base_url";
     pub const AI_MODEL: &str = "ai_model";
+    pub const AI_EFFORT_QUICK: &str = "ai_effort_quick";
+    pub const AI_EFFORT_COMPLEX: &str = "ai_effort_complex";
 }

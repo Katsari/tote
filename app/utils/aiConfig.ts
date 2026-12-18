@@ -1,4 +1,4 @@
-import type { AiActionId, AiProvider, AppSettings } from '~/types/tote'
+import type { AiActionId, AiProvider, AiReasoningEffort, AppSettings } from '~/types/tote'
 
 export interface AiProviderDefaults {
   label: string
@@ -52,6 +52,29 @@ export const AI_CLIP_TRANSFORMS: readonly AiClipTransformDefinition[] = [
 
 export const DEFAULT_GLOBAL_SHORTCUT = 'Super+Alt+V'
 export const DEFAULT_HISTORY_LIMIT = 1000
+export const DEFAULT_AI_EFFORT_QUICK: AiReasoningEffort = 'low'
+export const DEFAULT_AI_EFFORT_COMPLEX: AiReasoningEffort = 'medium'
+
+export const AI_REASONING_EFFORTS: readonly AiReasoningEffort[] = [
+  'provider-default',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const
+
+const VALID_EFFORTS = new Set<string>(AI_REASONING_EFFORTS)
+
+export function normalizeReasoningEffort(
+  value: string | null | undefined,
+  fallback: AiReasoningEffort,
+): AiReasoningEffort {
+  const normalized = value?.trim().toLowerCase() ?? ''
+  return VALID_EFFORTS.has(normalized) ? (normalized as AiReasoningEffort) : fallback
+}
 
 export const GLOBAL_SHORTCUT_PRESETS = [
   'Super+Alt+V',
@@ -65,6 +88,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   aiApiKey: '',
   aiBaseUrl: '',
   aiModel: '',
+  aiEffortQuick: DEFAULT_AI_EFFORT_QUICK,
+  aiEffortComplex: DEFAULT_AI_EFFORT_COMPLEX,
   ignoredApps: '',
   mcpAllowReadLatest: false,
   globalShortcut: DEFAULT_GLOBAL_SHORTCUT,
@@ -87,7 +112,7 @@ export const AI_PROVIDER_DEFAULTS: Record<Exclude<AiProvider, 'disabled'>, AiPro
   },
   google: {
     label: 'Google Gemini',
-    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     model: 'gemini-4-neon',
     requiresKey: true,
   },
@@ -105,8 +130,29 @@ export const AI_PROVIDER_DEFAULTS: Record<Exclude<AiProvider, 'disabled'>, AiPro
   },
 }
 
-const KNOWN_DEFAULT_BASE_URLS = new Set(Object.values(AI_PROVIDER_DEFAULTS).map(d => d.baseUrl))
+const LEGACY_GOOGLE_OPENAI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai'
+
+const KNOWN_DEFAULT_BASE_URLS = new Set([
+  ...Object.values(AI_PROVIDER_DEFAULTS).map(d => d.baseUrl),
+  LEGACY_GOOGLE_OPENAI_BASE_URL,
+])
 const KNOWN_DEFAULT_MODELS = new Set(Object.values(AI_PROVIDER_DEFAULTS).map(d => d.model))
+
+/**
+ * Resolves the effective base URL for a provider, automatically upgrading
+ * the legacy Google OpenAI-compat URL to the native Gemini v1beta endpoint.
+ */
+export function resolveProviderBaseUrl(
+  provider: Exclude<AiProvider, 'disabled'>,
+  savedBaseUrl?: string | null,
+): string {
+  const trimmed = (savedBaseUrl ?? '').trim().replace(/\/+$/, '')
+  if (!trimmed) return AI_PROVIDER_DEFAULTS[provider].baseUrl
+  if (provider === 'google' && trimmed === LEGACY_GOOGLE_OPENAI_BASE_URL) {
+    return AI_PROVIDER_DEFAULTS.google.baseUrl
+  }
+  return trimmed
+}
 
 /**
  * Updates provider fields when switching providers: replaces empty values or any

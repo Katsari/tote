@@ -7,6 +7,8 @@ import {
   AI_PROVIDER_DEFAULTS,
   DEFAULT_APP_SETTINGS,
   isAiConfigured,
+  normalizeReasoningEffort,
+  resolveProviderBaseUrl,
   resolveProviderChange,
 } from '~/utils/aiConfig'
 import { createByokModel, reasoningEffortForAction, runAiAction } from '~/utils/aiActions'
@@ -213,7 +215,7 @@ describe('runAiAction', () => {
     expect(sentPrompt).not.toContain('ops@example.com')
   })
 
-  it('uses low reasoning effort for simple actions and medium for harder tasks', () => {
+  it('uses low reasoning effort for quick actions, medium for complex actions, and honors user overrides', () => {
     expect(reasoningEffortForAction('cleanup-text')).toBe('low')
     expect(reasoningEffortForAction('translate-clip')).toBe('low')
     expect(reasoningEffortForAction('summarize-clip')).toBe('low')
@@ -221,42 +223,111 @@ describe('runAiAction', () => {
     expect(reasoningEffortForAction('format-agent-prompt')).toBe('medium')
     expect(reasoningEffortForAction('screenshot-to-context')).toBe('medium')
     expect(reasoningEffortForAction('polish-bundle')).toBe('medium')
+
+    expect(reasoningEffortForAction('cleanup-text', { aiEffortQuick: 'minimal', aiEffortComplex: 'high' })).toBe('minimal')
+    expect(reasoningEffortForAction('explain-error', { aiEffortQuick: 'minimal', aiEffortComplex: 'high' })).toBe('high')
+    expect(normalizeReasoningEffort('  PROVIDER-DEFAULT ', 'low')).toBe('provider-default')
+    expect(normalizeReasoningEffort('invalid-level', 'low')).toBe('low')
   })
 
-  it('sends reasoning_effort for Gemini and omits it for Ollama', async () => {
+  it('migrates legacy Google OpenAI-compat base URL to native Gemini v1beta endpoint', () => {
+    expect(resolveProviderBaseUrl('google', 'https://generativelanguage.googleapis.com/v1beta/openai')).toBe(
+      'https://generativelanguage.googleapis.com/v1beta',
+    )
+    expect(resolveProviderBaseUrl('google', '')).toBe(
+      'https://generativelanguage.googleapis.com/v1beta',
+    )
+    expect(resolveProviderBaseUrl('google', 'https://proxy.example.com/v1beta/')).toBe(
+      'https://proxy.example.com/v1beta',
+    )
+  })
+
+  it('routes Google through native @ai-sdk/google without temperature or maxOutputTokens overrides', async () => {
+    const capturedUrls: string[] = []
     const capturedBodies: Array<Record<string, unknown>> = []
-    const fakeFetch: typeof fetch = async (_input, init) => {
+    const fakeFetch: typeof fetch = async (input, init) => {
+      capturedUrls.push(String(input))
       capturedBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
       return new Response(JSON.stringify({
-        choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }],
-        usage: { prompt_tokens: 10, completion_tokens: 2 },
+        candidates: [{
+          content: { parts: [{ text: 'Cleaned text' }], role: 'model' },
+          finishReason: 'STOP',
+        }],
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2, totalTokenCount: 12 },
       }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
 
-    await runAiAction(
+    const res = await runAiAction(
       'cleanup-text',
       { text: 'messy   text' },
-      { ...DEFAULT_APP_SETTINGS, aiProvider: 'google', aiApiKey: 'test-key' },
-      { fetchFn: fakeFetch },
-    )
-    await runAiAction(
-      'explain-error',
-      { text: 'TypeError: undefined is not a function' },
-      { ...DEFAULT_APP_SETTINGS, aiProvider: 'google', aiApiKey: 'test-key' },
-      { fetchFn: fakeFetch },
-    )
-    await runAiAction(
-      'cleanup-text',
-      { text: 'messy   text' },
-      { ...DEFAULT_APP_SETTINGS, aiProvider: 'ollama', aiApiKey: '' },
+      {
+        ...DEFAULT_APP_SETTINGS,
+        aiProvider: 'google',
+        aiApiKey: 'test-key',
+        aiBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      },
       { fetchFn: fakeFetch },
     )
 
-    expect(capturedBodies[0]?.reasoning_effort).toBe('low')
-    expect(capturedBodies[0]?.temperature).toBeUndefined()
-    expect(capturedBodies[0]?.max_tokens).toBeUndefined()
-    expect(capturedBodies[1]?.reasoning_effort).toBe('medium')
-    expect(capturedBodies[2]?.reasoning_effort).toBeUndefined()
+    expect(res.output).toBe('Cleaned text')
+    expect(capturedUrls[0]).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent')
+    const genCfg = (capturedBodies[0]?.generationConfig ?? {}) as Record<string, unknown>
+    expect(genCfg.temperature).toBeUndefined()
+    expect(genCfg.maxOutputTokens).toBeUndefined()
+  })
+
+  it('routes OpenRouter and Ollama through @ai-sdk/openai-compatible and passes direct browser header for Anthropic', async () => {
+    const capturedHeaders: Array<Headers> = []
+    const fakeOpenAiCompatFetch: typeof fetch = async (_input, init) => {
+      capturedHeaders.push(new Headers(init?.headers))
+      return new Response(JSON.stringify({
+        id: 'chatcmpl-1',
+        object: 'chat.completion',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+
+    const openrouterRes = await runAiAction(
+      'cleanup-text',
+      { text: 'messy   text' },
+      { ...DEFAULT_APP_SETTINGS, aiProvider: 'openrouter', aiApiKey: 'or-key' },
+      { fetchFn: fakeOpenAiCompatFetch },
+    )
+    expect(openrouterRes.output).toBe('ok')
+    expect(capturedHeaders[0]?.get('authorization')).toBe('Bearer or-key')
+
+    const ollamaRes = await runAiAction(
+      'cleanup-text',
+      { text: 'messy   text' },
+      { ...DEFAULT_APP_SETTINGS, aiProvider: 'ollama', aiApiKey: '' },
+      { fetchFn: fakeOpenAiCompatFetch },
+    )
+    expect(ollamaRes.output).toBe('ok')
+    expect(capturedHeaders[1]?.get('authorization')).toBeNull()
+
+    let anthropicDirectHeader: string | null = null
+    const fakeAnthropicFetch: typeof fetch = async (_input, init) => {
+      anthropicDirectHeader = new Headers(init?.headers).get('anthropic-dangerous-direct-browser-access')
+      return new Response(JSON.stringify({
+        id: 'msg_1',
+        type: 'message',
+        role: 'assistant',
+        model: 'claude-haiku-5-5',
+        content: [{ type: 'text', text: 'clean' }],
+        stop_reason: 'end_turn',
+        usage: { input_tokens: 9, output_tokens: 3 },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+
+    const anthropicRes = await runAiAction(
+      'cleanup-text',
+      { text: 'messy   text' },
+      { ...DEFAULT_APP_SETTINGS, aiProvider: 'anthropic', aiApiKey: 'ant-key' },
+      { fetchFn: fakeAnthropicFetch },
+    )
+    expect(anthropicRes.output).toBe('clean')
+    expect(anthropicDirectHeader).toBe('true')
   })
 
   it('surfaces provider error details on non-OK responses', async () => {
@@ -264,14 +335,13 @@ describe('runAiAction', () => {
       error: { message: 'Quota exceeded for model gemini-4-neon' },
     }), { status: 429, headers: { 'content-type': 'application/json' } })
 
-    const model = createByokModel(
+    const model = await createByokModel(
       { aiProvider: 'google', aiApiKey: 'test-key', aiBaseUrl: '', aiModel: 'gemini-4-neon' },
       fakeFetch,
-      'low',
     )
 
     await expect(
-      runAiAction('cleanup-text', { text: 'hello' }, enabledSettings, { model }),
+      runAiAction('cleanup-text', { text: 'hello' }, { ...DEFAULT_APP_SETTINGS, aiProvider: 'google', aiApiKey: 'test-key' }, { model }),
     ).rejects.toThrow(/Google Gemini request failed \(429\): Quota exceeded for model gemini-4-neon/)
   })
 
