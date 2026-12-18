@@ -230,7 +230,7 @@ export function createByokModel(
           },
           body: JSON.stringify({
             model: modelId,
-            max_tokens: options.maxOutputTokens ?? 1024,
+            max_tokens: options.maxOutputTokens ?? 4096,
             ...(system ? { system } : {}),
             ...(typeof options.temperature === 'number' ? { temperature: options.temperature } : {}),
             messages,
@@ -462,8 +462,6 @@ export async function runAiAction(
       model: wrappedModel,
       system,
       prompt,
-      temperature: 0.2,
-      maxOutputTokens: 2048,
       maxRetries: 0,
       abortSignal: AbortSignal.timeout(timeoutMs),
       telemetry: {

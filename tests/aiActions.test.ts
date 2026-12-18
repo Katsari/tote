@@ -253,6 +253,8 @@ describe('runAiAction', () => {
     )
 
     expect(capturedBodies[0]?.reasoning_effort).toBe('low')
+    expect(capturedBodies[0]?.temperature).toBeUndefined()
+    expect(capturedBodies[0]?.max_tokens).toBeUndefined()
     expect(capturedBodies[1]?.reasoning_effort).toBe('medium')
     expect(capturedBodies[2]?.reasoning_effort).toBeUndefined()
   })
