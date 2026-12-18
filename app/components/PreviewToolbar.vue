@@ -1,0 +1,160 @@
+<script setup lang="ts">
+import type { Clip, TransformId } from '~/types/tote'
+import { clipTypeLabel, formatBytes, formatRelativeAge, lineCount } from '~/utils/format'
+import { looksWrappedTerminalText } from '~/utils/transforms'
+
+const props = defineProps<{
+  clip: Clip
+  nowMs?: number
+  editing: boolean
+  copied?: boolean
+  aiConfigured: boolean
+  aiRunning: boolean
+}>()
+
+const emit = defineEmits<{
+  copy: []
+  transform: [id: TransformId]
+  cleanup: []
+  toggleEdit: []
+  togglePin: []
+  toggleMcp: []
+}>()
+
+const isJsonClip = computed(() =>
+  props.clip.kind !== 'image' && props.clip.language?.toLowerCase() === 'json',
+)
+
+const isHtmlClip = computed(() =>
+  props.clip.kind !== 'image'
+  && (props.clip.language?.toLowerCase() === 'html' || /<[a-z][\s\S]*>/i.test(props.clip.content)),
+)
+
+const isWrappedTerminalClip = computed(() =>
+  (props.clip.kind === 'text' || props.clip.kind === 'code')
+  && looksWrappedTerminalText(props.clip.content),
+)
+</script>
+
+<template>
+  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tote-border)] px-3 py-2">
+    <div class="flex min-w-0 flex-wrap items-center gap-2 text-[11px] font-medium text-[var(--tote-text-muted)]">
+      <span class="tote-meta-mono font-mono text-[var(--tote-text)]">{{ clipTypeLabel(props.clip) }}</span>
+      <span v-if="props.clip.kind === 'image' && props.clip.width && props.clip.height" class="tote-meta-mono font-mono tabular-nums">
+        {{ props.clip.width }}×{{ props.clip.height }}
+      </span>
+      <span v-else class="tote-meta-mono font-mono tabular-nums">
+        {{ lineCount(props.clip.content) }} {{ lineCount(props.clip.content) === 1 ? 'line' : 'lines' }}
+      </span>
+      <span class="tote-meta-mono font-mono tabular-nums">{{ formatBytes(props.clip.byteSize) }}</span>
+      <span v-if="props.clip.sourceApp" class="min-w-0 max-w-[110px] truncate">{{ props.clip.sourceApp }}</span>
+      <span class="tote-meta-mono font-mono tabular-nums">{{ formatRelativeAge(props.clip.updatedAt, props.nowMs) }}</span>
+    </div>
+
+    <div class="flex min-w-0 flex-wrap items-center gap-1">
+      <UButton
+        size="xs"
+        :color="props.copied ? 'primary' : 'neutral'"
+        :variant="props.copied ? 'soft' : 'ghost'"
+        @click="emit('copy')"
+      >
+        <template #leading>
+          <Transition name="tote-icon-swap" mode="out-in">
+            <UIcon v-if="props.copied" key="check" name="i-lucide-check" class="size-3.5" />
+            <UIcon v-else key="copy" name="i-lucide-copy" class="size-3.5" />
+          </Transition>
+        </template>
+        {{ props.copied ? 'Copied' : 'Copy' }}
+      </UButton>
+      <UTooltip v-if="isWrappedTerminalClip" text="Fix wrapped lines and copy">
+        <UButton
+          size="xs"
+          color="neutral"
+          variant="ghost"
+          icon="i-lucide-wrap-text"
+          @click="emit('transform', 'fix-wrapped-lines')"
+        >
+          Unwrap
+        </UButton>
+      </UTooltip>
+      <UButton
+        v-if="isJsonClip"
+        size="xs"
+        color="neutral"
+        variant="ghost"
+        icon="i-lucide-braces"
+        @click="emit('transform', 'json-pretty')"
+      >
+        Format JSON
+      </UButton>
+      <UButton
+        v-if="isHtmlClip"
+        size="xs"
+        color="neutral"
+        variant="ghost"
+        icon="i-lucide-file-text"
+        @click="emit('transform', 'html-to-markdown')"
+      >
+        To Markdown
+      </UButton>
+      <UButton
+        v-if="props.clip.kind !== 'image'"
+        size="xs"
+        color="neutral"
+        variant="ghost"
+        icon="i-lucide-shield-check"
+        @click="emit('transform', 'redact-secrets')"
+      >
+        Redact
+      </UButton>
+      <UButton
+        v-if="props.clip.kind !== 'image' && props.aiConfigured"
+        size="xs"
+        color="neutral"
+        variant="ghost"
+        icon="i-lucide-sparkles"
+        :loading="props.aiRunning"
+        :disabled="props.aiRunning"
+        @click="emit('cleanup')"
+      >
+        Clean up
+      </UButton>
+      <UTooltip
+        v-if="props.clip.kind !== 'image'"
+        :text="props.editing ? 'Exit edit mode (Ctrl+E)' : 'Edit clip inline (Ctrl+E)'"
+      >
+        <UButton
+          size="xs"
+          :color="props.editing ? 'primary' : 'neutral'"
+          :variant="props.editing ? 'soft' : 'ghost'"
+          icon="i-lucide-pencil"
+          :aria-pressed="props.editing"
+          :aria-label="props.editing ? 'Exit edit mode (Ctrl+E)' : 'Edit clip inline (Ctrl+E)'"
+          @click="emit('toggleEdit')"
+        />
+      </UTooltip>
+      <UTooltip :text="props.clip.pinned ? 'Unpin clip (Ctrl+P)' : 'Pin clip (Ctrl+P)'">
+        <UButton
+          size="xs"
+          :color="props.clip.pinned ? 'primary' : 'neutral'"
+          :variant="props.clip.pinned ? 'soft' : 'ghost'"
+          icon="i-lucide-pin"
+          :aria-pressed="props.clip.pinned"
+          :aria-label="props.clip.pinned ? 'Unpin clip (Ctrl+P)' : 'Pin clip (Ctrl+P)'"
+          @click="emit('togglePin')"
+        />
+      </UTooltip>
+      <UTooltip :text="props.clip.mcpShared ? 'Stop sharing with agents' : 'Share with agents'">
+        <UButton
+          size="xs"
+          :color="props.clip.mcpShared ? 'primary' : 'neutral'"
+          :variant="props.clip.mcpShared ? 'soft' : 'ghost'"
+          icon="i-lucide-plug"
+          :aria-pressed="props.clip.mcpShared"
+          :aria-label="props.clip.mcpShared ? 'Stop sharing with agents' : 'Share with agents'"
+          @click="emit('toggleMcp')"
+        />
+      </UTooltip>
+    </div>
+  </div>
+</template>

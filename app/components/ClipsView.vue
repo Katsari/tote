@@ -1,0 +1,594 @@
+<script setup lang="ts">
+import type { ContextMenuItem, DropdownMenuItem, TabsItem } from '@nuxt/ui'
+import { useVirtualizer } from '@tanstack/vue-virtual'
+import { useDebounceFn, useIntervalFn } from '@vueuse/core'
+import type { Clip, ClipQuickFilter } from '~/types/tote'
+import { splitShortcutKeys } from '~/utils/format'
+
+const ClipPreviewPane = defineAsyncComponent(() => import('~/components/ClipPreviewPane.vue'))
+
+const ROW_HEIGHT = 36
+const store = useToteStore()
+
+const searchInputRef = ref<{ inputRef?: HTMLInputElement | null } | null>(null)
+const listContainerRef = ref<HTMLElement | null>(null)
+const nowMs = ref(Date.now())
+
+// Refresh relative ages and OTP countdowns every 10s while visible.
+useIntervalFn(() => {
+  nowMs.value = Date.now()
+}, 10_000)
+
+const filterTabs: TabsItem[] = [
+  { label: 'All', value: 'all' },
+  { label: 'Pins', value: 'pins' },
+  { label: 'Images', value: 'images' },
+  { label: 'Code', value: 'code' },
+]
+
+const quickFilter = computed<ClipQuickFilter>({
+  get: () => store.quickFilter.value,
+  set: (val) => {
+    store.quickFilter.value = val
+    void store.refreshClips()
+  },
+})
+
+const collectionMenuItems = computed<DropdownMenuItem[][]>(() => {
+  const base: DropdownMenuItem[] = [
+    {
+      label: 'All collections',
+      icon: !store.selectedCollection.value ? 'i-lucide-check' : 'i-lucide-folder',
+      onSelect: () => {
+        store.selectedCollection.value = null
+        void store.refreshClips()
+      },
+    },
+  ]
+  const dynamic: DropdownMenuItem[] = store.collections.value.map(col => ({
+    label: col,
+    icon: store.selectedCollection.value === col ? 'i-lucide-check' : 'i-lucide-folder',
+    onSelect: () => {
+      store.selectedCollection.value = col
+      void store.refreshClips()
+    },
+  }))
+  return dynamic.length > 0 ? [base, dynamic] : [base]
+})
+
+const debouncedSearch = useDebounceFn(() => {
+  void store.refreshClips()
+}, 75)
+
+watch(() => store.searchQuery.value, () => {
+  debouncedSearch()
+})
+
+const virtualizerOptions = computed(() => ({
+  count: store.clips.value.length,
+  getScrollElement: () => listContainerRef.value,
+  estimateSize: () => ROW_HEIGHT,
+  overscan: 8,
+}))
+
+const rowVirtualizer = useVirtualizer(virtualizerOptions)
+const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems())
+const totalHeight = computed(() => rowVirtualizer.value.getTotalSize())
+
+watch(() => store.selectedIndex.value, (idx) => {
+  if (idx >= 0 && store.clips.value.length > 0) {
+    rowVirtualizer.value.scrollToIndex(idx, { align: 'auto' })
+  }
+})
+
+function focusSearch() {
+  nextTick(() => {
+    const el = searchInputRef.value?.inputRef ?? listContainerRef.value?.closest('section')?.querySelector('input')
+    if (el instanceof HTMLInputElement) {
+      el.focus()
+      el.select()
+    }
+  })
+}
+
+watch(() => store.revealTick.value, () => {
+  if (store.activeTab.value === 'clips') {
+    focusSearch()
+  }
+})
+
+onMounted(() => {
+  focusSearch()
+})
+
+const activeClipOptionId = computed(() =>
+  store.selectedClip.value ? `tote-clip-${store.selectedClip.value.id}` : undefined,
+)
+
+const shortcutKeys = computed(() =>
+  splitShortcutKeys(store.health.value?.globalShortcut || store.appSettings.value.globalShortcut),
+)
+
+function isTypingInInput(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.tagName === 'TEXTAREA' || target.isContentEditable) return true
+  if (target.closest('.cm-editor, .cm-content')) return true
+  return target.tagName === 'INPUT'
+}
+
+function isInteractiveControl(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return Boolean(target.closest('button, a, select, [role="tab"], [role="menuitem"], [role="switch"]'))
+}
+
+function handleKeydown(event: KeyboardEvent) {
+  if (store.activeTab.value !== 'clips' || store.paletteOpen.value || store.settingsOpen.value || store.helpOpen.value) return
+
+  const key = event.key
+  const inInput = isTypingInInput(event.target)
+  const onControl = isInteractiveControl(event.target)
+
+  // Ctrl+E toggles inline edit even while search or the editor is focused.
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && key.toLowerCase() === 'e') {
+    if (store.selectedClip.value && store.selectedClip.value.kind !== 'image') {
+      event.preventDefault()
+      if (store.editingClip.value) {
+        store.editingClip.value = false
+      }
+      else {
+        store.previewOpen.value = true
+        store.editingClip.value = true
+      }
+    }
+    return
+  }
+
+  if (store.editingClip.value) return
+
+  if (key === 'ArrowDown' || (!inInput && key === 'j')) {
+    event.preventDefault()
+    store.moveSelection(1)
+    return
+  }
+  if (key === 'ArrowUp' || (!inInput && key === 'k')) {
+    event.preventDefault()
+    store.moveSelection(-1)
+    return
+  }
+  if (key === 'Enter' && !event.metaKey && !event.ctrlKey && !onControl) {
+    event.preventDefault()
+    void store.pasteSelected({ plainText: event.shiftKey, shiftPaste: event.shiftKey })
+    return
+  }
+  // Toggle preview with Ctrl+Space anywhere, Space outside inputs/controls, or ArrowRight when search is empty.
+  if (event.ctrlKey && !event.metaKey && !event.altKey && (key === ' ' || event.code === 'Space')) {
+    event.preventDefault()
+    store.previewOpen.value = !store.previewOpen.value
+    return
+  }
+  if (key === 'ArrowRight' && !event.metaKey && !event.ctrlKey && !event.altKey && !onControl && (!inInput || store.searchQuery.value.length === 0)) {
+    event.preventDefault()
+    store.previewOpen.value = !store.previewOpen.value
+    return
+  }
+  if (!inInput && !onControl && key === ' ') {
+    event.preventDefault()
+    store.previewOpen.value = !store.previewOpen.value
+    return
+  }
+  if (!inInput && key.toLowerCase() === 'e' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (store.selectedClip.value && store.selectedClip.value.kind !== 'image') {
+      event.preventDefault()
+      store.previewOpen.value = true
+      store.editingClip.value = true
+    }
+    return
+  }
+
+  if (event.ctrlKey && !event.altKey && !event.metaKey && (key === 'Delete' || key === 'Backspace')) {
+    if (store.selectedClip.value) {
+      event.preventDefault()
+      void store.deleteClip(store.selectedClip.value)
+    }
+    return
+  }
+  if (key === 'Delete' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    const canDelete = !inInput || store.searchQuery.value.length === 0
+    if (canDelete && store.selectedClip.value) {
+      event.preventDefault()
+      void store.deleteClip(store.selectedClip.value)
+    }
+    return
+  }
+
+  // Instant paste 1-9 when not typing a search query (or with Alt+1-9 anytime).
+  if (key >= '1' && key <= '9' && !event.metaKey && !event.ctrlKey) {
+    const canQuickPaste = event.altKey || (!inInput || store.searchQuery.value.length === 0)
+    if (canQuickPaste) {
+      const targetClip = store.clips.value[Number(key) - 1]
+      if (targetClip) {
+        event.preventDefault()
+        void store.pasteClip(targetClip, { plainText: event.shiftKey, shiftPaste: event.shiftKey })
+      }
+    }
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', handleKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
+
+function bundlePosition(clipId: string): number {
+  return store.bundleClipIds.value.indexOf(clipId) + 1
+}
+
+function handleRowSelect(clip: Clip) {
+  store.selectedClipId.value = clip.id
+  if (store.appSettings.value.clickToCopy) {
+    void store.pasteClip(clip, { copyOnly: true })
+  }
+}
+
+function handleRowQuickCopy(clip: Clip) {
+  store.selectedClipId.value = clip.id
+  void store.pasteClip(clip, { copyOnly: true })
+}
+
+function getContextMenuItems(clip: Clip): ContextMenuItem[][] {
+  const presets = Array.from(new Set(['Work', 'SQL', 'Commands', 'Prompts', ...store.collections.value]))
+  const inBundle = bundlePosition(clip.id) > 0
+  return [
+    [
+      {
+        label: 'Paste',
+        icon: 'i-lucide-clipboard-paste',
+        kbds: ['enter'],
+        onSelect: () => void store.pasteClip(clip),
+      },
+      {
+        label: 'Paste as plain text',
+        icon: 'i-lucide-remove-formatting',
+        kbds: ['shift', 'enter'],
+        onSelect: () => void store.pasteClip(clip, { plainText: true, shiftPaste: true }),
+      },
+      {
+        label: 'Copy only',
+        icon: 'i-lucide-copy',
+        onSelect: () => void store.pasteClip(clip, { copyOnly: true }),
+      },
+    ],
+    [
+      {
+        label: store.previewOpen.value ? 'Hide preview' : 'Show preview',
+        icon: 'i-lucide-panel-right',
+        kbds: ['ctrl', 'space'],
+        onSelect: () => {
+          store.selectedClipId.value = clip.id
+          store.previewOpen.value = !store.previewOpen.value
+        },
+      },
+      {
+        label: 'Transform...',
+        icon: 'i-lucide-wand-sparkles',
+        kbds: ['meta', 'K'],
+        disabled: clip.kind === 'image',
+        onSelect: () => {
+          if (clip.kind === 'image') return
+          store.selectedClipId.value = clip.id
+          store.paletteOpen.value = true
+        },
+      },
+      {
+        label: 'Redact and copy',
+        icon: 'i-lucide-shield-check',
+        kbds: ['meta', 'R'],
+        onSelect: () => void store.applyTransform(clip, 'redact-secrets', 'copy'),
+      },
+    ],
+    [
+      {
+        label: clip.pinned ? 'Unpin' : 'Pin',
+        icon: clip.pinned ? 'i-lucide-pin-off' : 'i-lucide-pin',
+        kbds: ['meta', 'P'],
+        onSelect: () => void store.togglePin(clip),
+      },
+      {
+        label: inBundle ? 'Remove from bundle' : 'Add to bundle',
+        icon: 'i-lucide-layers',
+        kbds: ['meta', 'B'],
+        onSelect: () => store.toggleBundleClip(clip),
+      },
+      {
+        label: clip.mcpShared ? 'Stop sharing with agents' : 'Share with agents',
+        icon: 'i-lucide-plug',
+        onSelect: () => void store.toggleMcpShared(clip),
+      },
+      {
+        label: 'Collection',
+        icon: 'i-lucide-folder',
+        children: [
+          ...presets.map(name => ({
+            label: name,
+            icon: clip.collection === name ? 'i-lucide-check' : undefined,
+            onSelect: () => void store.setCollection(clip, name),
+          })),
+          ...(clip.collection
+            ? [{ label: 'Clear collection', icon: 'i-lucide-x', onSelect: () => void store.setCollection(clip, null) }]
+            : []),
+        ],
+      },
+    ],
+    [
+      {
+        label: 'Delete',
+        icon: 'i-lucide-trash-2',
+        color: 'error',
+        onSelect: () => void store.deleteClip(clip),
+      },
+    ],
+  ]
+}
+</script>
+
+<template>
+  <section class="flex min-h-0 flex-1 flex-col">
+    <!-- Search + filter strip -->
+    <div class="flex flex-col gap-2 border-b border-[var(--tote-border)] bg-[var(--tote-bg)] px-3 py-2">
+      <UInput
+        ref="searchInputRef"
+        v-model="store.searchQuery.value"
+        role="combobox"
+        aria-expanded="true"
+        aria-controls="tote-clip-list"
+        :aria-activedescendant="activeClipOptionId"
+        icon="i-lucide-search"
+        placeholder="Search clips, image text, app, or collection..."
+        size="sm"
+        variant="subtle"
+        autocomplete="off"
+        spellcheck="false"
+        class="w-full"
+      >
+        <template #trailing>
+          <div class="flex items-center gap-1.5">
+            <span class="tote-meta-mono font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
+              {{ store.clips.value.length }}
+            </span>
+            <UTooltip v-if="store.searchQuery.value" text="Clear search (Esc)">
+              <UButton
+                size="xs"
+                color="neutral"
+                variant="link"
+                icon="i-lucide-x"
+                aria-label="Clear search"
+                @click="store.searchQuery.value = ''"
+              />
+            </UTooltip>
+          </div>
+        </template>
+      </UInput>
+
+      <div class="flex min-w-0 items-center justify-between gap-2">
+        <UTabs
+          v-model="quickFilter"
+          :items="filterTabs"
+          size="xs"
+          variant="link"
+          color="neutral"
+          :content="false"
+          class="min-w-0"
+        />
+
+        <div class="flex shrink-0 items-center gap-1.5">
+          <UDropdownMenu :items="collectionMenuItems">
+            <UButton
+              size="xs"
+              color="neutral"
+              :variant="store.selectedCollection.value ? 'soft' : 'ghost'"
+              icon="i-lucide-folder"
+              trailing-icon="i-lucide-chevron-down"
+            >
+              <span class="max-w-[120px] truncate">{{ store.selectedCollection.value || 'Collections' }}</span>
+            </UButton>
+          </UDropdownMenu>
+
+          <UTooltip :text="store.previewOpen.value ? 'Hide preview (Ctrl+Space)' : 'Show preview (Ctrl+Space)'">
+            <UButton
+              size="xs"
+              :color="store.previewOpen.value ? 'primary' : 'neutral'"
+              :variant="store.previewOpen.value ? 'soft' : 'ghost'"
+              icon="i-lucide-panel-right"
+              :aria-pressed="store.previewOpen.value"
+              :aria-label="store.previewOpen.value ? 'Hide preview (Ctrl+Space)' : 'Show preview (Ctrl+Space)'"
+              @click="store.previewOpen.value = !store.previewOpen.value"
+            />
+          </UTooltip>
+        </div>
+      </div>
+    </div>
+
+    <!-- Active Context Bundle selection bar -->
+    <div
+      v-if="store.bundleClipIds.value.length > 0"
+      class="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--tote-border)] bg-[var(--tote-surface)] px-3 py-1.5 text-xs"
+    >
+      <div class="flex min-w-0 items-center gap-2 text-[var(--tote-text)]">
+        <UIcon name="i-lucide-layers" class="size-3.5 shrink-0 text-[var(--tote-accent)]" />
+        <span class="tote-meta-mono font-mono text-[11px] tabular-nums">
+          {{ store.bundleClipIds.value.length }}/4 in bundle
+        </span>
+        <span v-if="store.bundleClipIds.value.length < 2" class="text-[11px] text-[var(--tote-text-muted)]">
+          Pick at least 2 clips
+        </span>
+      </div>
+      <div class="flex shrink-0 items-center gap-1.5">
+        <UButton
+          size="xs"
+          color="primary"
+          variant="solid"
+          :loading="store.compilingBundle.value"
+          :disabled="store.bundleClipIds.value.length < 2 || store.compilingBundle.value"
+          @click="void store.compileAndSaveBundle()"
+        >
+          Create bundle
+        </UButton>
+        <UButton
+          size="xs"
+          color="neutral"
+          variant="ghost"
+          @click="store.clearBundleSelection()"
+        >
+          Clear
+        </UButton>
+      </div>
+    </div>
+
+    <!-- Split workspace: virtualized compact list + optional async preview pane -->
+    <div class="flex min-h-0 flex-1 overflow-hidden">
+      <div
+        id="tote-clip-list"
+        ref="listContainerRef"
+        role="listbox"
+        aria-label="Clipboard history"
+        class="tote-contain min-h-0 overflow-y-auto bg-[var(--tote-bg)]"
+        :class="store.previewOpen.value ? 'w-full sm:w-[50%] sm:border-r sm:border-[var(--tote-border)]' : 'w-full'"
+      >
+        <!-- Skeleton loading rows (fixed 36px height = 0 CLS) -->
+        <div v-if="store.loadingClips.value" class="divide-y divide-[var(--tote-border)]">
+          <div
+            v-for="n in 8"
+            :key="n"
+            class="flex h-9 items-center gap-2.5 px-3"
+          >
+            <div class="h-3 w-3 rounded-xs bg-[var(--tote-surface-subtle)]" />
+            <div class="h-3 w-8 rounded-xs bg-[var(--tote-surface-subtle)]" />
+            <div class="h-3 flex-1 rounded-xs bg-[var(--tote-surface-subtle)]" />
+            <div class="h-3 w-7 rounded-xs bg-[var(--tote-surface-subtle)]" />
+          </div>
+        </div>
+
+        <!-- Empty state -->
+        <div
+          v-else-if="store.clips.value.length === 0"
+          class="flex h-full min-h-[220px] flex-col items-center justify-center gap-1.5 px-6 text-center"
+        >
+          <template v-if="store.searchQuery.value">
+            <p class="w-full max-w-[38ch] truncate text-sm font-medium text-[var(--tote-text)]">
+              No match for "{{ store.searchQuery.value }}"
+            </p>
+            <p class="inline-flex flex-wrap items-center justify-center gap-1 text-xs text-[var(--tote-text-muted)]">
+              <span>Press</span>
+              <UKbd value="Esc" size="sm" />
+              <span>to clear search, or reset filters.</span>
+            </p>
+          </template>
+          <template v-else-if="store.quickFilter.value !== 'all' || store.selectedCollection.value">
+            <p class="text-sm font-medium text-[var(--tote-text)]">
+              No matching clips
+            </p>
+            <p class="max-w-[38ch] text-xs text-[var(--tote-text-muted)]">
+              Try another filter or reset to see everything.
+            </p>
+          </template>
+          <template v-else>
+            <p class="text-sm font-medium text-[var(--tote-text)]">
+              Copy anything to fill the shelf
+            </p>
+            <p class="inline-flex max-w-[42ch] flex-wrap items-center justify-center gap-1 text-xs text-[var(--tote-text-muted)]">
+              <span>Press</span>
+              <span class="inline-flex items-center gap-0.5">
+                <UKbd v-for="k in shortcutKeys" :key="k" :value="k" size="sm" />
+              </span>
+              <span>from any app to open Tote.</span>
+            </p>
+          </template>
+          <UButton
+            v-if="store.searchQuery.value || store.quickFilter.value !== 'all' || store.selectedCollection.value"
+            size="xs"
+            color="neutral"
+            variant="soft"
+            class="mt-2"
+            @click="store.searchQuery.value = ''; quickFilter = 'all'; store.selectedCollection.value = null; void store.refreshClips()"
+          >
+            Reset filters
+          </UButton>
+        </div>
+
+        <!-- Virtualized compact rows -->
+        <div
+          v-else
+          class="relative w-full"
+          :style="{ height: `${totalHeight}px` }"
+        >
+          <template v-for="vRow in virtualRows" :key="store.clips.value[vRow.index]?.id ?? vRow.key">
+            <ClipListRow
+              v-if="store.clips.value[vRow.index]"
+              :clip="store.clips.value[vRow.index]!"
+              :index="vRow.index"
+              :start="vRow.start"
+              :selected="store.selectedIndex.value === vRow.index"
+              :pulsed="store.pulsedClipId.value === store.clips.value[vRow.index]!.id"
+              :copied="store.copiedClipId.value === store.clips.value[vRow.index]!.id"
+              :preview-open="store.previewOpen.value"
+              :bundle-active="store.bundleClipIds.value.length > 0"
+              :bundle-pos="bundlePosition(store.clips.value[vRow.index]!.id)"
+              :now-ms="nowMs"
+              :context-menu-items="getContextMenuItems(store.clips.value[vRow.index]!)"
+              @select="handleRowSelect"
+              @open-preview="c => { store.selectedClipId.value = c.id; store.previewOpen.value = true }"
+              @toggle-bundle="c => store.toggleBundleClip(c)"
+              @quick-copy="handleRowQuickCopy"
+            />
+          </template>
+        </div>
+      </div>
+
+      <!-- Lazy Split Preview Pane -->
+      <Transition name="tote-preview">
+        <div
+          v-if="store.previewOpen.value"
+          class="tote-contain hidden min-h-0 flex-1 overflow-hidden bg-[var(--tote-surface)] sm:flex sm:flex-col"
+        >
+          <Suspense>
+            <ClipPreviewPane :now-ms="nowMs" />
+            <template #fallback>
+              <div class="flex flex-1 flex-col gap-3 p-4">
+                <div class="h-4 w-32 rounded-xs bg-[var(--tote-surface-subtle)]" />
+                <div class="h-24 w-full rounded-xs bg-[var(--tote-surface-subtle)]" />
+              </div>
+            </template>
+          </Suspense>
+        </div>
+      </Transition>
+    </div>
+
+    <!-- Compact keycap footer -->
+    <footer class="flex h-8 shrink-0 items-center justify-between border-t border-[var(--tote-border)] bg-[var(--tote-surface)] px-3 text-[11px] text-[var(--tote-text-muted)]">
+      <div class="flex min-w-0 flex-1 items-center gap-3 overflow-x-auto">
+        <span class="inline-flex items-center gap-1 whitespace-nowrap">
+          <UKbd value="enter" size="sm" /> Paste
+        </span>
+        <span class="inline-flex items-center gap-1 whitespace-nowrap">
+          <UKbd value="1-9" size="sm" /> / <UKbd value="Alt" size="sm" /><UKbd value="1-9" size="sm" /> Quick
+        </span>
+        <span class="hidden items-center gap-1 whitespace-nowrap sm:inline-flex">
+          <UKbd value="Ctrl" size="sm" /><UKbd value="E" size="sm" /> Edit
+        </span>
+        <span class="hidden items-center gap-1 whitespace-nowrap md:inline-flex">
+          <UKbd value="Ctrl" size="sm" /><UKbd value="Space" size="sm" /> Preview
+        </span>
+        <span class="hidden items-center gap-1 whitespace-nowrap lg:inline-flex">
+          <UKbd value="?" size="sm" /> / <UKbd value="Ctrl" size="sm" /><UKbd value="/" size="sm" /> Help
+        </span>
+      </div>
+      <UTooltip text="Open MCP view (Ctrl+3)">
+        <button
+          type="button"
+          class="tote-meta-mono cursor-pointer whitespace-nowrap font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)] transition-colors duration-100 hover:text-[var(--tote-text)]"
+          @click="store.activeTab.value = 'mcp'"
+        >
+          {{ store.health.value?.displayServer === 'browser' ? 'Preview mode' : 'MCP local' }}
+        </button>
+      </UTooltip>
+    </footer>
+  </section>
+</template>

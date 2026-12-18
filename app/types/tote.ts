@@ -1,0 +1,175 @@
+export type ClipKind = 'text' | 'code' | 'image' | 'link' | 'color'
+
+export interface Clip {
+  id: string
+  kind: ClipKind
+  content: string
+  preview: string
+  language: string | null
+  imagePath: string | null
+  width: number | null
+  height: number | null
+  byteSize: number
+  ocrText: string | null
+  sourceApp: string | null
+  contentHash: string
+  pinned: boolean
+  collection: string | null
+  mcpShared: boolean
+  expiresAt: number | null
+  createdAt: number
+  updatedAt: number
+}
+
+export interface ClipFilter {
+  kind?: ClipKind | null
+  pinned?: boolean | null
+  collection?: string | null
+  mcpShared?: boolean | null
+  sourceApp?: string | null
+  limit?: number | null
+  offset?: number | null
+}
+
+export interface Scratchpad {
+  id: string
+  title: string
+  content: string
+  pinned: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface McpClient {
+  id: string
+  name: string
+  approved: boolean
+  createdAt: number
+}
+
+export interface McpAuditEntry {
+  id: string
+  timestamp: number
+  clientName: string
+  toolName: string
+  outcome: string
+  clipCount: number
+  reason: string | null
+  prevHash: string
+  entryHash: string
+}
+
+export interface McpSettings {
+  allowReadLatest: boolean
+  dbPath: string
+  binaryPath: string
+}
+
+export type AiProvider = 'disabled' | 'openai' | 'anthropic' | 'google' | 'openrouter' | 'ollama'
+
+export type AiActionId =
+  | 'screenshot-to-context'
+  | 'polish-bundle'
+  | 'cleanup-text'
+  | 'summarize-clip'
+  | 'format-agent-prompt'
+  | 'explain-error'
+  | 'translate-clip'
+
+export interface AppSettings {
+  aiProvider: AiProvider
+  aiApiKey: string
+  aiBaseUrl: string
+  aiModel: string
+  ignoredApps: string
+  mcpAllowReadLatest: boolean
+  globalShortcut: string
+  historyLimit: number
+  clickToCopy: boolean
+}
+
+export type OcrAvailabilityStatus = 'ready' | 'model_not_installed' | 'onnx_runtime_pending'
+
+export interface OcrStatus {
+  available: boolean
+  status: OcrAvailabilityStatus | string
+  engine: string | null
+  modelDir: string
+  onnxModelsPresent: boolean
+  tesseractAvailable: boolean
+  hint: string | null
+}
+
+export interface PasteOptions {
+  plainText?: boolean
+  shiftPaste?: boolean
+  copyOnly?: boolean
+}
+
+export interface PasteResult {
+  pasted: boolean
+  copied: boolean
+  reason: string | null
+}
+
+export interface HealthStatus {
+  app: string
+  version: string
+  displayServer: string
+  docked: boolean
+  globalShortcut: string
+  shortcutRegistered: boolean
+  shortcutError: string | null
+  shortcutOverriddenByEnv: boolean
+  watcherActive: boolean
+  clipCount: number
+}
+
+export type ToteTab = 'clips' | 'scratchpad' | 'mcp'
+export type ClipQuickFilter = 'all' | 'pins' | 'images' | 'code'
+
+export type TransformId =
+  | 'fix-wrapped-lines'
+  | 'redact-secrets'
+  | 'json-pretty'
+  | 'json-minify'
+  | 'strip-ansi'
+  | 'strip-tracking'
+  | 'base64-encode'
+  | 'base64-decode'
+  | 'url-encode'
+  | 'url-decode'
+  | 'case-snake'
+  | 'case-camel'
+  | 'case-kebab'
+  | 'sort-dedupe-lines'
+  | 'extract-urls-emails'
+  | 'wrap-code-fence'
+  | 'html-to-markdown'
+  | 'plain-text'
+
+export type TransformGroup = 'Privacy' | 'Format' | 'Encode' | 'Text & Code'
+
+export interface TransformOptions {
+  language?: string | null
+}
+
+export interface TransformDefinition {
+  id: TransformId
+  label: string
+  description: string
+  group: TransformGroup
+  icon: string
+  keywords: string[]
+  shortcut?: string[]
+}
+
+export interface TransformEntry extends TransformDefinition {
+  run: (input: string, opts?: TransformOptions) => string | Promise<string>
+}
+
+export interface RedactionResult {
+  output: string
+  count: number
+  categories: string[]
+}

@@ -1,0 +1,48 @@
+//! Central declarative constants for Tote's identifiers, paths, defaults, and setting keys.
+
+pub const BUNDLE_ID: &str = "dev.tote.desktop";
+pub const DB_FILENAME: &str = "tote.db";
+pub const IMAGES_DIRNAME: &str = "images";
+
+pub const DEFAULT_SHORTCUT: &str = "Super+Alt+V";
+pub const DEFAULT_HISTORY_LIMIT: usize = 1000;
+pub const MCP_AGENT_SOURCE_APP: &str = "MCP Agent";
+
+pub const DEFAULT_IGNORED_APPS: &[&str] = &[
+    "1password",
+    "bitwarden",
+    "keepassxc",
+    "keepass",
+    "org.gnome.world.secrets",
+    "secrets",
+    "seahorse",
+    "kwallet",
+    "protonpass",
+    "proton pass",
+    "enpass",
+    "dashlane",
+    "lastpass",
+    "nordpass",
+    "roboform",
+    "vaultwarden",
+    "ente auth",
+    "enteauth",
+    "keychain access",
+    "pinentry",
+    "gcr-prompter",
+    "polkit",
+];
+
+pub mod setting_keys {
+    pub const IGNORED_APPS: &str = "ignored_apps";
+    pub const HISTORY_LIMIT: &str = "history_limit";
+    pub const GLOBAL_SHORTCUT: &str = "global_shortcut";
+    pub const WINDOW_MODE: &str = "window_mode";
+    pub const CLICK_TO_COPY: &str = "click_to_copy";
+    pub const MCP_ALLOW_READ_LATEST: &str = "mcp_allow_read_latest";
+    pub const ACTIVE_BUNDLE: &str = "active_bundle";
+    pub const AI_PROVIDER: &str = "ai_provider";
+    pub const AI_API_KEY: &str = "ai_api_key";
+    pub const AI_BASE_URL: &str = "ai_base_url";
+    pub const AI_MODEL: &str = "ai_model";
+}

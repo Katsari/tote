@@ -1,0 +1,209 @@
+<script setup lang="ts">
+const ScratchpadView = defineAsyncComponent(() => import('~/components/ScratchpadView.vue'))
+const McpView = defineAsyncComponent(() => import('~/components/McpView.vue'))
+const TransformPalette = defineAsyncComponent(() => import('~/components/TransformPalette.vue'))
+const SettingsModal = defineAsyncComponent(() => import('~/components/SettingsModal.vue'))
+
+const store = useToteStore()
+const colorMode = useColorMode()
+const revealing = ref(false)
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return true
+  if (target.isContentEditable) return true
+  return Boolean(target.closest('.cm-editor, .cm-content, [contenteditable="true"]'))
+}
+
+function handleGlobalKeydown(event: KeyboardEvent) {
+  if (event.key !== '?' || event.ctrlKey || event.metaKey || event.altKey) return
+  if (isEditableTarget(event.target)) {
+    const isEmptySearchInput = event.target instanceof HTMLInputElement
+      && store.activeTab.value === 'clips'
+      && event.target.value.length === 0
+    if (!isEmptySearchInput) return
+  }
+  if (store.settingsOpen.value || store.paletteOpen.value) return
+  event.preventDefault()
+  store.helpOpen.value = !store.helpOpen.value
+}
+
+onMounted(() => {
+  void store.init()
+  window.addEventListener('keydown', handleGlobalKeydown)
+})
+
+let revealRafId: number | null = null
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown)
+  if (revealRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(revealRafId)
+    revealRafId = null
+  }
+  store.dispose()
+})
+
+watch(() => store.revealTick.value, () => {
+  revealing.value = false
+  if (revealRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(revealRafId)
+  }
+  revealRafId = requestAnimationFrame(() => {
+    revealRafId = null
+    revealing.value = true
+  })
+})
+
+function toggleTheme() {
+  colorMode.preference = colorMode.value === 'dark' ? 'light' : 'dark'
+}
+
+defineShortcuts({
+  meta_1: () => {
+    store.activeTab.value = 'clips'
+  },
+  meta_2: () => {
+    store.activeTab.value = 'scratchpad'
+  },
+  meta_3: () => {
+    store.activeTab.value = 'mcp'
+  },
+  meta_d: () => {
+    void store.toggleDocked()
+  },
+  meta_shift_t: () => {
+    toggleTheme()
+  },
+  meta_k: {
+    usingInput: true,
+    handler: () => {
+      if (store.selectedClip.value && store.selectedClip.value.kind !== 'image') {
+        store.paletteOpen.value = !store.paletteOpen.value
+      }
+    },
+  },
+  meta_p: {
+    usingInput: true,
+    handler: () => {
+      if (store.activeTab.value === 'clips' && store.selectedClip.value) {
+        void store.togglePin(store.selectedClip.value)
+      }
+    },
+  },
+  meta_r: {
+    usingInput: true,
+    handler: () => {
+      if (store.activeTab.value === 'clips' && store.selectedClip.value && store.selectedClip.value.kind !== 'image') {
+        void store.applyTransform(store.selectedClip.value, 'redact-secrets', 'copy')
+      }
+    },
+  },
+  'meta_m': {
+    usingInput: true,
+    handler: () => {
+      if (store.activeTab.value === 'clips' && store.selectedClip.value && store.selectedClip.value.kind !== 'image') {
+        void store.applyTransform(store.selectedClip.value, 'html-to-markdown', 'copy')
+      }
+    },
+  },
+  'meta_b': {
+    usingInput: true,
+    handler: () => {
+      if (store.activeTab.value === 'clips' && store.selectedClip.value) {
+        store.toggleBundleClip(store.selectedClip.value)
+      }
+    },
+  },
+  'meta_,': {
+    usingInput: true,
+    handler: () => {
+      store.settingsOpen.value = !store.settingsOpen.value
+    },
+  },
+  'meta_/': {
+    usingInput: true,
+    handler: () => {
+      if (store.settingsOpen.value || store.paletteOpen.value) return
+      store.helpOpen.value = !store.helpOpen.value
+    },
+  },
+  'escape': {
+    usingInput: true,
+    handler: () => {
+      if (store.helpOpen.value) {
+        store.helpOpen.value = false
+        return
+      }
+      if (store.settingsOpen.value) {
+        store.settingsOpen.value = false
+        return
+      }
+      if (store.paletteOpen.value) {
+        store.paletteOpen.value = false
+        return
+      }
+      if (store.editingClip.value) {
+        store.editingClip.value = false
+        return
+      }
+      if (store.activeTab.value !== 'clips') {
+        store.activeTab.value = 'clips'
+        return
+      }
+      if (store.searchQuery.value) {
+        store.searchQuery.value = ''
+        return
+      }
+      if (store.previewOpen.value) {
+        store.previewOpen.value = false
+        return
+      }
+      if (!store.docked.value) {
+        void store.hideWindow()
+      }
+    },
+  },
+})
+</script>
+
+<template>
+  <main
+    class="flex h-screen flex-col overflow-hidden bg-[var(--tote-bg)] text-[var(--tote-text)]"
+    :class="{ 'tote-reveal': revealing }"
+    @animationend="revealing = false"
+  >
+    <ToteHeader />
+
+    <Transition name="tote-view" mode="out-in">
+      <div v-if="store.activeTab.value === 'clips'" key="clips" class="flex min-h-0 flex-1 flex-col">
+        <ClipsView />
+      </div>
+
+      <div v-else-if="store.activeTab.value === 'scratchpad'" key="scratchpad" class="flex min-h-0 flex-1 flex-col">
+        <Suspense>
+          <ScratchpadView />
+          <template #fallback>
+            <div class="flex flex-1 items-center justify-center text-xs text-[var(--tote-text-muted)]">
+              Loading scratchpad...
+            </div>
+          </template>
+        </Suspense>
+      </div>
+
+      <div v-else key="mcp" class="flex min-h-0 flex-1 flex-col">
+        <Suspense>
+          <McpView />
+          <template #fallback>
+            <div class="flex flex-1 items-center justify-center text-xs text-[var(--tote-text-muted)]">
+              Loading MCP view...
+            </div>
+          </template>
+        </Suspense>
+      </div>
+    </Transition>
+
+    <TransformPalette v-if="store.paletteOpen.value" />
+    <SettingsModal v-if="store.settingsOpen.value" />
+  </main>
+</template>

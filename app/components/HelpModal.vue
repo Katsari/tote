@@ -1,0 +1,136 @@
+<script setup lang="ts">
+import { splitShortcutKeys } from '~/utils/format'
+
+const store = useToteStore()
+
+const open = computed({
+  get: () => store.helpOpen.value,
+  set: (val: boolean) => {
+    store.helpOpen.value = val
+  },
+})
+
+interface ShortcutItem {
+  label: string
+  keys: string[]
+  altKeys?: string[]
+  note?: string
+  monoNote?: string
+  range?: boolean
+}
+
+const shortcuts = computed<ShortcutItem[]>(() => [
+  {
+    label: 'Open Tote',
+    keys: splitShortcutKeys(store.health.value?.globalShortcut || store.appSettings.value.globalShortcut),
+    note: 'or',
+    monoNote: 'tote --toggle',
+  },
+  { label: 'Paste selected', keys: ['Enter'] },
+  { label: 'Paste plain text', keys: ['Shift', 'Enter'] },
+  { label: 'Quick paste top 9', keys: ['1', '9'], range: true, note: 'or Alt+1-9 while searching' },
+  { label: 'Toggle preview', keys: ['Ctrl', 'Space'], note: 'or ArrowRight when search is empty, double-click' },
+  { label: 'Edit clip', keys: ['Ctrl', 'E'], altKeys: ['E'] },
+  { label: 'Transform menu', keys: ['Ctrl', 'K'] },
+  { label: 'Redact and copy', keys: ['Ctrl', 'R'] },
+  { label: 'Pin clip', keys: ['Ctrl', 'P'] },
+  { label: 'Context bundle', keys: ['Ctrl', 'B'], note: 'on 2 to 4 clips' },
+  { label: 'Delete and undo', keys: ['Del'], altKeys: ['Ctrl', 'Backspace'] },
+  { label: 'Keep window open', keys: ['Ctrl', 'D'] },
+  { label: 'Settings', keys: ['Ctrl', ','] },
+  { label: 'Help', keys: ['?'], altKeys: ['Ctrl', '/'] },
+])
+</script>
+
+<template>
+  <UModal
+    v-model:open="open"
+    title="Help and shortcuts"
+    description="Keyboard shortcuts and three quick workflows for Tote."
+    :ui="{ content: 'max-w-lg overflow-hidden p-0 bg-[var(--tote-surface)]' }"
+  >
+    <template #content>
+      <div class="flex flex-col bg-[var(--tote-surface)] text-[var(--tote-text)]">
+        <div class="flex items-center justify-between border-b border-[var(--tote-border)] px-4 py-3">
+          <div>
+            <h2 class="text-sm font-semibold tracking-[-0.01em]">
+              Help and shortcuts
+            </h2>
+            <p class="text-xs text-[var(--tote-text-muted)]">
+              Keyboard shortcuts and quick workflows. Press Esc to close.
+            </p>
+          </div>
+          <UTooltip text="Close (Esc)">
+            <UButton
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              icon="i-lucide-x"
+              aria-label="Close help"
+              @click="open = false"
+            />
+          </UTooltip>
+        </div>
+
+        <div class="flex max-h-[75vh] flex-col gap-4 overflow-y-auto px-4 py-3 text-xs">
+          <div>
+            <h3 class="mb-2 text-xs font-semibold text-[var(--tote-text)]">
+              Shortcuts
+            </h3>
+            <dl class="grid grid-cols-1 gap-x-5 gap-y-2 sm:grid-cols-2">
+              <div
+                v-for="item in shortcuts"
+                :key="item.label"
+                class="flex items-start justify-between gap-2 border-b border-[var(--tote-border)] pb-1.5"
+              >
+                <dt class="min-w-0">
+                  <span class="text-[var(--tote-text)]">{{ item.label }}</span>
+                  <span
+                    v-if="item.note || item.monoNote"
+                    class="block text-[11px] text-[var(--tote-text-muted)]"
+                  >
+                    {{ item.note }}<template v-if="item.note && item.monoNote">&nbsp;</template><span v-if="item.monoNote" class="font-mono">{{ item.monoNote }}</span>
+                  </span>
+                </dt>
+                <dd class="flex shrink-0 flex-wrap items-center justify-end gap-0.5 pt-0.5">
+                  <template v-if="item.range">
+                    <UKbd :value="item.keys[0]" size="sm" />
+                    <span class="px-0.5 text-[11px] text-[var(--tote-text-muted)]">to</span>
+                    <UKbd :value="item.keys[1]" size="sm" />
+                  </template>
+                  <template v-else>
+                    <UKbd v-for="k in item.keys" :key="k" :value="k" size="sm" />
+                    <template v-if="item.altKeys">
+                      <span class="px-0.5 text-[11px] text-[var(--tote-text-muted)]">or</span>
+                      <UKbd v-for="k in item.altKeys" :key="`alt-${k}`" :value="k" size="sm" />
+                    </template>
+                  </template>
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="flex flex-col gap-2">
+            <h3 class="text-xs font-semibold text-[var(--tote-text)]">
+              Three quick workflows
+            </h3>
+            <ul class="flex flex-col gap-1.5 leading-relaxed text-[var(--tote-text-muted)]">
+              <li class="text-pretty">
+                <strong class="font-medium text-[var(--tote-text)]">Clean before pasting:</strong>
+                Press <UKbd value="Ctrl" size="sm" /> <UKbd value="K" size="sm" /> to strip terminal line wraps or format JSON, or <UKbd value="Ctrl" size="sm" /> <UKbd value="R" size="sm" /> to hide secrets and copy in one step.
+              </li>
+              <li class="text-pretty">
+                <strong class="font-medium text-[var(--tote-text)]">Send context to an agent:</strong>
+                Mark 2 to 4 clips with <UKbd value="Ctrl" size="sm" /> <UKbd value="B" size="sm" /> and click Create bundle to build one redacted Markdown bundle for <span class="tote-meta-mono font-mono text-[11px] text-[var(--tote-text)]">tote_bundle</span>.
+              </li>
+              <li class="text-pretty">
+                <strong class="font-medium text-[var(--tote-text)]">Two-way MCP desk:</strong>
+                Pin or share clips so approved agents can search them, and paste commands agents send to your From agent list.
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </template>
+  </UModal>
+</template>

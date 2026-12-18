@@ -1,0 +1,32 @@
+# Maintainer: Tote contributors
+# Update _repo if the upstream GitHub repository URL changes.
+_repo="Katsari/tote"
+pkgname=tote-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Fast, local-first clipboard shelf, scratchpad, and MCP desk."
+arch=('x86_64')
+url="https://github.com/${_repo}"
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator')
+optdepends=(
+  'wtype: auto-paste on Wayland'
+  'xdotool: auto-paste and active app detection on X11'
+  'tesseract: offline OCR fallback'
+)
+provides=('tote')
+conflicts=('tote')
+source=("${url}/releases/download/v${pkgver}/tote-${pkgver}-linux-x86_64.tar.gz")
+# Replace with the matching checksum from SHA256SUMS.txt on each release.
+sha256sums=('SKIP')
+
+package() {
+  install -Dm755 "${srcdir}/tote" "${pkgdir}/usr/bin/tote"
+  install -Dm755 "${srcdir}/tote-mcp" "${pkgdir}/usr/bin/tote-mcp"
+  install -Dm644 "${srcdir}/Tote.desktop" "${pkgdir}/usr/share/applications/Tote.desktop"
+
+  install -Dm644 "${srcdir}/icons/32x32.png" "${pkgdir}/usr/share/icons/hicolor/32x32/apps/tote.png"
+  install -Dm644 "${srcdir}/icons/128x128.png" "${pkgdir}/usr/share/icons/hicolor/128x128/apps/tote.png"
+  install -Dm644 "${srcdir}/icons/128x128@2x.png" "${pkgdir}/usr/share/icons/hicolor/256x256/apps/tote.png"
+  install -Dm644 "${srcdir}/icons/icon.png" "${pkgdir}/usr/share/icons/hicolor/512x512/apps/tote.png"
+}

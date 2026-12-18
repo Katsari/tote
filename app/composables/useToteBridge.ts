@@ -1,0 +1,475 @@
+import type {
+  AppSettings,
+  Clip,
+  ClipFilter,
+  HealthStatus,
+  McpAuditEntry,
+  McpClient,
+  McpSettings,
+  OcrStatus,
+  PasteOptions,
+  PasteResult,
+  Scratchpad,
+} from '~/types/tote'
+import { DEFAULT_APP_SETTINGS } from '~/utils/aiConfig'
+import {
+  createSeedClips,
+  createSeedMcpAuditLog,
+  createSeedMcpClients,
+  createSeedScratchpads,
+} from '~/utils/mockData'
+
+export function isTauri(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+}
+
+// Browser-only in-memory store for `pnpm dev` outside Tauri.
+let mockClips: Clip[] | null = null
+let mockScratchpads: Scratchpad[] | null = null
+let mockMcpClients: McpClient[] | null = null
+let mockMcpAuditLog: McpAuditEntry[] | null = null
+let mockAppSettings: AppSettings | null = null
+let mockActiveBundle: string | null = null
+let mockDocked = false
+
+function ensureMocks() {
+  if (!mockClips) mockClips = createSeedClips()
+  if (!mockScratchpads) mockScratchpads = createSeedScratchpads()
+  if (!mockMcpClients) mockMcpClients = createSeedMcpClients()
+  if (!mockMcpAuditLog) mockMcpAuditLog = createSeedMcpAuditLog()
+  if (!mockAppSettings) mockAppSettings = { ...DEFAULT_APP_SETTINGS }
+  return {
+    clips: mockClips,
+    scratchpads: mockScratchpads,
+    mcpClients: mockMcpClients,
+    mcpAuditLog: mockMcpAuditLog,
+    appSettings: mockAppSettings,
+  }
+}
+
+function applyMockFilter(clips: Clip[], filter?: ClipFilter): Clip[] {
+  const now = Date.now()
+  return clips
+    .filter((c) => {
+      if (c.expiresAt != null && c.expiresAt <= now && !c.pinned) return false
+      if (filter?.kind && c.kind !== filter.kind) return false
+      if (filter?.pinned != null && c.pinned !== filter.pinned) return false
+      if (filter?.collection && c.collection !== filter.collection) return false
+      if (filter?.mcpShared != null && c.mcpShared !== filter.mcpShared) return false
+      if (filter?.sourceApp && c.sourceApp !== filter.sourceApp) return false
+      return true
+    })
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+let coreModulePromise: Promise<typeof import('@tauri-apps/api/core')> | null = null
+let eventModulePromise: Promise<typeof import('@tauri-apps/api/event')> | null = null
+
+function loadTauriCore() {
+  if (!coreModulePromise) {
+    coreModulePromise = import('@tauri-apps/api/core')
+  }
+  return coreModulePromise
+}
+
+function loadTauriEvent() {
+  if (!eventModulePromise) {
+    eventModulePromise = import('@tauri-apps/api/event')
+  }
+  return eventModulePromise
+}
+
+async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await loadTauriCore()
+  return invoke<T>(cmd, args)
+}
+
+export async function writeSystemClipboard(text: string): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text)
+    return
+  }
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.style.position = 'fixed'
+  textarea.style.opacity = '0'
+  document.body.appendChild(textarea)
+  textarea.select()
+  document.execCommand('copy')
+  document.body.removeChild(textarea)
+}
+
+let cachedConvertFileSrc: ((filePath: string) => string) | null = null
+
+export async function preloadImageResolver(): Promise<void> {
+  if (!isTauri() || cachedConvertFileSrc) return
+  const { convertFileSrc } = await loadTauriCore()
+  cachedConvertFileSrc = convertFileSrc
+}
+
+export function resolveImageSrc(imagePath: string | null): string | null {
+  if (!imagePath) return null
+  if (imagePath.startsWith('data:') || imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
+    return imagePath
+  }
+  if (cachedConvertFileSrc) {
+    return cachedConvertFileSrc(imagePath)
+  }
+  return imagePath
+}
+
+export function useToteBridge() {
+  async function getHealth(): Promise<HealthStatus> {
+    if (isTauri()) return tauriInvoke<HealthStatus>('get_health')
+    const { clips } = ensureMocks()
+    return {
+      app: 'tote',
+      version: '0.1.0',
+      displayServer: 'browser',
+      docked: mockDocked,
+      globalShortcut: DEFAULT_APP_SETTINGS.globalShortcut,
+      shortcutRegistered: false,
+      shortcutError: null,
+      shortcutOverriddenByEnv: false,
+      watcherActive: false,
+      clipCount: clips.length,
+    }
+  }
+
+  async function listClips(filter?: ClipFilter): Promise<Clip[]> {
+    if (isTauri()) return tauriInvoke<Clip[]>('list_clips', { filter: filter ?? null })
+    const { clips } = ensureMocks()
+    return applyMockFilter(clips, filter).map(c => ({ ...c }))
+  }
+
+  async function searchClips(query: string, filter?: ClipFilter): Promise<Clip[]> {
+    if (isTauri()) return tauriInvoke<Clip[]>('search_clips', { query, filter: filter ?? null })
+    const { clips } = ensureMocks()
+    const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
+    const filtered = applyMockFilter(clips, filter)
+    if (terms.length === 0) return filtered.map(c => ({ ...c }))
+    return filtered
+      .filter((c) => {
+        const haystack = [c.content, c.ocrText, c.sourceApp, c.collection, c.language]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+        return terms.every(t => haystack.includes(t))
+      })
+      .map(c => ({ ...c }))
+  }
+
+  async function getClip(id: string): Promise<Clip | null> {
+    if (isTauri()) return tauriInvoke<Clip | null>('get_clip', { id })
+    const { clips } = ensureMocks()
+    const found = clips.find(c => c.id === id)
+    return found ? { ...found } : null
+  }
+
+  async function pasteClip(id: string, options?: PasteOptions): Promise<PasteResult> {
+    if (isTauri()) return tauriInvoke<PasteResult>('paste_clip', { id, options: options ?? null })
+    const clip = await getClip(id)
+    if (!clip) throw new Error('Clip not found')
+    try {
+      await writeSystemClipboard(clip.content)
+    }
+    catch {
+      // Clipboard API may require focus/HTTPS in headless browser.
+    }
+    return { pasted: false, copied: true, reason: 'browser-clipboard-only' }
+  }
+
+  async function deleteClip(id: string): Promise<boolean> {
+    if (isTauri()) return tauriInvoke<boolean>('delete_clip', { id })
+    const { clips } = ensureMocks()
+    const idx = clips.findIndex(c => c.id === id)
+    if (idx === -1) return false
+    clips.splice(idx, 1)
+    return true
+  }
+
+  async function restoreClip(clip: Clip): Promise<Clip> {
+    if (isTauri()) return tauriInvoke<Clip>('restore_clip', { clip })
+    const { clips } = ensureMocks()
+    const existingIdx = clips.findIndex(c => c.id === clip.id || c.contentHash === clip.contentHash)
+    if (existingIdx !== -1) {
+      clips.splice(existingIdx, 1)
+    }
+    const restored = { ...clip }
+    clips.unshift(restored)
+    return { ...restored }
+  }
+
+  async function togglePin(id: string): Promise<Clip> {
+    if (isTauri()) return tauriInvoke<Clip>('toggle_pin', { id })
+    const { clips } = ensureMocks()
+    const clip = clips.find(c => c.id === id)
+    if (!clip) throw new Error('Clip not found')
+    clip.pinned = !clip.pinned
+    clip.updatedAt = Date.now()
+    return { ...clip }
+  }
+
+  async function setCollection(id: string, collection: string | null): Promise<Clip> {
+    if (isTauri()) return tauriInvoke<Clip>('set_collection', { id, collection })
+    const { clips } = ensureMocks()
+    const clip = clips.find(c => c.id === id)
+    if (!clip) throw new Error('Clip not found')
+    clip.collection = collection?.trim() || null
+    clip.updatedAt = Date.now()
+    return { ...clip }
+  }
+
+  async function toggleMcpShared(id: string): Promise<Clip> {
+    if (isTauri()) return tauriInvoke<Clip>('toggle_mcp_shared', { id })
+    const { clips } = ensureMocks()
+    const clip = clips.find(c => c.id === id)
+    if (!clip) throw new Error('Clip not found')
+    clip.mcpShared = !clip.mcpShared
+    clip.updatedAt = Date.now()
+    return { ...clip }
+  }
+
+  async function updateClipContent(id: string, content: string): Promise<Clip> {
+    if (isTauri()) return tauriInvoke<Clip>('update_clip_content', { id, content })
+    const { clips } = ensureMocks()
+    const clip = clips.find(c => c.id === id)
+    if (!clip) throw new Error('Clip not found')
+    clip.content = content
+    clip.preview = content.replace(/\s+/g, ' ').trim().slice(0, 160)
+    clip.byteSize = new TextEncoder().encode(content).length
+    clip.updatedAt = Date.now()
+    return { ...clip }
+  }
+
+  async function listCollections(): Promise<string[]> {
+    if (isTauri()) return tauriInvoke<string[]>('list_collections')
+    const { clips } = ensureMocks()
+    return Array.from(new Set(clips.map(c => c.collection).filter((v): v is string => Boolean(v)))).sort()
+  }
+
+  async function listScratchpads(): Promise<Scratchpad[]> {
+    if (isTauri()) return tauriInvoke<Scratchpad[]>('list_scratchpads')
+    return ensureMocks().scratchpads.map(p => ({ ...p }))
+  }
+
+  async function saveScratchpad(
+    id: string,
+    content: string,
+    title?: string | null,
+    pinned?: boolean | null,
+  ): Promise<Scratchpad> {
+    if (isTauri()) {
+      return tauriInvoke<Scratchpad>('save_scratchpad', {
+        id,
+        title: title ?? null,
+        content,
+        pinned: pinned ?? null,
+      })
+    }
+    const { scratchpads } = ensureMocks()
+    const pad = scratchpads.find(p => p.id === id)
+    if (!pad) throw new Error('Scratchpad not found')
+    pad.content = content
+    if (title && title.trim()) pad.title = title.trim()
+    if (pinned != null) pad.pinned = pinned
+    pad.updatedAt = Date.now()
+    return { ...pad }
+  }
+
+  async function createScratchpad(title: string): Promise<Scratchpad> {
+    if (isTauri()) return tauriInvoke<Scratchpad>('create_scratchpad', { title })
+    const { scratchpads } = ensureMocks()
+    const now = Date.now()
+    const pad: Scratchpad = {
+      id: `pad-${now}`,
+      title: title.trim() || 'Untitled',
+      content: '',
+      pinned: false,
+      createdAt: now,
+      updatedAt: now,
+    }
+    scratchpads.push(pad)
+    return { ...pad }
+  }
+
+  async function deleteScratchpad(id: string): Promise<boolean> {
+    if (isTauri()) return tauriInvoke<boolean>('delete_scratchpad', { id })
+    const { scratchpads } = ensureMocks()
+    const idx = scratchpads.findIndex(p => p.id === id)
+    if (idx === -1) return false
+    scratchpads.splice(idx, 1)
+    return true
+  }
+
+  async function listMcpClients(): Promise<McpClient[]> {
+    if (isTauri()) return tauriInvoke<McpClient[]>('list_mcp_clients')
+    return ensureMocks().mcpClients.map(c => ({ ...c }))
+  }
+
+  async function setMcpClientApproved(id: string, approved: boolean): Promise<McpClient> {
+    if (isTauri()) return tauriInvoke<McpClient>('set_mcp_client_approved', { id, approved })
+    const { mcpClients, mcpAuditLog } = ensureMocks()
+    const client = mcpClients.find(c => c.id === id)
+    if (!client) throw new Error('MCP client not found')
+    client.approved = approved
+    mcpAuditLog.unshift({
+      id: `audit-${Date.now()}`,
+      timestamp: Date.now(),
+      clientName: client.name,
+      toolName: approved ? 'mcp.client.consent' : 'mcp.client.revoke',
+      outcome: 'success',
+      clipCount: 0,
+      reason: null,
+      prevHash: mcpAuditLog[0]?.entryHash ?? '0'.repeat(64),
+      entryHash: `mock-hash-${Date.now()}`,
+    })
+    return { ...client }
+  }
+
+  async function listMcpAuditLog(limit = 50): Promise<McpAuditEntry[]> {
+    if (isTauri()) return tauriInvoke<McpAuditEntry[]>('list_mcp_audit_log', { limit })
+    return ensureMocks().mcpAuditLog.slice(0, limit).map(e => ({ ...e }))
+  }
+
+  async function verifyMcpAuditChain(): Promise<boolean> {
+    if (isTauri()) return tauriInvoke<boolean>('verify_mcp_audit_chain')
+    return true
+  }
+
+  async function getMcpSettings(): Promise<McpSettings> {
+    if (isTauri()) return tauriInvoke<McpSettings>('get_mcp_settings')
+    const { appSettings } = ensureMocks()
+    return {
+      allowReadLatest: appSettings.mcpAllowReadLatest,
+      dbPath: '~/.local/share/dev.tote.desktop/tote.db',
+      binaryPath: 'tote-mcp',
+    }
+  }
+
+  async function setMcpSettings(allowReadLatest: boolean): Promise<McpSettings> {
+    if (isTauri()) return tauriInvoke<McpSettings>('set_mcp_settings', { allowReadLatest })
+    const { appSettings } = ensureMocks()
+    appSettings.mcpAllowReadLatest = allowReadLatest
+    return getMcpSettings()
+  }
+
+  async function getAppSettings(): Promise<AppSettings> {
+    if (isTauri()) return tauriInvoke<AppSettings>('get_app_settings')
+    return { ...ensureMocks().appSettings }
+  }
+
+  async function setAppSettings(settings: AppSettings): Promise<AppSettings> {
+    if (isTauri()) return tauriInvoke<AppSettings>('set_app_settings', { settings })
+    mockAppSettings = { ...settings }
+    return { ...mockAppSettings }
+  }
+
+  async function saveActiveBundle(bundle: string): Promise<void> {
+    if (isTauri()) return tauriInvoke<void>('save_active_bundle', { bundle })
+    mockActiveBundle = bundle.trim() ? bundle : null
+  }
+
+  async function getActiveBundle(): Promise<string | null> {
+    if (isTauri()) return tauriInvoke<string | null>('get_active_bundle')
+    return mockActiveBundle
+  }
+
+  async function runClipOcr(clipId: string): Promise<Clip> {
+    if (isTauri()) return tauriInvoke<Clip>('run_clip_ocr', { clipId })
+    const { clips } = ensureMocks()
+    const clip = clips.find(c => c.id === clipId)
+    if (!clip) throw new Error('Clip not found')
+    if (clip.kind !== 'image') throw new Error('OCR is only supported for image clips')
+    clip.ocrText = clip.ocrText || 'Sample OCR output (browser preview mode).'
+    clip.updatedAt = Date.now()
+    return { ...clip }
+  }
+
+  async function getOcrStatus(): Promise<OcrStatus> {
+    if (isTauri()) return tauriInvoke<OcrStatus>('get_ocr_status')
+    return {
+      available: false,
+      status: 'model_not_installed',
+      engine: null,
+      modelDir: '~/.local/share/tote/models/pp-ocrv5',
+      onnxModelsPresent: false,
+      tesseractAvailable: false,
+      hint: 'Offline OCR runs in the desktop app with PP-OCRv5 ONNX models or tesseract installed.',
+    }
+  }
+
+  async function setWindowMode(docked: boolean): Promise<boolean> {
+    if (isTauri()) return tauriInvoke<boolean>('set_window_mode', { docked })
+    mockDocked = docked
+    return mockDocked
+  }
+
+  async function hideWindow(): Promise<void> {
+    if (isTauri()) return tauriInvoke<void>('hide_window')
+  }
+
+  async function onClipAdded(handler: (clip: Clip) => void): Promise<() => void> {
+    if (!isTauri()) return () => {}
+    const { listen } = await loadTauriEvent()
+    return listen<Clip>('tote://clip-added', event => handler(event.payload))
+  }
+
+  async function onWindowShown(handler: () => void): Promise<() => void> {
+    if (!isTauri()) return () => {}
+    const { listen } = await loadTauriEvent()
+    return listen('tote://window-shown', () => handler())
+  }
+
+  async function onWindowModeChanged(handler: (docked: boolean) => void): Promise<() => void> {
+    if (!isTauri()) return () => {}
+    const { listen } = await loadTauriEvent()
+    return listen<{ mode?: 'docked' | 'floating' } | boolean>('tote://window-mode-changed', (event) => {
+      const payload = event.payload
+      if (typeof payload === 'boolean') {
+        handler(payload)
+      }
+      else if (payload && typeof payload === 'object' && typeof payload.mode === 'string') {
+        handler(payload.mode === 'docked')
+      }
+    })
+  }
+
+  return {
+    getHealth,
+    listClips,
+    searchClips,
+    getClip,
+    pasteClip,
+    deleteClip,
+    restoreClip,
+    togglePin,
+    setCollection,
+    toggleMcpShared,
+    updateClipContent,
+    listCollections,
+    listScratchpads,
+    saveScratchpad,
+    createScratchpad,
+    deleteScratchpad,
+    listMcpClients,
+    setMcpClientApproved,
+    listMcpAuditLog,
+    verifyMcpAuditChain,
+    getMcpSettings,
+    setMcpSettings,
+    getAppSettings,
+    setAppSettings,
+    saveActiveBundle,
+    getActiveBundle,
+    runClipOcr,
+    getOcrStatus,
+    setWindowMode,
+    hideWindow,
+    onClipAdded,
+    onWindowShown,
+    onWindowModeChanged,
+  }
+}
+
+export type ToteBridge = ReturnType<typeof useToteBridge>

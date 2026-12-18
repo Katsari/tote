@@ -1,0 +1,61 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Tote",
+  "version": "0.1.0",
+  "identifier": "dev.tote.desktop",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../.output/public"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Tote",
+        "width": 860,
+        "height": 540,
+        "minWidth": 360,
+        "minHeight": 420,
+        "resizable": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "center": true,
+        "visible": true
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPDATA/images/**"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Utility",
+    "shortDescription": "Fast, local-first clipboard shelf, scratchpad, and MCP desk.",
+    "longDescription": "Fast, local-first clipboard shelf, scratchpad, and MCP desk for developers and makers. Captures text, code, links, colors, and screenshots with local OCR and secret redaction.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png"
+    ],
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/bin/tote-mcp": "target/release/tote-mcp"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/bin/tote-mcp": "target/release/tote-mcp"
+        }
+      }
+    }
+  }
+}

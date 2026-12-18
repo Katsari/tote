@@ -1,0 +1,210 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            curl \
+            file \
+            libayatana-appindicator3-dev \
+            libgtk-3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            patchelf \
+            pkg-config \
+            rpm \
+            wget
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.95.0
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build tote-mcp
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --bin tote-mcp
+
+      - name: Build Tauri packages (deb, rpm)
+        run: pnpm tauri build --bundles deb,rpm
+
+      - name: Package Linux tarball and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          STAGE="dist-release/linux-stage"
+          OUT="dist-release/linux"
+          mkdir -p "${STAGE}/icons" "${OUT}"
+
+          cp src-tauri/target/release/tote "${STAGE}/tote"
+          cp src-tauri/target/release/tote-mcp "${STAGE}/tote-mcp"
+          chmod +x "${STAGE}/tote" "${STAGE}/tote-mcp"
+
+          cp src-tauri/icons/32x32.png "${STAGE}/icons/"
+          cp src-tauri/icons/128x128.png "${STAGE}/icons/"
+          cp src-tauri/icons/128x128@2x.png "${STAGE}/icons/"
+          cp src-tauri/icons/icon.png "${STAGE}/icons/"
+
+          cat > "${STAGE}/Tote.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Tote
+          Comment=Fast, local-first clipboard shelf, scratchpad, and MCP desk.
+          Exec=/usr/bin/tote
+          Icon=tote
+          Terminal=false
+          Categories=Utility;
+          StartupWMClass=tote
+          EOF
+
+          tar -C "${STAGE}" -czf "${OUT}/tote-${VERSION}-linux-x86_64.tar.gz" .
+          cp src-tauri/target/release/bundle/deb/*.deb "${OUT}/"
+          cp src-tauri/target/release/bundle/rpm/*.rpm "${OUT}/"
+
+          (
+            cd "${OUT}"
+            sha256sum * > SHA256SUMS-linux.txt
+          )
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist-release/linux/*
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build universal tote-mcp
+        run: |
+          cargo build --manifest-path src-tauri/Cargo.toml --release --target aarch64-apple-darwin --bin tote-mcp
+          cargo build --manifest-path src-tauri/Cargo.toml --release --target x86_64-apple-darwin --bin tote-mcp
+
+      - name: Build universal Tote.app
+        run: pnpm tauri build --target universal-apple-darwin --bundles app
+
+      - name: Embed tote-mcp and build DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/Tote.app"
+          DMG_STAGE="dist-release/macos-dmg"
+          OUT="dist-release/macos"
+          mkdir -p "${DMG_STAGE}" "${OUT}"
+
+          lipo -create \
+            src-tauri/target/aarch64-apple-darwin/release/tote-mcp \
+            src-tauri/target/x86_64-apple-darwin/release/tote-mcp \
+            -output "${APP}/Contents/MacOS/tote-mcp"
+          chmod +x "${APP}/Contents/MacOS/tote-mcp"
+
+          # Ad-hoc re-sign after adding tote-mcp inside the bundle when no signing identity is set.
+          if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            codesign --force --deep --sign - "${APP}"
+          fi
+
+          cp -R "${APP}" "${DMG_STAGE}/Tote.app"
+          ln -s /Applications "${DMG_STAGE}/Applications"
+          hdiutil create \
+            -volname "Tote ${VERSION}" \
+            -srcfolder "${DMG_STAGE}" \
+            -ov \
+            -format UDZO \
+            "${OUT}/Tote_${VERSION}_universal.dmg"
+
+          (
+            cd "${OUT}"
+            shasum -a 256 *.dmg > SHA256SUMS-macos.txt
+          )
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist-release/macos/*
+
+  release:
+    needs: [build-linux, build-macos]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-all
+          merge-multiple: true
+
+      - name: Combine checksums
+        run: |
+          set -euo pipefail
+          cd dist-all
+          cat SHA256SUMS-linux.txt SHA256SUMS-macos.txt | sort -k2 > SHA256SUMS.txt
+          rm -f SHA256SUMS-linux.txt SHA256SUMS-macos.txt
+
+      - name: Publish draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: dist-all/*

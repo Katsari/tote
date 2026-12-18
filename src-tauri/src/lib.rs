@@ -1,0 +1,124 @@
+pub mod classifier;
+pub mod clipboard;
+pub mod commands;
+pub mod config;
+pub mod db;
+pub mod error;
+pub mod ipc;
+pub mod log_fmt;
+pub mod mcp;
+pub mod ocr;
+pub mod paste;
+pub mod redact;
+#[cfg(target_os = "linux")]
+pub mod tray_linux;
+pub mod window;
+
+use std::sync::{Arc, Mutex};
+
+use tauri::Manager;
+
+use crate::clipboard::{ClipboardSuppressor, spawn_watcher};
+use crate::commands::AppState;
+use crate::config::{DB_FILENAME, IMAGES_DIRNAME, setting_keys};
+use crate::db::Db;
+use crate::paste::SystemPasteBackend;
+use crate::window::{
+    WindowState, register_global_shortcut, resolve_initial_shortcut, setup_tray,
+    setup_window_events, show_main_window,
+};
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    log_fmt::init_logging();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            let db_path = data_dir.join(DB_FILENAME);
+            let images_dir = data_dir.join(IMAGES_DIRNAME);
+
+            let db_inner = Db::open(&db_path)?;
+            let _ = db_inner.prune_expired(crate::db::now_ms());
+            let saved_shortcut = db_inner
+                .get_setting(setting_keys::GLOBAL_SHORTCUT)
+                .ok()
+                .flatten();
+            let initial_shortcut = resolve_initial_shortcut(saved_shortcut.as_deref());
+            let db = Arc::new(Mutex::new(db_inner));
+            let suppressor = Arc::new(ClipboardSuppressor::default());
+            let window_state = Arc::new(WindowState::default());
+            let paste_backend = Arc::new(SystemPasteBackend::new(suppressor.clone()));
+
+            setup_window_events(app.handle(), window_state.clone());
+            setup_tray(app.handle(), window_state.clone());
+            ipc::spawn_ipc_listener(app.handle().clone(), window_state.clone());
+            let shortcut_ok =
+                register_global_shortcut(app.handle(), &window_state, &initial_shortcut);
+            let watcher_shutdown = spawn_watcher(
+                app.handle().clone(),
+                db.clone(),
+                suppressor.clone(),
+                images_dir.clone(),
+            );
+            let watcher_active = watcher_shutdown.is_some();
+
+            let _ = show_main_window(app.handle(), &window_state);
+
+            tracing::info!(
+                version = env!("CARGO_PKG_VERSION"),
+                shortcut = %initial_shortcut,
+                shortcut_registered = shortcut_ok,
+                watcher_active,
+                "Tote ready"
+            );
+
+            app.manage(AppState {
+                db,
+                suppressor,
+                window_state,
+                paste_backend,
+                images_dir,
+                watcher_active,
+                _watcher_shutdown: Mutex::new(watcher_shutdown),
+            });
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_health,
+            commands::list_clips,
+            commands::search_clips,
+            commands::get_clip,
+            commands::paste_clip,
+            commands::delete_clip,
+            commands::restore_clip,
+            commands::toggle_pin,
+            commands::set_collection,
+            commands::toggle_mcp_shared,
+            commands::update_clip_content,
+            commands::list_collections,
+            commands::list_scratchpads,
+            commands::save_scratchpad,
+            commands::create_scratchpad,
+            commands::delete_scratchpad,
+            commands::list_mcp_clients,
+            commands::set_mcp_client_approved,
+            commands::list_mcp_audit_log,
+            commands::verify_mcp_audit_chain,
+            commands::get_mcp_settings,
+            commands::set_mcp_settings,
+            commands::get_app_settings,
+            commands::set_app_settings,
+            commands::save_active_bundle,
+            commands::get_active_bundle,
+            commands::run_clip_ocr,
+            commands::get_ocr_status,
+            commands::set_window_mode,
+            commands::hide_window,
+            commands::log_client_event,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Tote");
+}

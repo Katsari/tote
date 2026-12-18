@@ -1,0 +1,98 @@
+import type { Clip } from '~/types/tote'
+
+export function formatRelativeAge(timestampMs: number, nowMs = Date.now()): string {
+  const diffSec = Math.max(0, Math.floor((nowMs - timestampMs) / 1000))
+  if (diffSec < 10) return 'now'
+  if (diffSec < 60) return `${diffSec}s`
+  const diffMin = Math.floor(diffSec / 60)
+  if (diffMin < 60) return `${diffMin}m`
+  const diffHr = Math.floor(diffMin / 60)
+  if (diffHr < 24) return `${diffHr}h`
+  const diffDay = Math.floor(diffHr / 24)
+  if (diffDay < 14) return `${diffDay}d`
+  const diffWeek = Math.floor(diffDay / 7)
+  if (diffWeek < 8) return `${diffWeek}w`
+  return new Date(timestampMs).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  const kb = bytes / 1024
+  if (kb < 1024) return `${kb.toFixed(kb >= 100 ? 0 : 1)} KB`
+  const mb = kb / 1024
+  return `${mb.toFixed(1)} MB`
+}
+
+export function formatExpiryRemaining(expiresAtMs: number | null, nowMs = Date.now()): string | null {
+  if (expiresAtMs == null) return null
+  const remainingSec = Math.max(0, Math.ceil((expiresAtMs - nowMs) / 1000))
+  if (remainingSec === 0) return 'expiring'
+  const min = Math.floor(remainingSec / 60)
+  const sec = remainingSec % 60
+  return min > 0 ? `${min}m ${sec}s` : `${sec}s`
+}
+
+export function clipTypeLabel(clip: Clip): string {
+  if (clip.kind === 'image') return 'IMG'
+  if (clip.kind === 'link') return 'URL'
+  if (clip.kind === 'color') return clip.language || 'HEX'
+  if (clip.kind === 'code') return clip.language || 'CODE'
+  if (clip.expiresAt != null && !clip.pinned) return 'OTP'
+  return 'TXT'
+}
+
+export function lineCount(text: string): number {
+  if (!text) return 0
+  return text.split('\n').length
+}
+
+const RAW_ERROR_PREFIXES = [
+  /^Error invoking ['"]?[^'":]+['"]?:\s*/i,
+  /^TauriError:\s*/i,
+  /^(?:TypeError|RangeError|SyntaxError|Error):\s*/i,
+  /^(?:database|io|clipboard|window|invalid input)\s*(?:error)?:\s*/i,
+]
+
+/**
+ * Strips raw Rust/Tauri IPC prefixes while preserving meaningful details
+ * (such as shortcut conflicts, invalid JSON, or missing API keys), then pairs
+ * the message with a plain recovery step.
+ */
+export function formatUserError(err: unknown, recovery: string): string {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : String(err ?? '')
+  let detail = raw.trim()
+
+  if (!detail || detail === 'undefined' || detail === 'null' || detail === '[object Object]') {
+    return recovery
+  }
+
+  if (/internal state lock poisoned/i.test(detail)) {
+    return `Tote hit an internal state issue. ${recovery}`
+  }
+
+  let prev = ''
+  while (detail && detail !== prev) {
+    prev = detail
+    for (const pattern of RAW_ERROR_PREFIXES) {
+      detail = detail.replace(pattern, '').trim()
+    }
+  }
+
+  if (!detail) return recovery
+
+  detail = detail.charAt(0).toUpperCase() + detail.slice(1)
+  const ended = /[.!?]$/.test(detail) ? detail : `${detail}.`
+  if (!recovery || ended.toLowerCase().includes(recovery.toLowerCase().replace(/\.$/, ''))) {
+    return ended
+  }
+  return `${ended} ${recovery}`
+}
+
+export function splitShortcutKeys(shortcut: string | null | undefined): string[] {
+  if (!shortcut) return ['Super', 'Alt', 'V']
+  const parts = shortcut
+    .split('+')
+    .map(part => part.trim())
+    .filter(Boolean)
+  return parts.length > 0 ? parts : ['Super', 'Alt', 'V']
+}

@@ -1,0 +1,154 @@
+import type { Ref } from 'vue'
+import type { Clip, Scratchpad, ToteTab } from '~/types/tote'
+import { compileContextBundle } from '~/utils/bundle'
+import { recordMcpAudit } from '~/utils/audit'
+import { formatUserError } from '~/utils/format'
+import { logClientEvent } from '~/utils/logger'
+import type { ToteBridge } from '~/composables/useToteBridge'
+
+export interface UseToteScratchpadDeps {
+  bridge: ToteBridge
+  toast: ReturnType<typeof useToast>
+  clips: Ref<Clip[]>
+  activeTab: Ref<ToteTab>
+}
+
+export function useToteScratchpad({ bridge, toast, clips, activeTab }: UseToteScratchpadDeps) {
+  const scratchpads = ref<Scratchpad[]>([])
+  const bundleClipIds = ref<string[]>([])
+  const activeBundle = ref<string | null>(null)
+  const compilingBundle = ref(false)
+  let clearingBundle = false
+
+  async function loadScratchpads() {
+    try {
+      scratchpads.value = await bridge.listScratchpads()
+    }
+    catch (err) {
+      toast.add({
+        title: 'Could not load tabs',
+        description: formatUserError(err, 'Try reopening Scratchpad.'),
+        color: 'error',
+      })
+    }
+  }
+
+  async function saveScratchpad(id: string, content: string, title?: string | null, pinned?: boolean | null) {
+    const updated = await bridge.saveScratchpad(id, content, title, pinned)
+    const idx = scratchpads.value.findIndex(p => p.id === id)
+    if (idx !== -1) scratchpads.value[idx] = updated
+    return updated
+  }
+
+  async function createScratchpad(title: string) {
+    const created = await bridge.createScratchpad(title)
+    scratchpads.value.push(created)
+    return created
+  }
+
+  async function deleteScratchpad(id: string) {
+    const ok = await bridge.deleteScratchpad(id)
+    if (ok) {
+      scratchpads.value = scratchpads.value.filter(p => p.id !== id)
+    }
+    return ok
+  }
+
+  function removeBundleClip(clipId: string) {
+    bundleClipIds.value = bundleClipIds.value.filter(id => id !== clipId)
+  }
+
+  function toggleBundleClip(clip: Clip) {
+    if (bundleClipIds.value.includes(clip.id)) {
+      removeBundleClip(clip.id)
+      return
+    }
+    if (bundleClipIds.value.length >= 4) {
+      toast.add({ title: 'Bundle full', description: 'You can add up to 4 clips to a bundle.' })
+      return
+    }
+    bundleClipIds.value = [...bundleClipIds.value, clip.id]
+  }
+
+  function clearBundleSelection() {
+    bundleClipIds.value = []
+  }
+
+  async function saveActiveBundle(markdown: string) {
+    const normalized = markdown.trim() ? markdown : ''
+    await bridge.saveActiveBundle(normalized)
+    activeBundle.value = normalized || null
+  }
+
+  async function clearActiveBundle() {
+    if (clearingBundle) return
+    clearingBundle = true
+    try {
+      await saveActiveBundle('')
+      toast.add({ title: 'Bundle cleared' })
+    }
+    finally {
+      clearingBundle = false
+    }
+  }
+
+  async function compileAndSaveBundle(note?: string): Promise<string | null> {
+    if (compilingBundle.value) return null
+    compilingBundle.value = true
+    try {
+      const selected: Clip[] = []
+      for (const id of bundleClipIds.value) {
+        const found = clips.value.find(c => c.id === id) ?? await bridge.getClip(id)
+        if (found) selected.push(found)
+      }
+      if (selected.length < 2) {
+        toast.add({
+          title: 'Pick 2 to 4 clips',
+          description: 'Press Ctrl+B on a clip or click its bundle icon.',
+        })
+        return null
+      }
+      const compiled = compileContextBundle(selected, note)
+      await saveActiveBundle(compiled.markdown)
+      logClientEvent('bundle.compile', {
+        clipCount: compiled.clipCount,
+        redactedCount: compiled.redactedCount,
+        byteSize: compiled.markdown.length,
+      })
+      recordMcpAudit({
+        action: 'mcp.bundle.export',
+        actor: { id: 'local-user', type: 'user' },
+        target: { type: 'bundle', id: 'active_bundle' },
+        outcome: 'success',
+      }, { clipCount: compiled.clipCount, redactedCount: compiled.redactedCount })
+      toast.add({
+        title: 'Bundle ready',
+        description: compiled.redactedCount > 0
+          ? `${compiled.clipCount} clips, ${compiled.redactedCount} secrets hidden.`
+          : `${compiled.clipCount} clips.`,
+      })
+      activeTab.value = 'scratchpad'
+      return compiled.markdown
+    }
+    finally {
+      compilingBundle.value = false
+    }
+  }
+
+  return {
+    scratchpads,
+    bundleClipIds,
+    activeBundle,
+    compilingBundle,
+    loadScratchpads,
+    saveScratchpad,
+    createScratchpad,
+    deleteScratchpad,
+    removeBundleClip,
+    toggleBundleClip,
+    clearBundleSelection,
+    saveActiveBundle,
+    clearActiveBundle,
+    compileAndSaveBundle,
+  }
+}
