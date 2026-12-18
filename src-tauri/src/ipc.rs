@@ -3,6 +3,20 @@ use crate::window::{WindowState, hide_main_window, show_main_window, toggle_main
 #[cfg(unix)]
 use tauri::AppHandle;
 
+pub const HIDDEN_LAUNCH_FLAG: &str = "--hidden";
+
+pub fn is_hidden_launch_from_args<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter().any(|arg| arg.as_ref() == HIDDEN_LAUNCH_FLAG)
+}
+
+pub fn is_hidden_launch() -> bool {
+    is_hidden_launch_from_args(std::env::args().skip(1))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IpcCommand {
     Toggle,
@@ -111,10 +125,11 @@ mod unix {
         send_command_to(&socket_path(), cmd)
     }
 
-    /// Handles `--toggle`, `--show`, `--hide`, and plain single-instance launch.
+    /// Handles `--toggle`, `--show`, `--hide`, `--hidden`, and plain single-instance launch.
     /// Returns `true` when the command was handled and the caller should exit `0`.
     pub fn handle_cli_ipc() -> bool {
-        let explicit = IpcCommand::from_cli_args(std::env::args().skip(1));
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let explicit = IpcCommand::from_cli_args(&args);
         match explicit {
             Some(cmd) => {
                 if send_command(cmd).is_ok() {
@@ -122,6 +137,10 @@ mod unix {
                 }
                 // Nothing is running to hide, so exit cleanly instead of launching.
                 cmd == IpcCommand::Hide
+            }
+            None if super::is_hidden_launch_from_args(&args) => {
+                // Already running: stay quiet in the tray instead of popping open.
+                UnixStream::connect(socket_path()).is_ok()
             }
             None => send_command(IpcCommand::Show).is_ok(),
         }
@@ -272,6 +291,11 @@ mod tests {
         assert_eq!(IpcCommand::from_cli_args(["--hide"]), Some(IpcCommand::Hide));
         assert_eq!(IpcCommand::from_cli_args(["--other"]), None);
         assert_eq!(IpcCommand::from_cli_args(Vec::<&str>::new()), None);
+
+        assert!(is_hidden_launch_from_args(["--hidden"]));
+        assert!(is_hidden_launch_from_args(["--other", "--hidden"]));
+        assert!(!is_hidden_launch_from_args(["--toggle"]));
+        assert!(!is_hidden_launch_from_args(Vec::<&str>::new()));
     }
 
     #[test]

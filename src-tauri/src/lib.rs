@@ -12,11 +12,15 @@ pub mod paste;
 pub mod redact;
 #[cfg(target_os = "linux")]
 pub mod tray_linux;
+pub mod url_preview;
 pub mod window;
 
 use std::sync::{Arc, Mutex};
 
 use tauri::Manager;
+use tauri_plugin_autostart::MacosLauncher;
+#[cfg(not(debug_assertions))]
+use tauri_plugin_autostart::ManagerExt;
 
 use crate::clipboard::{ClipboardSuppressor, spawn_watcher};
 use crate::commands::AppState;
@@ -33,6 +37,11 @@ pub fn run() {
     log_fmt::init_logging();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![ipc::HIDDEN_LAUNCH_FLAG]),
+        ))
+        .plugin(tauri_plugin_drag::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
@@ -51,9 +60,39 @@ pub fn run() {
                 .ok()
                 .flatten();
             let initial_shortcut = resolve_initial_shortcut(saved_shortcut.as_deref());
+
+            // Enable autostart by default on first run of a release install.
+            // Skip debug builds so `tauri dev` / `cargo run` never overwrite an
+            // installed autostart entry with a debug binary path.
+            #[cfg(not(debug_assertions))]
+            if db_inner
+                .get_setting(setting_keys::AUTOSTART)
+                .ok()
+                .flatten()
+                .is_none()
+            {
+                match app.autolaunch().enable() {
+                    Ok(()) => {
+                        let _ = db_inner.set_setting(setting_keys::AUTOSTART, "true");
+                        tracing::info!("Enabled launch on login by default");
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err, "Could not enable launch on login by default");
+                    }
+                }
+            }
+
+            let open_at_cursor = db_inner
+                .get_setting(setting_keys::OPEN_AT_CURSOR)
+                .ok()
+                .flatten()
+                .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
+                .unwrap_or(true);
+
             let db = Arc::new(Mutex::new(db_inner));
             let suppressor = Arc::new(ClipboardSuppressor::default());
             let window_state = Arc::new(WindowState::default());
+            window_state.set_open_at_cursor(open_at_cursor);
             let paste_backend = Arc::new(SystemPasteBackend::new(suppressor.clone()));
 
             setup_window_events(app.handle(), window_state.clone());
@@ -69,13 +108,17 @@ pub fn run() {
             );
             let watcher_active = watcher_shutdown.is_some();
 
-            let _ = show_main_window(app.handle(), &window_state);
+            let hidden_launch = ipc::is_hidden_launch();
+            if !hidden_launch {
+                let _ = show_main_window(app.handle(), &window_state);
+            }
 
             tracing::info!(
                 version = env!("CARGO_PKG_VERSION"),
                 shortcut = %initial_shortcut,
                 shortcut_registered = shortcut_ok,
                 watcher_active,
+                hidden_launch,
                 "Tote ready"
             );
 
@@ -119,9 +162,15 @@ pub fn run() {
             commands::save_active_bundle,
             commands::get_active_bundle,
             commands::run_clip_ocr,
+            commands::read_clip_image_bytes,
+            commands::save_annotated_image,
             commands::get_ocr_status,
+            commands::fetch_url_preview,
+            commands::open_external_url,
             commands::set_window_mode,
             commands::hide_window,
+            commands::set_drag_active,
+            commands::set_editor_expanded,
             commands::log_client_event,
         ])
         .run(tauri::generate_context!())

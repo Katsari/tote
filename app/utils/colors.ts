@@ -17,9 +17,9 @@ export interface ColorSurfaceContrast {
   paper: ContrastReadout
 }
 
-// Warm Obsidian (#141413) and Warm Paper (#f8f7f4) base surfaces.
-const WARM_OBSIDIAN_RGB: [number, number, number] = [20, 20, 19]
-const WARM_PAPER_RGB: [number, number, number] = [248, 247, 244]
+// Deep Pine Slate (#121514) and Crisp Paper (#f7f8f6) base surfaces.
+const DEEP_PINE_RGB: [number, number, number] = [18, 21, 20]
+const CRISP_PAPER_RGB: [number, number, number] = [247, 248, 246]
 
 function parseRgbTuple(input: string): [number, number, number] | null {
   const s = input.trim()
@@ -80,8 +80,8 @@ export function getColorSurfaceContrast(input: string): ColorSurfaceContrast | n
   const tuple = parseRgbTuple(input)
   if (!tuple) return null
   return {
-    obsidian: buildContrastReadout(tuple, WARM_OBSIDIAN_RGB),
-    paper: buildContrastReadout(tuple, WARM_PAPER_RGB),
+    obsidian: buildContrastReadout(tuple, DEEP_PINE_RGB),
+    paper: buildContrastReadout(tuple, CRISP_PAPER_RGB),
   }
 }
 

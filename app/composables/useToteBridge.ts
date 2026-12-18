@@ -10,6 +10,7 @@ import type {
   PasteOptions,
   PasteResult,
   Scratchpad,
+  UrlPreview,
 } from '~/types/tote'
 import { DEFAULT_APP_SETTINGS } from '~/utils/aiConfig'
 import { matchesCollectionFilter, normalizeCollectionPath } from '~/utils/collections'
@@ -400,6 +401,71 @@ export function useToteBridge() {
     }
   }
 
+  async function fetchUrlPreview(url: string): Promise<UrlPreview> {
+    if (isTauri()) return tauriInvoke<UrlPreview>('fetch_url_preview', { url })
+    let domain = ''
+    try {
+      domain = new URL(url.trim()).hostname.replace(/^www\./, '')
+    }
+    catch {
+      domain = ''
+    }
+    return {
+      url: url.trim(),
+      domain,
+      title: null,
+      description: null,
+      siteName: null,
+      skippedReason: 'Preview metadata loads in the desktop app.',
+    }
+  }
+
+  async function readClipImageBytes(clipId: string): Promise<Uint8Array | null> {
+    if (!isTauri()) return null
+    const raw = await tauriInvoke<number[]>('read_clip_image_bytes', { clipId })
+    return new Uint8Array(raw)
+  }
+
+  async function saveAnnotatedImage(params: {
+    clipId: string
+    pngBytes: Uint8Array
+    width: number
+    height: number
+    copyToClipboard: boolean
+    pasteAfter: boolean
+  }): Promise<Clip> {
+    if (isTauri()) {
+      return tauriInvoke<Clip>('save_annotated_image', {
+        clipId: params.clipId,
+        pngBytes: Array.from(params.pngBytes),
+        width: params.width,
+        height: params.height,
+        copyToClipboard: params.copyToClipboard,
+        pasteAfter: params.pasteAfter,
+      })
+    }
+    const { clips } = ensureMocks()
+    const clip = clips.find(c => c.id === params.clipId)
+    if (!clip) throw new Error('Clip not found')
+    const blob = new Blob([new Uint8Array(params.pngBytes)], { type: 'image/png' })
+    clip.imagePath = URL.createObjectURL(blob)
+    clip.width = params.width
+    clip.height = params.height
+    clip.byteSize = params.pngBytes.byteLength
+    clip.updatedAt = Date.now()
+    return { ...clip }
+  }
+
+  async function openExternalUrl(url: string): Promise<void> {
+    const trimmed = url.trim()
+    if (!/^https?:\/\//i.test(trimmed)) return
+    if (isTauri()) {
+      await tauriInvoke<void>('open_external_url', { url: trimmed })
+      return
+    }
+    window.open(trimmed, '_blank', 'noopener,noreferrer')
+  }
+
   async function setWindowMode(docked: boolean): Promise<boolean> {
     if (isTauri()) return tauriInvoke<boolean>('set_window_mode', { docked })
     mockDocked = docked
@@ -408,6 +474,10 @@ export function useToteBridge() {
 
   async function hideWindow(): Promise<void> {
     if (isTauri()) return tauriInvoke<void>('hide_window')
+  }
+
+  async function setEditorExpanded(expanded: boolean): Promise<void> {
+    if (isTauri()) return tauriInvoke<void>('set_editor_expanded', { expanded })
   }
 
   async function onClipAdded(handler: (clip: Clip) => void): Promise<() => void> {
@@ -464,9 +534,14 @@ export function useToteBridge() {
     saveActiveBundle,
     getActiveBundle,
     runClipOcr,
+    readClipImageBytes,
+    saveAnnotatedImage,
     getOcrStatus,
+    fetchUrlPreview,
+    openExternalUrl,
     setWindowMode,
     hideWindow,
+    setEditorExpanded,
     onClipAdded,
     onWindowShown,
     onWindowModeChanged,

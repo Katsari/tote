@@ -10,7 +10,7 @@ const SAMPLE_SCREENSHOT_DATA_URI =
       '<text x="48" y="68" fill="#f3f1ec" font-family="monospace" font-size="14">psql: migration_2026_12_17.sql</text>' +
       '<text x="48" y="108" fill="#f87171" font-family="monospace" font-size="13">ERROR: duplicate key value violates unique constraint</text>' +
       '<text x="48" y="132" fill="#a19b90" font-family="monospace" font-size="13">DETAIL: Key (content_hash)=(9f86d08...) already exists.</text>' +
-      '<text x="48" y="172" fill="#d97706" font-family="monospace" font-size="13">HINT: use ON CONFLICT(content_hash) DO UPDATE</text>' +
+      '<text x="48" y="172" fill="#4c9a7c" font-family="monospace" font-size="13">HINT: use ON CONFLICT(content_hash) DO UPDATE</text>' +
       '<rect x="48" y="210" width="240" height="8" rx="4" fill="#2c2a27"/>' +
       '<rect x="48" y="232" width="380" height="8" rx="4" fill="#2c2a27"/>' +
       '<rect x="48" y="254" width="190" height="8" rx="4" fill="#2c2a27"/>' +
@@ -146,8 +146,8 @@ export function createSeedClips(): Clip[] {
       id: 'clip-7',
       kind: 'color',
       language: 'HEX',
-      content: '#d97706',
-      preview: '#d97706',
+      content: '#295244',
+      preview: '#295244',
       imagePath: null,
       width: null,
       height: null,

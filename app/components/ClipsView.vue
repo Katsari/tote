@@ -10,6 +10,7 @@ import {
 import { splitShortcutKeys } from '~/utils/format'
 
 const ClipPreviewPane = defineAsyncComponent(() => import('~/components/ClipPreviewPane.vue'))
+const ImageAnnotationModal = defineAsyncComponent(() => import('~/components/ImageAnnotationModal.vue'))
 
 const ROW_HEIGHT = 36
 const store = useToteStore()
@@ -17,6 +18,11 @@ const store = useToteStore()
 const searchInputRef = ref<{ inputRef?: HTMLInputElement | null } | null>(null)
 const listContainerRef = ref<HTMLElement | null>(null)
 const nowMs = ref(Date.now())
+const annotateClip = ref<Clip | null>(null)
+
+function handleAnnotatedClipSaved(updated: Clip) {
+  store.clips.value = store.clips.value.map(c => (c.id === updated.id ? updated : c))
+}
 
 // Refresh relative ages and OTP countdowns every 10s while visible.
 useIntervalFn(() => {
@@ -35,6 +41,7 @@ const quickFilter = computed<ClipQuickFilter>({
   set: (val) => {
     store.quickFilter.value = val
     void store.refreshClips()
+    focusSearch(false)
   },
 })
 
@@ -45,6 +52,7 @@ function selectCollectionFilter(path: string | null) {
   store.selectedCollection.value = path
   collectionsMenuOpen.value = false
   void store.refreshClips()
+  focusSearch(false)
 }
 
 const activeCollectionLabel = computed(() =>
@@ -58,6 +66,15 @@ const debouncedSearch = useDebounceFn(() => {
 watch(() => store.searchQuery.value, () => {
   debouncedSearch()
 })
+
+const isImageGallery = computed(() => store.quickFilter.value === 'images')
+
+function gridColumnCount(): number {
+  if (!isImageGallery.value) return 1
+  if (store.previewOpen.value) return 2
+  const width = listContainerRef.value?.clientWidth ?? 0
+  return width >= 640 ? 3 : 2
+}
 
 const virtualizerOptions = computed(() => ({
   count: store.clips.value.length,
@@ -76,12 +93,14 @@ watch(() => store.selectedIndex.value, (idx) => {
   }
 })
 
-function focusSearch() {
+function focusSearch(selectAll = true) {
   nextTick(() => {
     const el = searchInputRef.value?.inputRef ?? listContainerRef.value?.closest('section')?.querySelector('input')
     if (el instanceof HTMLInputElement) {
       el.focus()
-      el.select()
+      if (selectAll) {
+        el.select()
+      }
     }
   })
 }
@@ -123,17 +142,21 @@ function handleKeydown(event: KeyboardEvent) {
     || store.settingsOpen.value
     || store.helpOpen.value
     || store.collectionPickerClip.value !== null
+    || annotateClip.value !== null
   ) return
 
   const key = event.key
   const inInput = isTypingInInput(event.target)
   const onControl = isInteractiveControl(event.target)
 
-  // Ctrl+E toggles inline edit even while search or the editor is focused.
+  // Ctrl+E toggles inline edit for text clips, or opens the image annotator for image clips.
   if ((event.ctrlKey || event.metaKey) && !event.altKey && key.toLowerCase() === 'e') {
-    if (store.selectedClip.value && store.selectedClip.value.kind !== 'image') {
+    if (store.selectedClip.value) {
       event.preventDefault()
-      if (store.editingClip.value) {
+      if (store.selectedClip.value.kind === 'image') {
+        annotateClip.value = store.selectedClip.value
+      }
+      else if (store.editingClip.value) {
         store.editingClip.value = false
       }
       else {
@@ -148,10 +171,15 @@ function handleKeydown(event: KeyboardEvent) {
 
   if (key === 'ArrowDown' || (!inInput && key === 'j')) {
     event.preventDefault()
-    store.moveSelection(1)
+    store.moveSelection(gridColumnCount())
     return
   }
   if (key === 'ArrowUp' || (!inInput && key === 'k')) {
+    event.preventDefault()
+    store.moveSelection(-gridColumnCount())
+    return
+  }
+  if (isImageGallery.value && key === 'ArrowLeft' && !event.metaKey && !event.ctrlKey && !event.altKey && !onControl && (!inInput || store.searchQuery.value.length === 0)) {
     event.preventDefault()
     store.moveSelection(-1)
     return
@@ -169,7 +197,12 @@ function handleKeydown(event: KeyboardEvent) {
   }
   if (key === 'ArrowRight' && !event.metaKey && !event.ctrlKey && !event.altKey && !onControl && (!inInput || store.searchQuery.value.length === 0)) {
     event.preventDefault()
-    store.previewOpen.value = !store.previewOpen.value
+    if (isImageGallery.value) {
+      store.moveSelection(1)
+    }
+    else {
+      store.previewOpen.value = !store.previewOpen.value
+    }
     return
   }
   if (!inInput && !onControl && key === ' ') {
@@ -178,10 +211,15 @@ function handleKeydown(event: KeyboardEvent) {
     return
   }
   if (!inInput && key.toLowerCase() === 'e' && !event.metaKey && !event.ctrlKey && !event.altKey) {
-    if (store.selectedClip.value && store.selectedClip.value.kind !== 'image') {
+    if (store.selectedClip.value) {
       event.preventDefault()
-      store.previewOpen.value = true
-      store.editingClip.value = true
+      if (store.selectedClip.value.kind === 'image') {
+        annotateClip.value = store.selectedClip.value
+      }
+      else {
+        store.previewOpen.value = true
+        store.editingClip.value = true
+      }
     }
     return
   }
@@ -224,6 +262,7 @@ function bundlePosition(clipId: string): number {
 
 function handleRowSelect(clip: Clip) {
   store.selectedClipId.value = clip.id
+  focusSearch(false)
   if (store.appSettings.value.clickToCopy) {
     void store.pasteClip(clip, { copyOnly: true })
   }
@@ -484,6 +523,22 @@ function closeRowContextMenu() {
           </UButton>
         </div>
 
+        <!-- Images gallery grid when Images filter is active -->
+        <ClipImageGrid
+          v-else-if="isImageGallery"
+          :clips="store.clips.value"
+          :selected-index="store.selectedIndex.value"
+          :pulsed-clip-id="store.pulsedClipId.value"
+          :preview-open="store.previewOpen.value"
+          :bundle-active="store.bundleClipIds.value.length > 0"
+          :bundle-position="bundlePosition"
+          :now-ms="nowMs"
+          @select="handleRowSelect"
+          @open-preview="c => { store.selectedClipId.value = c.id; store.previewOpen.value = true }"
+          @toggle-bundle="c => store.toggleBundleClip(c)"
+          @contextmenu="openRowContextMenu"
+        />
+
         <!-- Virtualized compact rows -->
         <div
           v-else
@@ -551,15 +606,12 @@ function closeRowContextMenu() {
           <UKbd value="?" size="sm" /> / <UKbd value="Ctrl" size="sm" /><UKbd value="/" size="sm" /> Help
         </span>
       </div>
-      <UTooltip text="Open MCP view (Ctrl+3)">
-        <button
-          type="button"
-          class="tote-meta-mono cursor-pointer whitespace-nowrap font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)] transition-colors duration-100 hover:text-[var(--tote-text)]"
-          @click="store.activeTab.value = 'mcp'"
-        >
-          {{ store.health.value?.displayServer === 'browser' ? 'Preview mode' : 'MCP local' }}
-        </button>
-      </UTooltip>
+      <span
+        v-if="store.health.value?.displayServer === 'browser'"
+        class="tote-meta-mono whitespace-nowrap font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]"
+      >
+        Preview mode
+      </span>
     </footer>
 
     <ClipContextMenu
@@ -580,6 +632,14 @@ function closeRowContextMenu() {
       @toggle-mcp="c => void store.toggleMcpShared(c)"
       @pick-collection="c => store.openCollectionPicker(c)"
       @delete="c => void store.deleteClip(c)"
+    />
+
+    <ImageAnnotationModal
+      v-if="annotateClip"
+      :open="Boolean(annotateClip)"
+      :clip="annotateClip"
+      @update:open="open => { if (!open) annotateClip = null }"
+      @saved="handleAnnotatedClipSaved"
     />
   </section>
 </template>

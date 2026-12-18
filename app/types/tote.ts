@@ -98,6 +98,8 @@ export interface AppSettings {
   globalShortcut: string
   historyLimit: number
   clickToCopy: boolean
+  autostart: boolean
+  openAtCursor: boolean
 }
 
 export type OcrAvailabilityStatus = 'ready' | 'model_not_installed' | 'onnx_runtime_pending'
@@ -110,6 +112,15 @@ export interface OcrStatus {
   onnxModelsPresent: boolean
   tesseractAvailable: boolean
   hint: string | null
+}
+
+export interface UrlPreview {
+  url: string
+  domain: string
+  title: string | null
+  description: string | null
+  siteName: string | null
+  skippedReason: string | null
 }
 
 export interface PasteOptions {

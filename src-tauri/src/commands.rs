@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex};
 use clipboard_rs::WatcherShutdown;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
+use tauri_plugin_autostart::ManagerExt;
 
-use crate::classifier::ClipKind;
+use crate::classifier::{ClipKind, hash_bytes};
 use crate::clipboard::{ClipboardSuppressor, remove_orphaned_images};
 use crate::config::{
     DEFAULT_AI_EFFORT_COMPLEX, DEFAULT_AI_EFFORT_QUICK, DEFAULT_HISTORY_LIMIT, DEFAULT_SHORTCUT,
@@ -16,8 +17,10 @@ use crate::error::{ToteError, ToteResult};
 use crate::mcp::default_db_path;
 use crate::ocr::{OcrStatus, get_ocr_status as probe_ocr_status, run_ocr};
 use crate::paste::{PasteBackend, PasteOptions, PasteResult, current_session_type};
+use crate::url_preview::{UrlPreview, fetch_url_preview as load_url_preview};
 use crate::window::{
-    WindowState, hide_main_window, rebind_global_shortcut, set_docked, shortcut_from_env,
+    WindowState, hide_main_window, rebind_global_shortcut, set_docked, set_editor_window_expanded,
+    shortcut_from_env,
 };
 
 pub struct AppState {
@@ -34,6 +37,22 @@ impl AppState {
     fn lock_db(&self) -> ToteResult<std::sync::MutexGuard<'_, Db>> {
         self.db.lock().map_err(|_| ToteError::LockPoisoned)
     }
+}
+
+/// Ensures an image path stays strictly inside Tote's managed `images_dir`
+/// after canonicalization, preventing path traversal or arbitrary local file reads.
+fn resolve_safe_image_path(images_dir: &std::path::Path, raw_path: &str) -> ToteResult<PathBuf> {
+    std::fs::create_dir_all(images_dir)?;
+    let canonical_dir = std::fs::canonicalize(images_dir)?;
+    let canonical_file = std::fs::canonicalize(raw_path).map_err(|_| {
+        ToteError::NotFound(format!("image file not found: {raw_path}"))
+    })?;
+    if !canonical_file.starts_with(&canonical_dir) {
+        return Err(ToteError::InvalidInput(
+            "Image path is outside Tote's images directory".to_string(),
+        ));
+    }
+    Ok(canonical_file)
 }
 
 #[derive(Debug, Serialize)]
@@ -101,7 +120,7 @@ pub fn paste_clip(
     id: String,
     options: Option<PasteOptions>,
 ) -> ToteResult<PasteResult> {
-    let opts = options.unwrap_or_default();
+    let mut opts = options.unwrap_or_default();
     let clip = state
         .lock_db()?
         .get_clip(&id)?
@@ -111,13 +130,19 @@ pub fn paste_clip(
         let Some(ref img_path) = clip.image_path else {
             return Err(ToteError::NotFound(format!("image path for clip {id}")));
         };
-        state.paste_backend.copy_image(std::path::Path::new(img_path))?;
+        let safe_path = resolve_safe_image_path(&state.images_dir, img_path)?;
+        state.paste_backend.copy_image(&safe_path)?;
     } else {
         state.paste_backend.copy_text(&clip.content)?;
     }
 
-    if !opts.copy_only && !state.window_state.is_docked() {
-        let _ = hide_main_window(&app);
+    if !opts.copy_only {
+        if opts.target_x11_window.is_none() {
+            opts.target_x11_window = state.window_state.previous_x11_window();
+        }
+        if !state.window_state.is_docked() {
+            let _ = hide_main_window(&app);
+        }
     }
 
     Ok(state.paste_backend.trigger_paste(&opts))
@@ -130,7 +155,13 @@ pub fn delete_clip(state: State<'_, AppState>, id: String) -> ToteResult<bool> {
 }
 
 #[tauri::command]
-pub fn restore_clip(state: State<'_, AppState>, clip: Clip) -> ToteResult<Clip> {
+pub fn restore_clip(state: State<'_, AppState>, mut clip: Clip) -> ToteResult<Clip> {
+    if let Some(ref img_path) = clip.image_path {
+        if !img_path.trim().is_empty() {
+            let safe = resolve_safe_image_path(&state.images_dir, img_path)?;
+            clip.image_path = Some(safe.to_string_lossy().to_string());
+        }
+    }
     state.lock_db()?.restore_clip(&clip)
 }
 
@@ -228,6 +259,10 @@ fn normalize_effort(value: &str, fallback: &str) -> String {
     }
 }
 
+fn default_open_at_cursor() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -247,6 +282,10 @@ pub struct AppSettings {
     pub history_limit: usize,
     #[serde(default)]
     pub click_to_copy: bool,
+    #[serde(default)]
+    pub autostart: bool,
+    #[serde(default = "default_open_at_cursor")]
+    pub open_at_cursor: bool,
 }
 
 fn resolve_mcp_binary_path() -> String {
@@ -329,8 +368,16 @@ pub fn set_mcp_settings(
 }
 
 #[tauri::command]
-pub fn get_app_settings(state: State<'_, AppState>) -> ToteResult<AppSettings> {
+pub fn get_app_settings(app: AppHandle, state: State<'_, AppState>) -> ToteResult<AppSettings> {
     let db = state.lock_db()?;
+    let autostart = app
+        .autolaunch()
+        .is_enabled()
+        .unwrap_or_else(|_| db.get_bool_setting(setting_keys::AUTOSTART));
+    let open_at_cursor = db
+        .get_setting(setting_keys::OPEN_AT_CURSOR)?
+        .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
+        .unwrap_or(true);
     Ok(AppSettings {
         ai_provider: db
             .get_setting(setting_keys::AI_PROVIDER)?
@@ -355,6 +402,8 @@ pub fn get_app_settings(state: State<'_, AppState>) -> ToteResult<AppSettings> {
             .unwrap_or_else(default_global_shortcut),
         history_limit: db.get_history_limit(),
         click_to_copy: db.get_bool_setting(setting_keys::CLICK_TO_COPY),
+        autostart,
+        open_at_cursor,
     })
 }
 
@@ -384,6 +433,18 @@ pub fn set_app_settings(
         || (!state.window_state.is_shortcut_registered() && shortcut_from_env().is_none());
     if should_rebind {
         rebind_global_shortcut(&app, &state.window_state, &normalized_shortcut)?;
+    }
+
+    let autolaunch = app.autolaunch();
+    if autolaunch.is_enabled().ok() != Some(settings.autostart) {
+        let result = if settings.autostart {
+            autolaunch.enable()
+        } else {
+            autolaunch.disable()
+        };
+        result.map_err(|err| {
+            ToteError::InvalidInput(format!("Could not update launch on login: {err}"))
+        })?;
     }
 
     let normalized_effort_quick =
@@ -420,6 +481,22 @@ pub fn set_app_settings(
             },
         )?;
         db.set_setting(
+            setting_keys::AUTOSTART,
+            if settings.autostart {
+                "true"
+            } else {
+                "false"
+            },
+        )?;
+        db.set_setting(
+            setting_keys::OPEN_AT_CURSOR,
+            if settings.open_at_cursor {
+                "true"
+            } else {
+                "false"
+            },
+        )?;
+        db.set_setting(
             setting_keys::MCP_ALLOW_READ_LATEST,
             if settings.mcp_allow_read_latest {
                 "true"
@@ -442,6 +519,8 @@ pub fn set_app_settings(
         remove_orphaned_images(&orphaned_images);
     }
 
+    state.window_state.set_open_at_cursor(settings.open_at_cursor);
+
     Ok(AppSettings {
         ai_provider: normalized_provider,
         ai_api_key: settings.ai_api_key.trim().to_string(),
@@ -454,6 +533,8 @@ pub fn set_app_settings(
         global_shortcut: normalized_shortcut,
         history_limit: settings.history_limit,
         click_to_copy: settings.click_to_copy,
+        autostart: settings.autostart,
+        open_at_cursor: settings.open_at_cursor,
     })
 }
 
@@ -488,19 +569,133 @@ pub async fn run_clip_ocr(state: State<'_, AppState>, clip_id: String) -> ToteRe
                 "OCR is only supported for image clips".to_string(),
             ));
         }
-        clip.image_path
-            .ok_or_else(|| ToteError::NotFound(format!("image path for clip {clip_id}")))?
+        let raw_path = clip
+            .image_path
+            .ok_or_else(|| ToteError::NotFound(format!("image path for clip {clip_id}")))?;
+        resolve_safe_image_path(&state.images_dir, &raw_path)?
     };
 
-    let result = tokio::task::spawn_blocking(move || run_ocr(std::path::Path::new(&image_path)))
+    let result = tokio::task::spawn_blocking(move || run_ocr(&image_path))
         .await
         .map_err(|err| ToteError::InvalidInput(format!("OCR task failed: {err}")))??;
     state.lock_db()?.update_clip_ocr(&clip_id, &result.text)
 }
 
 #[tauri::command]
+pub fn read_clip_image_bytes(state: State<'_, AppState>, clip_id: String) -> ToteResult<Vec<u8>> {
+    let image_path = {
+        let db = state.lock_db()?;
+        let clip = db
+            .get_clip(&clip_id)?
+            .ok_or_else(|| ToteError::NotFound(format!("clip {clip_id}")))?;
+        if clip.kind != ClipKind::Image {
+            return Err(ToteError::InvalidInput("Clip is not an image".to_string()));
+        }
+        let raw_path = clip
+            .image_path
+            .ok_or_else(|| ToteError::NotFound(format!("image path for clip {clip_id}")))?;
+        resolve_safe_image_path(&state.images_dir, &raw_path)?
+    };
+    std::fs::read(&image_path).map_err(ToteError::Io)
+}
+
+#[tauri::command]
+pub fn save_annotated_image(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip_id: String,
+    png_bytes: Vec<u8>,
+    width: i32,
+    height: i32,
+    copy_to_clipboard: bool,
+    paste_after: bool,
+) -> ToteResult<Clip> {
+    if png_bytes.is_empty() {
+        return Err(ToteError::InvalidInput("Annotated PNG is empty".to_string()));
+    }
+    if width <= 0 || height <= 0 {
+        return Err(ToteError::InvalidInput("Invalid annotated image dimensions".to_string()));
+    }
+
+    std::fs::create_dir_all(&state.images_dir)?;
+    let new_filename = format!("{}.png", uuid::Uuid::new_v4());
+    let new_path = state.images_dir.join(new_filename);
+    std::fs::write(&new_path, &png_bytes)?;
+
+    let new_path_str = new_path.to_string_lossy().to_string();
+    let content_hash = hash_bytes(&png_bytes);
+    let byte_size = png_bytes.len() as i64;
+
+    let updated = state.lock_db()?.update_clip_image(
+        &clip_id,
+        &new_path_str,
+        width,
+        height,
+        byte_size,
+        &content_hash,
+    )?;
+
+    if copy_to_clipboard || paste_after {
+        state.paste_backend.copy_image(&new_path)?;
+    }
+
+    if paste_after {
+        let opts = PasteOptions {
+            plain_text: false,
+            shift_paste: false,
+            copy_only: false,
+            target_x11_window: state.window_state.previous_x11_window(),
+        };
+        if !state.window_state.is_docked() {
+            let _ = hide_main_window(&app);
+        }
+        let _ = state.paste_backend.trigger_paste(&opts);
+    }
+
+    Ok(updated)
+}
+
+#[tauri::command]
 pub fn get_ocr_status() -> ToteResult<OcrStatus> {
     Ok(probe_ocr_status())
+}
+
+#[tauri::command]
+pub async fn fetch_url_preview(url: String) -> ToteResult<UrlPreview> {
+    tokio::task::spawn_blocking(move || load_url_preview(&url))
+        .await
+        .map_err(|err| ToteError::InvalidInput(format!("URL preview task failed: {err}")))?
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> ToteResult<()> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err(ToteError::InvalidInput(
+            "Only http:// and https:// URLs can be opened".to_string(),
+        ));
+    }
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(trimmed);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(trimmed);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", "", trimmed]);
+        c
+    };
+    cmd.spawn()
+        .map_err(|err| ToteError::InvalidInput(format!("Could not open URL: {err}")))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -515,6 +710,44 @@ pub fn set_window_mode(
 #[tauri::command]
 pub fn hide_window(app: AppHandle) -> ToteResult<()> {
     hide_main_window(&app)
+}
+
+#[tauri::command]
+pub fn set_drag_active(state: State<'_, AppState>, active: bool) {
+    state.window_state.set_dragging(active);
+}
+
+#[tauri::command]
+pub fn set_editor_expanded(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    expanded: bool,
+) -> ToteResult<()> {
+    set_editor_window_expanded(&app, &state.window_state, expanded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_safe_image_path_blocks_traversal_and_allows_managed_files() {
+        let base = std::env::temp_dir().join(format!("tote-safe-img-{}", uuid::Uuid::new_v4()));
+        let images_dir = base.join("images");
+        std::fs::create_dir_all(&images_dir).unwrap();
+        let inside = images_dir.join("ok.png");
+        let outside = base.join("secret.txt");
+        std::fs::write(&inside, b"png").unwrap();
+        std::fs::write(&outside, b"secret").unwrap();
+
+        assert!(resolve_safe_image_path(&images_dir, inside.to_str().unwrap()).is_ok());
+        assert!(resolve_safe_image_path(&images_dir, outside.to_str().unwrap()).is_err());
+
+        let traversal = images_dir.join("../secret.txt");
+        assert!(resolve_safe_image_path(&images_dir, traversal.to_str().unwrap()).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 #[tauri::command]

@@ -4,39 +4,52 @@
 @theme static {
   --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Botanical pine green ramp (grounded in #293d37) */
+  --color-pine-50: #f2f7f5;
+  --color-pine-100: #dfece7;
+  --color-pine-200: #bfd9cf;
+  --color-pine-300: #95bfb0;
+  --color-pine-400: #67a28d;
+  --color-pine-500: #4c9a7c;
+  --color-pine-600: #2f6b57;
+  --color-pine-700: #295244;
+  --color-pine-800: #293d37;
+  --color-pine-900: #1d2e28;
+  --color-pine-950: #111c18;
 }
 
-/* Warm Paper (Light) semantic surfaces */
+/* Crisp Paper (Light) semantic surfaces */
 :root {
-  --tote-bg: #f8f7f4;
+  --tote-bg: #f7f8f6;
   --tote-surface: #ffffff;
-  --tote-surface-subtle: #f1efe9;
-  --tote-surface-hover: #eae6dd;
-  --tote-surface-selected: #e2dccf;
-  --tote-border: #e4e1d9;
-  --tote-border-strong: #cfc9bc;
-  --tote-text: #1c1b1a;
-  --tote-text-muted: #5d5952;
-  --tote-accent: #b45309;
-  --tote-accent-soft: #fef3c7;
-  --tote-accent-text: #92400e;
+  --tote-surface-subtle: #eff1ee;
+  --tote-surface-hover: #e7ebe8;
+  --tote-surface-selected: #dde5e1;
+  --tote-border: #e1e5e2;
+  --tote-border-strong: #c8d0cc;
+  --tote-text: #1b211f;
+  --tote-text-muted: #55615c;
+  --tote-accent: #295244;
+  --tote-accent-soft: #dfece7;
+  --tote-accent-text: #1f4437;
   --tote-danger: #b91c1c;
 
-  /* Syntax tokens (Warm Paper / vitesse-light, >= 4.5:1 on #f8f7f4 and #f1efe9) */
-  --tote-syntax-comment: #6b665d;
+  /* Syntax tokens (Crisp Paper / vitesse-light, >= 4.5:1 on #f7f8f6 and #eff1ee) */
+  --tote-syntax-comment: #626d68;
   --tote-syntax-keyword: #1d6b52;
   --tote-syntax-string: #a13d2d;
   --tote-syntax-number: #1f6e5c;
-  --tote-syntax-property: #8a5a10;
-  --tote-syntax-function: #4d6923;
+  --tote-syntax-property: #7a5418;
+  --tote-syntax-function: #466623;
   --tote-syntax-type: #1e666b;
-  --tote-syntax-operator: #964126;
-  --tote-syntax-punctuation: #5d5952;
-  --tote-syntax-heading: #1c1b1a;
-  --tote-syntax-heading-marker: #92400e;
-  --tote-syntax-link: #a13d2d;
-  --tote-syntax-variable: #7c4d18;
-  --tote-syntax-meta: #6b5328;
+  --tote-syntax-operator: #8f4328;
+  --tote-syntax-punctuation: #55615c;
+  --tote-syntax-heading: #1b211f;
+  --tote-syntax-heading-marker: #1f4437;
+  --tote-syntax-link: #1f5c4a;
+  --tote-syntax-variable: #6e4b1c;
+  --tote-syntax-meta: #5a5232;
 
   --tote-ease: cubic-bezier(0.16, 1, 0.3, 1);
   --tote-duration-exit: 100ms;
@@ -58,35 +71,35 @@
   color-scheme: light;
 }
 
-/* Warm Obsidian (Dark) semantic surfaces */
+/* Deep Pine Slate (Dark) semantic surfaces */
 .dark {
-  --tote-bg: #141413;
-  --tote-surface: #1c1b1a;
-  --tote-surface-subtle: #232220;
-  --tote-surface-hover: #292724;
-  --tote-surface-selected: #34312c;
-  --tote-border: #2c2a27;
-  --tote-border-strong: #403c36;
-  --tote-text: #f3f1ec;
-  --tote-text-muted: #a19b90;
-  --tote-accent: #d97706;
-  --tote-accent-soft: #2e2415;
-  --tote-accent-text: #fbbf24;
+  --tote-bg: #121514;
+  --tote-surface: #191e1c;
+  --tote-surface-subtle: #202724;
+  --tote-surface-hover: #262f2b;
+  --tote-surface-selected: #2d3934;
+  --tote-border: #28312d;
+  --tote-border-strong: #3a4741;
+  --tote-text: #eef1ef;
+  --tote-text-muted: #98a49e;
+  --tote-accent: #4c9a7c;
+  --tote-accent-soft: #1b2f27;
+  --tote-accent-text: #7cc9ab;
   --tote-danger: #f87171;
 
-  /* Syntax tokens (Warm Obsidian / vitesse-dark, >= 4.5:1 on #141413 and #232220) */
-  --tote-syntax-comment: #9a9488;
-  --tote-syntax-keyword: #5ea98d;
+  /* Syntax tokens (Deep Pine Slate / vitesse-dark, >= 4.5:1 on #121514 and #202724) */
+  --tote-syntax-comment: #8f9c96;
+  --tote-syntax-keyword: #66b898;
   --tote-syntax-string: #d99375;
-  --tote-syntax-number: #6eb8a1;
+  --tote-syntax-number: #72c2a8;
   --tote-syntax-property: #d4b16a;
   --tote-syntax-function: #a6b97a;
-  --tote-syntax-type: #7db3b0;
+  --tote-syntax-type: #7db8b5;
   --tote-syntax-operator: #c9886e;
-  --tote-syntax-punctuation: #a8a296;
-  --tote-syntax-heading: #f3f1ec;
-  --tote-syntax-heading-marker: #d4b16a;
-  --tote-syntax-link: #d99375;
+  --tote-syntax-punctuation: #9ca8a2;
+  --tote-syntax-heading: #eef1ef;
+  --tote-syntax-heading-marker: #7cc9ab;
+  --tote-syntax-link: #7cc9ab;
   --tote-syntax-variable: #c9b48e;
   --tote-syntax-meta: #b39b74;
 

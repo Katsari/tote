@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { resolveImageSrc, writeSystemClipboard } from '~/composables/useToteBridge'
+import type { UrlPreview } from '~/types/tote'
+import { resolveImageSrc, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
 import { type EditorLang, detectEditorLanguage, normalizeEditorLang } from '~/utils/cmLanguages'
 import { type ParsedColor, getColorSurfaceContrast, parseColorFormats } from '~/utils/colors'
 import { formatUserError } from '~/utils/format'
 
 const ToteCodeEditor = defineAsyncComponent(() => import('~/components/ToteCodeEditor.vue'))
+const ImageAnnotationModal = defineAsyncComponent(() => import('~/components/ImageAnnotationModal.vue'))
 
 const props = defineProps<{
   nowMs?: number
 }>()
 
 const store = useToteStore()
+const bridge = useToteBridge()
 const toast = useToast()
 
 const clip = computed(() => store.selectedClip.value)
@@ -21,7 +24,20 @@ const colorCycleIndex = ref(0)
 const copiedField = ref<string | null>(null)
 const savingEdit = ref(false)
 const imageFailed = ref(false)
+const annotateOpen = ref(false)
 let copiedFieldTimer: ReturnType<typeof setTimeout> | null = null
+
+function handleAnnotatedSaved(updated: import('~/types/tote').Clip) {
+  store.clips.value = store.clips.value.map(c => (c.id === updated.id ? updated : c))
+}
+
+function openAnnotateForCurrentImage() {
+  if (clip.value?.kind === 'image') {
+    annotateOpen.value = true
+  }
+}
+
+defineExpose({ openAnnotateForCurrentImage })
 
 onBeforeUnmount(() => {
   if (copiedFieldTimer) {
@@ -133,15 +149,109 @@ watch(() => store.editingClip.value, (editing) => {
 
 const COLOR_FORMAT_ORDER: Array<keyof ParsedColor> = ['hex', 'rgb', 'hsl']
 
+const pickedColor = ref('#295244')
+const savingColor = ref(false)
+
+const originalColorHex = computed(() => {
+  if (!clip.value || clip.value.kind !== 'color') return null
+  return parseColorFormats(clip.value.content)?.hex ?? null
+})
+
+watch(
+  [() => clip.value?.id, () => clip.value?.content],
+  () => {
+    if (originalColorHex.value) {
+      pickedColor.value = originalColorHex.value
+    }
+  },
+  { immediate: true },
+)
+
+const effectiveColor = computed(() => {
+  if (!clip.value || clip.value.kind !== 'color') return ''
+  return pickedColor.value || clip.value.content.trim()
+})
+
+const colorModified = computed(() =>
+  Boolean(originalColorHex.value && pickedColor.value.toLowerCase() !== originalColorHex.value.toLowerCase()),
+)
+
 const colorFormats = computed(() => {
   if (!clip.value || clip.value.kind !== 'color') return null
-  return parseColorFormats(clip.value.content)
+  return parseColorFormats(effectiveColor.value)
 })
 
 const colorContrast = computed(() => {
   if (!clip.value || clip.value.kind !== 'color') return null
-  return getColorSurfaceContrast(clip.value.content)
+  return getColorSurfaceContrast(effectiveColor.value)
 })
+
+async function savePickedColor() {
+  if (!clip.value || !colorFormats.value || savingColor.value || !colorModified.value) return
+  savingColor.value = true
+  try {
+    await store.updateClipContent(clip.value, colorFormats.value.hex)
+  }
+  finally {
+    savingColor.value = false
+  }
+}
+
+function resetPickedColor() {
+  if (originalColorHex.value) {
+    pickedColor.value = originalColorHex.value
+  }
+}
+
+const urlPreview = ref<UrlPreview | null>(null)
+const urlPreviewLoading = ref(false)
+let urlPreviewRequestSeq = 0
+
+watch(
+  [() => clip.value?.id, () => clip.value?.kind, () => clip.value?.content],
+  ([, kind, content]) => {
+    const seq = ++urlPreviewRequestSeq
+    if (kind !== 'link' || !content?.trim()) {
+      urlPreview.value = null
+      urlPreviewLoading.value = false
+      return
+    }
+    urlPreview.value = null
+    urlPreviewLoading.value = true
+    void bridge.fetchUrlPreview(content.trim())
+      .then((res) => {
+        if (seq === urlPreviewRequestSeq) {
+          urlPreview.value = res
+        }
+      })
+      .catch(() => {
+        if (seq === urlPreviewRequestSeq) {
+          urlPreview.value = null
+        }
+      })
+      .finally(() => {
+        if (seq === urlPreviewRequestSeq) {
+          urlPreviewLoading.value = false
+        }
+      })
+  },
+  { immediate: true },
+)
+
+const parsedLinkDomain = computed(() => {
+  if (urlPreview.value?.domain) return urlPreview.value.domain
+  if (!clip.value || clip.value.kind !== 'link') return ''
+  try {
+    return new URL(clip.value.content.trim()).hostname.replace(/^www\./, '')
+  }
+  catch {
+    return ''
+  }
+})
+
+function openExternalLink(rawUrl: string) {
+  void bridge.openExternalUrl(rawUrl)
+}
 
 const activeColorKey = computed<keyof ParsedColor>(() =>
   COLOR_FORMAT_ORDER[colorCycleIndex.value % COLOR_FORMAT_ORDER.length]!,
@@ -397,6 +507,15 @@ async function runTextCleanup() {
         <div class="flex flex-wrap items-center gap-1.5">
           <UButton
             size="xs"
+            color="primary"
+            variant="soft"
+            icon="i-lucide-pencil-ruler"
+            @click="annotateOpen = true"
+          >
+            Annotate
+          </UButton>
+          <UButton
+            size="xs"
             :color="store.copiedClipId.value === clip.id ? 'primary' : 'neutral'"
             variant="soft"
             :icon="store.copiedClipId.value === clip.id ? 'i-lucide-check' : 'i-lucide-image'"
@@ -478,28 +597,79 @@ async function runTextCleanup() {
         </div>
       </div>
 
-      <!-- Color preview -->
+      <!-- Color preview (with interactive Nuxt UI UColorPicker) -->
       <div v-else-if="clip.kind === 'color'" class="flex flex-col gap-3 p-3">
-        <button
-          type="button"
-          class="group relative h-20 w-full cursor-pointer rounded-md border border-[var(--tote-border-strong)] transition-opacity duration-120 hover:opacity-95 focus-visible:outline-2 focus-visible:outline-[var(--tote-accent)]"
-          :style="{ backgroundColor: clip.content.trim() }"
-          :aria-label="colorFormats ? `Copy ${colorFormats[activeColorKey]} and cycle format` : 'Copy color'"
-          @click="void cycleAndCopyColor()"
-        />
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              class="h-8 w-8 shrink-0 cursor-pointer rounded-md border border-[var(--tote-border-strong)] transition-opacity duration-120 hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[var(--tote-accent)]"
+              :style="{ backgroundColor: effectiveColor }"
+              :aria-label="colorFormats ? `Copy ${colorFormats[activeColorKey]} and cycle format` : 'Copy color'"
+              @click="void cycleAndCopyColor()"
+            />
+            <button
+              v-if="colorModified && originalColorHex"
+              type="button"
+              class="h-6 w-6 shrink-0 cursor-pointer rounded-sm border border-[var(--tote-border-strong)] opacity-80 transition-opacity duration-100 hover:opacity-100"
+              :style="{ backgroundColor: originalColorHex }"
+              :title="`Original: ${originalColorHex} (click to reset)`"
+              :aria-label="`Reset to original color ${originalColorHex}`"
+              @click="resetPickedColor()"
+            />
+            <div class="min-w-0">
+              <p class="truncate font-mono text-[13px] font-medium text-[var(--tote-text)]">
+                {{ colorFormats?.hex || effectiveColor }}
+              </p>
+              <p class="text-[11px] text-[var(--tote-text-muted)]">
+                Click swatch to copy &amp; cycle
+              </p>
+            </div>
+          </div>
+
+          <div v-if="colorModified" class="flex shrink-0 items-center gap-1">
+            <UButton
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              @click="resetPickedColor()"
+            >
+              Reset
+            </UButton>
+            <UButton
+              size="xs"
+              color="primary"
+              variant="solid"
+              :loading="savingColor"
+              :disabled="savingColor"
+              @click="void savePickedColor()"
+            >
+              Save
+            </UButton>
+          </div>
+        </div>
+
+        <div class="rounded-md border border-[var(--tote-border)] bg-[var(--tote-surface)] p-2.5">
+          <UColorPicker
+            v-model="pickedColor"
+            format="hex"
+            size="sm"
+            :throttle="30"
+          />
+        </div>
 
         <div
           v-if="colorContrast"
           class="grid grid-cols-2 gap-3 border-b border-[var(--tote-border)] pb-2.5 text-[11px] font-medium"
         >
           <div class="flex min-w-0 items-center justify-between gap-2">
-            <span class="truncate text-[var(--tote-text-muted)]">Warm Obsidian</span>
+            <span class="truncate text-[var(--tote-text-muted)]">Dark surface</span>
             <span class="tote-meta-mono shrink-0 font-mono tabular-nums text-[var(--tote-text)]">
               {{ colorContrast.obsidian.formatted }} {{ colorContrast.obsidian.grade }}
             </span>
           </div>
           <div class="flex min-w-0 items-center justify-between gap-2">
-            <span class="truncate text-[var(--tote-text-muted)]">Warm Paper</span>
+            <span class="truncate text-[var(--tote-text-muted)]">Light surface</span>
             <span class="tote-meta-mono shrink-0 font-mono tabular-nums text-[var(--tote-text)]">
               {{ colorContrast.paper.formatted }} {{ colorContrast.paper.grade }}
             </span>
@@ -526,9 +696,6 @@ async function runTextCleanup() {
             </button>
           </div>
         </div>
-        <p class="text-[11px] font-medium text-[var(--tote-text-muted)]">
-          Click the swatch to copy and cycle formats.
-        </p>
       </div>
 
       <!-- Code preview (shared read-only CodeMirror 6) -->
@@ -554,12 +721,50 @@ async function runTextCleanup() {
         ><code>{{ clip.content }}</code></pre>
       </div>
 
-      <!-- Link / plain text preview -->
-      <div v-else class="flex min-w-0 flex-col gap-3 p-3">
-        <p dir="auto" class="min-w-0 w-full max-w-[65ch] whitespace-pre-wrap break-words text-[13px] leading-[1.5] text-[var(--tote-text)] [overflow-wrap:anywhere]">
-          {{ clip.content }}
-        </p>
-        <div v-if="clip.kind === 'link'" class="flex items-center gap-2">
+      <!-- Link preview -->
+      <div v-else-if="clip.kind === 'link'" class="flex min-w-0 flex-col gap-3 p-3">
+        <div class="flex min-w-0 flex-col gap-2 rounded-md border border-[var(--tote-border)] bg-[var(--tote-surface)] p-3">
+          <div class="flex items-center justify-between gap-2 text-[11px] text-[var(--tote-text-muted)]">
+            <span class="tote-meta-mono inline-flex min-w-0 items-center gap-1.5 font-mono">
+              <UIcon name="i-lucide-globe" class="size-3.5 shrink-0 text-[var(--tote-accent)]" />
+              <span class="truncate">{{ parsedLinkDomain || 'Link' }}</span>
+            </span>
+            <span v-if="urlPreview?.siteName && urlPreview.siteName.toLowerCase() !== parsedLinkDomain.toLowerCase()" class="shrink-0 truncate">
+              {{ urlPreview.siteName }}
+            </span>
+          </div>
+
+          <div v-if="urlPreviewLoading" class="flex flex-col gap-1.5 py-0.5">
+            <div class="h-3.5 w-3/4 rounded-xs bg-[var(--tote-surface-subtle)]" />
+            <div class="h-3 w-full rounded-xs bg-[var(--tote-surface-subtle)]" />
+          </div>
+          <template v-else-if="urlPreview?.title || urlPreview?.description">
+            <p v-if="urlPreview.title" class="text-[13px] font-semibold leading-snug text-[var(--tote-text)]">
+              {{ urlPreview.title }}
+            </p>
+            <p v-if="urlPreview.description" class="line-clamp-3 text-xs leading-relaxed text-[var(--tote-text-muted)]">
+              {{ urlPreview.description }}
+            </p>
+          </template>
+          <p v-else-if="urlPreview?.skippedReason" class="text-[11px] text-[var(--tote-text-muted)]">
+            {{ urlPreview.skippedReason }}
+          </p>
+
+          <p dir="auto" class="tote-meta-mono min-w-0 break-all border-t border-[var(--tote-border)] pt-2 font-mono text-[11px] leading-relaxed text-[var(--tote-text-muted)]">
+            {{ clip.content }}
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5">
+          <UButton
+            size="xs"
+            color="primary"
+            variant="soft"
+            icon="i-lucide-external-link"
+            @click="openExternalLink(clip.content)"
+          >
+            Open link
+          </UButton>
           <UButton
             size="xs"
             color="neutral"
@@ -571,6 +776,20 @@ async function runTextCleanup() {
           </UButton>
         </div>
       </div>
+
+      <!-- Plain text preview -->
+      <div v-else class="flex min-w-0 flex-col gap-3 p-3">
+        <p dir="auto" class="min-w-0 w-full max-w-[65ch] whitespace-pre-wrap break-words text-[13px] leading-[1.5] text-[var(--tote-text)] [overflow-wrap:anywhere]">
+          {{ clip.content }}
+        </p>
+      </div>
     </div>
+
+    <ImageAnnotationModal
+      v-if="annotateOpen && clip?.kind === 'image'"
+      v-model:open="annotateOpen"
+      :clip="clip"
+      @saved="handleAnnotatedSaved"
+    />
   </div>
 </template>

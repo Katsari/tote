@@ -25,11 +25,13 @@ impl Db {
     pub fn open(path: &Path) -> ToteResult<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
+            restrict_unix_permissions(parent, 0o700);
         }
         let conn = Connection::open(path)?;
         let db = Self { conn };
         db.configure()?;
         db.migrate()?;
+        restrict_db_file_permissions(path);
         Ok(db)
     }
 
@@ -171,4 +173,25 @@ pub fn now_ms() -> i64 {
 
 pub(super) fn bool_to_int(v: bool) -> i64 {
     if v { 1 } else { 0 }
+}
+
+#[cfg(unix)]
+fn restrict_unix_permissions(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+}
+
+#[cfg(not(unix))]
+fn restrict_unix_permissions(_path: &Path, _mode: u32) {}
+
+fn restrict_db_file_permissions(db_path: &Path) {
+    restrict_unix_permissions(db_path, 0o600);
+    if let Some(name) = db_path.file_name().and_then(|n| n.to_str()) {
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = db_path.with_file_name(format!("{name}{suffix}"));
+            if sidecar.exists() {
+                restrict_unix_permissions(&sidecar, 0o600);
+            }
+        }
+    }
 }

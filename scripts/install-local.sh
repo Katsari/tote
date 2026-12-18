@@ -72,7 +72,7 @@ if [ "$AUTOSTART" -eq 1 ]; then
   AUTOSTART_DIR="${HOME}/.config/autostart"
   AUTOSTART_DEST="${AUTOSTART_DIR}/tote.desktop"
   mkdir -p "$AUTOSTART_DIR"
-  printf '%s\n' "$DESKTOP_CONTENT" > "$AUTOSTART_DEST"
+  printf '%s\n' "${DESKTOP_CONTENT/Exec=${BIN_DIR}\/tote/Exec=${BIN_DIR}\/tote --hidden}" > "$AUTOSTART_DEST"
 fi
 
 if command -v update-desktop-database >/dev/null 2>&1; then

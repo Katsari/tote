@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatUserError, splitShortcutKeys } from '~/utils/format'
+import { formatUserError, imageClipLabel, splitShortcutKeys } from '~/utils/format'
 
 describe('formatUserError', () => {
   it('strips Tauri, JS, and Rust ToteError prefixes and appends recovery', () => {
@@ -57,5 +57,35 @@ describe('splitShortcutKeys', () => {
     expect(splitShortcutKeys(null)).toEqual(['Super', 'Alt', 'V'])
     expect(splitShortcutKeys(undefined)).toEqual(['Super', 'Alt', 'V'])
     expect(splitShortcutKeys('  +  ')).toEqual(['Super', 'Alt', 'V'])
+  })
+})
+
+describe('imageClipLabel', () => {
+  it('uses original filename when imagePath is not a UUID', () => {
+    expect(imageClipLabel({ imagePath: '/tmp/dashboard-mock.png', ocrText: null, sourceApp: 'Firefox' })).toBe('dashboard-mock.png')
+  })
+
+  it('falls back to first OCR line, then sourceApp, then Screenshot for UUID filenames', () => {
+    expect(
+      imageClipLabel({
+        imagePath: '/home/user/.local/share/dev.tote.desktop/images/550e8400-e29b-41d4-a716-446655440000.png',
+        ocrText: '  Release notes v2\nSecond line',
+        sourceApp: 'Firefox',
+      }),
+    ).toBe('Release notes v2')
+    expect(
+      imageClipLabel({
+        imagePath: '/home/user/images/550e8400-e29b-41d4-a716-446655440000.png',
+        ocrText: null,
+        sourceApp: 'Firefox',
+      }),
+    ).toBe('Firefox')
+    expect(
+      imageClipLabel({
+        imagePath: 'data:image/png;base64,abc',
+        ocrText: null,
+        sourceApp: null,
+      }),
+    ).toBe('Screenshot')
   })
 })

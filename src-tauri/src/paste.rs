@@ -12,7 +12,7 @@ use crate::clipboard::ClipboardSuppressor;
 use crate::error::{ToteError, ToteResult};
 
 const SUPPRESS_PASTE_MS: u64 = 900;
-const FOCUS_SETTLE_MS: u64 = 65;
+const FOCUS_SETTLE_MS: u64 = 110;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +24,10 @@ pub struct PasteOptions {
     /// When true, copy to clipboard without issuing a synthetic paste shortcut.
     #[serde(default)]
     pub copy_only: bool,
+    /// Optional X11 window ID captured before Tote revealed, used to restore
+    /// focus to the target app before issuing `ctrl+v`.
+    #[serde(default)]
+    pub target_x11_window: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,7 +88,13 @@ impl PasteBackend for SystemPasteBackend {
         let session = current_session_type();
         match resolve_paste_strategy(&session) {
             PasteStrategy::X11 => {
-                // Allow the window manager to return focus to the previous app.
+                // Explicitly reactivate the previous window if known (also handles docked mode),
+                // then allow the window manager and target input to reclaim focus.
+                if let Some(ref win_id) = opts.target_x11_window {
+                    let _ = Command::new("xdotool")
+                        .args(["windowactivate", win_id])
+                        .status();
+                }
                 std::thread::sleep(Duration::from_millis(FOCUS_SETTLE_MS));
                 let shortcut = if opts.shift_paste {
                     "ctrl+shift+v"

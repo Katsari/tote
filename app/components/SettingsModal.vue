@@ -14,8 +14,9 @@ import {
 
 const HYPRLAND_CONFIG_SNIPPET = [
   '# ~/.config/hypr/bindings.conf (or hyprland.conf)',
+  'exec-once = tote --hidden',
   'bindd = SUPER ALT, V, Tote, exec, tote --toggle',
-  'windowrule = float on, center on, size 860 540, match:class ^(tote|Tote)$',
+  'windowrule = float on, move onscreen cursor -120 -142, size 860 540, match:class ^(tote|Tote)$',
 ].join('\n')
 
 const store = useToteStore()
@@ -342,6 +343,30 @@ async function save() {
               <span class="text-[11px] text-[var(--tote-text-muted)]">
                 Password managers and system keyrings (1Password, Bitwarden, KeePassXC, GNOME Secrets, Seahorse, KWallet, Proton Pass, and others) are ignored by default. Add extra app names separated by commas.
               </span>
+            </label>
+
+            <label class="flex cursor-pointer items-center justify-between gap-3 py-1">
+              <div class="min-w-0">
+                <p class="font-medium text-[var(--tote-text)]">
+                  Start on login
+                </p>
+                <p class="text-[11px] text-[var(--tote-text-muted)]">
+                  Launch Tote quietly in the tray when you sign in.
+                </p>
+              </div>
+              <USwitch v-model="draft.autostart" size="sm" class="shrink-0" />
+            </label>
+
+            <label class="flex cursor-pointer items-center justify-between gap-3 py-1">
+              <div class="min-w-0">
+                <p class="font-medium text-[var(--tote-text)]">
+                  Open at cursor
+                </p>
+                <p class="text-[11px] text-[var(--tote-text-muted)]">
+                  Place the top clip under your pointer when Tote opens.
+                </p>
+              </div>
+              <USwitch v-model="draft.openAtCursor" size="sm" class="shrink-0" />
             </label>
 
             <label class="flex cursor-pointer items-center justify-between gap-3 py-1">

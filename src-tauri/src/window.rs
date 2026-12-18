@@ -33,7 +33,11 @@ pub struct WindowModePayload {
 
 pub struct WindowState {
     docked: AtomicBool,
+    open_at_cursor: AtomicBool,
+    dragging: AtomicBool,
     last_shown_ms: AtomicU64,
+    previous_x11_window: Mutex<Option<String>>,
+    saved_editor_bounds: Mutex<Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>>,
     #[cfg(not(target_os = "linux"))]
     dock_menu_item: Mutex<Option<CheckMenuItem<Wry>>>,
     #[cfg(target_os = "linux")]
@@ -69,7 +73,11 @@ impl Default for WindowState {
     fn default() -> Self {
         Self {
             docked: AtomicBool::new(false),
+            open_at_cursor: AtomicBool::new(true),
+            dragging: AtomicBool::new(false),
             last_shown_ms: AtomicU64::new(current_ms()),
+            previous_x11_window: Mutex::new(None),
+            saved_editor_bounds: Mutex::new(None),
             #[cfg(not(target_os = "linux"))]
             dock_menu_item: Mutex::new(None),
             #[cfg(target_os = "linux")]
@@ -92,6 +100,32 @@ impl WindowState {
 
     pub fn set_docked(&self, docked: bool) {
         self.docked.store(docked, Ordering::SeqCst);
+    }
+
+    pub fn is_open_at_cursor(&self) -> bool {
+        self.open_at_cursor.load(Ordering::SeqCst)
+    }
+
+    pub fn set_open_at_cursor(&self, enabled: bool) {
+        self.open_at_cursor.store(enabled, Ordering::SeqCst);
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.dragging.load(Ordering::SeqCst)
+    }
+
+    pub fn set_dragging(&self, dragging: bool) {
+        self.dragging.store(dragging, Ordering::SeqCst);
+    }
+
+    pub fn set_previous_x11_window(&self, win_id: Option<String>) {
+        if let Ok(mut guard) = self.previous_x11_window.lock() {
+            *guard = win_id;
+        }
+    }
+
+    pub fn previous_x11_window(&self) -> Option<String> {
+        self.previous_x11_window.lock().ok().and_then(|g| g.clone())
     }
 
     pub fn mark_shown(&self) {
@@ -181,10 +215,122 @@ pub fn resolve_initial_shortcut(saved: Option<&str>) -> String {
     DEFAULT_SHORTCUT.to_string()
 }
 
+/// Logical pixel offsets placing the center of the first clip row
+/// (below the 44px header + ~80px search/filter strip) directly under the cursor.
+const CURSOR_OFFSET_X_LOGICAL: f64 = 120.0;
+const CURSOR_OFFSET_Y_LOGICAL: f64 = 142.0;
+const WORK_AREA_MARGIN_LOGICAL: f64 = 8.0;
+
+pub fn compute_cursor_window_position(
+    cursor_x: f64,
+    cursor_y: f64,
+    win_w: i32,
+    win_h: i32,
+    work_x: i32,
+    work_y: i32,
+    work_w: i32,
+    work_h: i32,
+    scale_factor: f64,
+) -> (i32, i32) {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let offset_x = (CURSOR_OFFSET_X_LOGICAL * scale).round() as i32;
+    let offset_y = (CURSOR_OFFSET_Y_LOGICAL * scale).round() as i32;
+    let margin = (WORK_AREA_MARGIN_LOGICAL * scale).round() as i32;
+
+    let desired_x = cursor_x.round() as i32 - offset_x;
+    let desired_y = cursor_y.round() as i32 - offset_y;
+
+    let min_x = work_x + margin;
+    let max_x = (work_x + work_w - win_w - margin).max(min_x);
+    let min_y = work_y + margin;
+    let max_y = (work_y + work_h - win_h - margin).max(min_y);
+
+    (desired_x.clamp(min_x, max_x), desired_y.clamp(min_y, max_y))
+}
+
+fn capture_active_x11_window_id() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        if crate::paste::current_session_type() != "x11" {
+            return None;
+        }
+        let output = std::process::Command::new("xdotool")
+            .arg("getactivewindow")
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let id = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
+            return Some(id);
+        }
+        None
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+fn position_window_at_cursor(app: &AppHandle, window: &tauri::WebviewWindow) {
+    let Ok(cursor) = app.cursor_position() else {
+        return;
+    };
+    let Ok(size) = window.outer_size() else {
+        return;
+    };
+    let monitors = app.available_monitors().unwrap_or_default();
+    let target_monitor = monitors
+        .into_iter()
+        .find(|m| {
+            let pos = m.position();
+            let msize = m.size();
+            let x = cursor.x;
+            let y = cursor.y;
+            x >= pos.x as f64
+                && x < (pos.x + msize.width as i32) as f64
+                && y >= pos.y as f64
+                && y < (pos.y + msize.height as i32) as f64
+        })
+        .or_else(|| window.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+
+    let Some(monitor) = target_monitor else {
+        return;
+    };
+    let work = monitor.work_area();
+    let (x, y) = compute_cursor_window_position(
+        cursor.x,
+        cursor.y,
+        size.width as i32,
+        size.height as i32,
+        work.position.x,
+        work.position.y,
+        work.size.width as i32,
+        work.size.height as i32,
+        monitor.scale_factor(),
+    );
+    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
 pub fn show_main_window(app: &AppHandle, state: &WindowState) -> ToteResult<()> {
     let window = app
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| ToteError::Window("main window not found".to_string()))?;
+    let already_focused = window.is_focused().unwrap_or(false);
+    if !already_focused {
+        if let Some(prev_win) = capture_active_x11_window_id() {
+            state.set_previous_x11_window(Some(prev_win));
+        }
+        if state.is_open_at_cursor() && !state.is_docked() {
+            position_window_at_cursor(app, &window);
+        }
+    }
     state.mark_shown();
     let _ = window.unminimize();
     window
@@ -205,13 +351,70 @@ pub fn hide_main_window(app: &AppHandle) -> ToteResult<()> {
     Ok(())
 }
 
+/// Expands Tote's main window to a comfortable workspace while the Image Editor
+/// is open (clamped to the active monitor's work area), and restores the previous
+/// compact bounds when closed.
+pub fn set_editor_window_expanded(
+    app: &AppHandle,
+    state: &WindowState,
+    expanded: bool,
+) -> ToteResult<()> {
+    let window = app
+        .get_webview_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| ToteError::Window("main window not found".to_string()))?;
+
+    if expanded {
+        if let Ok(mut guard) = state.saved_editor_bounds.lock() {
+            if guard.is_none() {
+                if let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) {
+                    *guard = Some((pos, size));
+                }
+            }
+        }
+
+        let monitor = window
+            .current_monitor()
+            .ok()
+            .flatten()
+            .or_else(|| app.primary_monitor().ok().flatten());
+        if let Some(monitor) = monitor {
+            let work = monitor.work_area();
+            let scale = monitor.scale_factor().max(1.0);
+            let margin = (32.0 * scale).round() as i32;
+            let max_w = (work.size.width as i32 - margin * 2).max(860);
+            let max_h = (work.size.height as i32 - margin * 2).max(540);
+            let target_w = ((1240.0 * scale).round() as i32).min(max_w) as u32;
+            let target_h = ((820.0 * scale).round() as i32).min(max_h) as u32;
+            let target_x = work.position.x + ((work.size.width as i32 - target_w as i32) / 2).max(0);
+            let target_y = work.position.y + ((work.size.height as i32 - target_h as i32) / 2).max(0);
+
+            state.mark_shown();
+            let _ = window.set_size(tauri::PhysicalSize::new(target_w, target_h));
+            let _ = window.set_position(tauri::PhysicalPosition::new(target_x, target_y));
+        }
+    } else if let Some((pos, size)) = state
+        .saved_editor_bounds
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
+    {
+        state.mark_shown();
+        let _ = window.set_size(size);
+        let _ = window.set_position(pos);
+    }
+
+    Ok(())
+}
+
 pub fn toggle_main_window(app: &AppHandle, state: &WindowState) -> ToteResult<()> {
     let window = app
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| ToteError::Window("main window not found".to_string()))?;
     let visible = window.is_visible().unwrap_or(false);
-    let focused = window.is_focused().unwrap_or(false);
-    if visible && focused {
+    let minimized = window.is_minimized().unwrap_or(false);
+    // On X11, XGrabKey briefly unfocuses the active window when a global shortcut fires,
+    // so check visibility rather than focus to ensure pressing the shortcut closes Tote.
+    if visible && !minimized {
         hide_main_window(app)
     } else {
         show_main_window(app, state)
@@ -251,7 +454,7 @@ pub fn setup_window_events(app: &AppHandle, state: Arc<WindowState>) {
     let handle = app.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Focused(false) => {
-            if !state.is_docked() && !state.within_focus_grace() {
+            if !state.is_docked() && !state.within_focus_grace() && !state.is_dragging() {
                 let _ = hide_main_window(&handle);
             }
         }
@@ -456,5 +659,29 @@ mod tests {
         assert_eq!(resolve_initial_shortcut(None), DEFAULT_SHORTCUT);
         assert_eq!(resolve_initial_shortcut(Some("   ")), DEFAULT_SHORTCUT);
         assert_eq!(resolve_initial_shortcut(Some("Ctrl+Alt+V")), "Ctrl+Alt+V");
+    }
+
+    #[test]
+    fn positions_first_clip_under_cursor_and_clamps_to_work_area() {
+        // Middle of a 1920x1080 work area at 1x scale.
+        assert_eq!(
+            compute_cursor_window_position(900.0, 500.0, 860, 540, 0, 28, 1920, 1052, 1.0),
+            (780, 358)
+        );
+        // Near top-left corner clamps to work-area origin + 8px margin.
+        assert_eq!(
+            compute_cursor_window_position(20.0, 30.0, 860, 540, 0, 28, 1920, 1052, 1.0),
+            (8, 36)
+        );
+        // Near bottom-right corner clamps inside right/bottom edges.
+        assert_eq!(
+            compute_cursor_window_position(1910.0, 1070.0, 860, 540, 0, 28, 1920, 1052, 1.0),
+            (1052, 532)
+        );
+        // HiDPI 2x scale doubles offsets and margins cleanly.
+        assert_eq!(
+            compute_cursor_window_position(1800.0, 1000.0, 1720, 1080, 0, 56, 3840, 2104, 2.0),
+            (1560, 716)
+        );
     }
 }

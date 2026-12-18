@@ -8,6 +8,7 @@ use flate2::read::GzDecoder;
 use oar_ocr::oarocr::{OAROCR, OAROCRBuilder};
 use oar_ocr::utils::load_image;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tar::Archive;
 use tracing::{info, warn};
 
@@ -141,9 +142,10 @@ fn download_file(url: &str, dest: &Path, label: &str) -> ToteResult<u64> {
         dest.extension().and_then(|e| e.to_str()).unwrap_or("tmp")
     ));
 
-    let write_res = (|| -> ToteResult<u64> {
+    let write_res = (|| -> ToteResult<(u64, String)> {
         let mut reader = response.into_body().into_reader();
         let mut file = std::fs::File::create(&tmp_path)?;
+        let mut hasher = Sha256::new();
         let mut buf = [0u8; 64 * 1024];
         let mut downloaded: u64 = 0;
         let mut next_pct: u64 = 25;
@@ -154,6 +156,7 @@ fn download_file(url: &str, dest: &Path, label: &str) -> ToteResult<u64> {
                 break;
             }
             file.write_all(&buf[..n])?;
+            hasher.update(&buf[..n]);
             downloaded += n as u64;
 
             if let Some(total) = total_bytes.filter(|&t| t > 0) {
@@ -179,13 +182,20 @@ fn download_file(url: &str, dest: &Path, label: &str) -> ToteResult<u64> {
                 "downloaded {label} was empty"
             )));
         }
-        Ok(downloaded)
+        let digest = hex::encode(hasher.finalize());
+        Ok((downloaded, digest))
     })();
 
     match write_res {
-        Ok(bytes) => {
+        Ok((bytes, sha256)) => {
             std::fs::rename(&tmp_path, dest)?;
-            info!(file = label, bytes, path = %dest.display(), "saved PP-OCRv5 asset");
+            info!(
+                file = label,
+                bytes,
+                sha256 = %sha256,
+                path = %dest.display(),
+                "saved PP-OCRv5 asset"
+            );
             Ok(bytes)
         }
         Err(err) => {

@@ -495,6 +495,38 @@ impl Db {
         self.fetch_clip_or_not_found(id)
     }
 
+    pub fn update_clip_image(
+        &self,
+        id: &str,
+        image_path: &str,
+        width: i32,
+        height: i32,
+        byte_size: i64,
+        content_hash: &str,
+    ) -> ToteResult<Clip> {
+        let preview = format!("Image {width}×{height}");
+        let affected = self.conn.execute(
+            "UPDATE clips
+             SET image_path = ?1, width = ?2, height = ?3, byte_size = ?4,
+                 content_hash = ?5, preview = ?6, updated_at = ?7
+             WHERE id = ?8",
+            params![
+                image_path,
+                width,
+                height,
+                byte_size,
+                content_hash,
+                preview,
+                now_ms(),
+                id
+            ],
+        )?;
+        if affected == 0 {
+            return Err(ToteError::NotFound(format!("clip {id}")));
+        }
+        self.fetch_clip_or_not_found(id)
+    }
+
     pub fn get_latest_clip(&self) -> ToteResult<Option<Clip>> {
         let now = now_ms();
         let clip = self

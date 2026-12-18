@@ -41,6 +41,34 @@ export function clipTypeLabel(clip: Clip): string {
   return 'TXT'
 }
 
+const UUID_FILENAME_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]+$/i
+
+/**
+ * Returns a clean human-readable caption for an image clip:
+ * original filename when available (non-UUID), otherwise first short OCR line,
+ * source app, or "Screenshot" (never raw pixel dimensions like "Image 477x234").
+ */
+export function imageClipLabel(clip: Pick<Clip, 'imagePath' | 'ocrText' | 'sourceApp'>): string {
+  const path = clip.imagePath?.trim()
+  if (path && !path.startsWith('data:') && !path.startsWith('http://') && !path.startsWith('https://')) {
+    const base = path.split(/[\\/]/).pop()?.trim() ?? ''
+    if (base && !UUID_FILENAME_RE.test(base)) {
+      return base
+    }
+  }
+  const ocrLine = clip.ocrText
+    ?.split(/\r?\n/)
+    .map(line => line.trim())
+    .find(Boolean)
+  if (ocrLine) {
+    return ocrLine.length > 42 ? `${ocrLine.slice(0, 41)}…` : ocrLine
+  }
+  if (clip.sourceApp?.trim()) {
+    return clip.sourceApp.trim()
+  }
+  return 'Screenshot'
+}
+
 export function lineCount(text: string): number {
   if (!text) return 0
   return text.split('\n').length

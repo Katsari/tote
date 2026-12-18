@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { Clip } from '~/types/tote'
 import { resolveImageSrc } from '~/composables/useToteBridge'
-import { clipTypeLabel, formatExpiryRemaining, formatRelativeAge } from '~/utils/format'
+import { handleClipDragStart } from '~/utils/drag'
+import { clipTypeLabel, formatExpiryRemaining, formatRelativeAge, imageClipLabel } from '~/utils/format'
 
 const props = defineProps<{
   clip: Clip
@@ -39,6 +40,7 @@ watch(imageSrc, () => {
     :id="`tote-clip-${props.clip.id}`"
     role="option"
     :aria-selected="props.selected"
+    draggable="true"
     class="group absolute left-0 top-0 flex h-9 w-full cursor-pointer select-none items-center gap-2.5 overflow-hidden border-b border-[var(--tote-border)] px-3 text-[13px] transition-colors duration-100"
     :class="[
       props.selected
@@ -50,6 +52,7 @@ watch(imageSrc, () => {
     @click="emit('select', props.clip)"
     @dblclick="emit('openPreview', props.clip)"
     @contextmenu.prevent.stop="emit('contextmenu', props.clip, $event)"
+    @dragstart="handleClipDragStart(props.clip, $event)"
   >
       <!-- 1-9 instant-paste slot hint (or bundle selection toggle when active) -->
       <button
@@ -84,6 +87,7 @@ watch(imageSrc, () => {
           height="24"
           loading="lazy"
           decoding="async"
+          draggable="false"
           class="h-6 w-6 rounded-xs border border-[var(--tote-border-strong)] object-cover"
           @error="imageFailed = true"
         >
@@ -115,7 +119,7 @@ watch(imageSrc, () => {
         class="min-w-0 flex-1 truncate"
         :class="props.clip.kind === 'code' || props.clip.kind === 'color' ? 'font-mono' : ''"
       >
-        {{ props.clip.preview }}
+        {{ props.clip.kind === 'image' ? imageClipLabel(props.clip) : props.clip.preview }}
       </span>
 
       <!-- Metadata: OTP countdown, collection, source app, pin, MCP, age -->

@@ -95,6 +95,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   globalShortcut: DEFAULT_GLOBAL_SHORTCUT,
   historyLimit: DEFAULT_HISTORY_LIMIT,
   clickToCopy: false,
+  autostart: true,
+  openAtCursor: true,
 }
 
 export const AI_PROVIDER_DEFAULTS: Record<Exclude<AiProvider, 'disabled'>, AiProviderDefaults> = {
