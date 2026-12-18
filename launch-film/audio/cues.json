@@ -1,0 +1,134 @@
+[
+  {
+    "frame": 0,
+    "action": "Opening pine seam reveals Tote"
+  },
+  {
+    "frame": 8,
+    "action": "Tote Compact View lands"
+  },
+  {
+    "frame": 134,
+    "action": "Type search char 1"
+  },
+  {
+    "frame": 141,
+    "action": "Type search char 2"
+  },
+  {
+    "frame": 148,
+    "action": "Type search char 3"
+  },
+  {
+    "frame": 155,
+    "action": "Type search char 4"
+  },
+  {
+    "frame": 162,
+    "action": "Type search char 5"
+  },
+  {
+    "frame": 169,
+    "action": "Type search char 6"
+  },
+  {
+    "frame": 184,
+    "action": "Open split preview"
+  },
+  {
+    "frame": 252,
+    "action": "Band cycle: GLSL"
+  },
+  {
+    "frame": 296,
+    "action": "Band cycle: Link"
+  },
+  {
+    "frame": 336,
+    "action": "Band cycle: Color"
+  },
+  {
+    "frame": 412,
+    "action": "Swap color swatch #4C9A7C -> #D97757"
+  },
+  {
+    "frame": 522,
+    "action": "Ctrl+R key down"
+  },
+  {
+    "frame": 527,
+    "action": "Ctrl+R trigger"
+  },
+  {
+    "frame": 528,
+    "action": "Redaction advancing matte sweep"
+  },
+  {
+    "frame": 572,
+    "action": "Masked 3 items receipt banner"
+  },
+  {
+    "frame": 674,
+    "action": "Transform palette peek"
+  },
+  {
+    "frame": 756,
+    "action": "Switch to Images gallery"
+  },
+  {
+    "frame": 852,
+    "action": "Resolution cut into Annotate Modal"
+  },
+  {
+    "frame": 884,
+    "action": "Draw annotation arrow"
+  },
+  {
+    "frame": 924,
+    "action": "Draw rectangle & steps 1-2"
+  },
+  {
+    "frame": 970,
+    "action": "Pixelate staging token & step 3"
+  },
+  {
+    "frame": 1056,
+    "action": "Open local OCR readout"
+  },
+  {
+    "frame": 1108,
+    "action": "OCR match highlight"
+  },
+  {
+    "frame": 1212,
+    "action": "Switch to Scratchpad"
+  },
+  {
+    "frame": 1314,
+    "action": "Switch to MCP tab (Docked)"
+  },
+  {
+    "frame": 1434,
+    "action": "Scroll MCP to Setup & Audit log"
+  },
+  {
+    "frame": 1542,
+    "action": "Transition MCP to Clips theme switch"
+  },
+  {
+    "frame": 1618,
+    "action": "Ctrl+Shift+T theme toggle"
+  },
+  {
+    "frame": 1624,
+    "action": "Dark slate to Crisp paper sweep"
+  },
+  {
+    "frame": 1764,
+    "action": "Return to Deep Pine Slate"
+  },
+  {
+    "frame": 1872,
+    "action": "Tote signature lockup lands"
+  }
+]
