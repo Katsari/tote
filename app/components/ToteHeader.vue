@@ -34,9 +34,23 @@ const navTabsUi = {
     <div data-tauri-drag-region class="flex min-w-0 items-center gap-3">
       <span
         data-tauri-drag-region
-        class="text-sm font-semibold tracking-[-0.01em] text-balance text-[var(--tote-text)]"
+        title="Tote"
+        aria-label="Tote"
+        class="inline-flex shrink-0 items-center justify-center"
       >
-        Tote
+        <svg
+          viewBox="0 0 100 100"
+          width="20"
+          height="20"
+          fill="none"
+          aria-hidden="true"
+          class="pointer-events-none shrink-0"
+        >
+          <rect x="16" y="18" width="68" height="18" rx="9" fill="var(--tote-text)" />
+          <rect x="16" y="42" width="18" height="18" rx="9" fill="var(--tote-text)" opacity="0.3" />
+          <rect x="41" y="42" width="18" height="40" rx="9" fill="var(--tote-text)" />
+          <rect x="66" y="42" width="18" height="18" rx="9" fill="var(--tote-accent)" />
+        </svg>
       </span>
       <UTabs
         v-model="activeTab"
