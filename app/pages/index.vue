@@ -16,6 +16,11 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return Boolean(target.closest('.cm-editor, .cm-content, [contenteditable="true"]'))
 }
 
+function handleGlobalContextMenu(event: MouseEvent) {
+  if (isEditableTarget(event.target)) return
+  event.preventDefault()
+}
+
 function handleGlobalKeydown(event: KeyboardEvent) {
   if (event.key !== '?' || event.ctrlKey || event.metaKey || event.altKey) return
   if (isEditableTarget(event.target)) {
@@ -177,6 +182,7 @@ defineShortcuts({
     class="flex h-screen flex-col overflow-hidden bg-[var(--tote-bg)] text-[var(--tote-text)]"
     :class="{ 'tote-reveal': revealing }"
     @animationend="revealing = false"
+    @contextmenu="handleGlobalContextMenu"
   >
     <ToteHeader />
 

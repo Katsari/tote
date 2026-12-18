@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { ContextMenuItem } from '@nuxt/ui'
 import type { Clip } from '~/types/tote'
 import { resolveImageSrc } from '~/composables/useToteBridge'
 import { clipTypeLabel, formatExpiryRemaining, formatRelativeAge } from '~/utils/format'
@@ -15,7 +14,6 @@ const props = defineProps<{
   bundleActive: boolean
   bundlePos: number
   nowMs: number
-  contextMenuItems: ContextMenuItem[][]
 }>()
 
 const emit = defineEmits<{
@@ -23,6 +21,7 @@ const emit = defineEmits<{
   openPreview: [clip: Clip]
   toggleBundle: [clip: Clip]
   quickCopy: [clip: Clip]
+  contextmenu: [clip: Clip, event: MouseEvent]
 }>()
 
 const imageSrc = computed(() =>
@@ -36,22 +35,22 @@ watch(imageSrc, () => {
 </script>
 
 <template>
-  <UContextMenu :items="props.contextMenuItems">
-    <div
-      :id="`tote-clip-${props.clip.id}`"
-      role="option"
-      :aria-selected="props.selected"
-      class="group absolute left-0 top-0 flex h-9 w-full cursor-pointer select-none items-center gap-2.5 overflow-hidden border-b border-[var(--tote-border)] px-3 text-[13px] transition-colors duration-100"
-      :class="[
-        props.selected
-          ? 'bg-[var(--tote-surface-selected)] text-[var(--tote-text)]'
-          : 'bg-transparent text-[var(--tote-text)] hover:bg-[var(--tote-surface-hover)]',
-        props.pulsed ? 'tote-row-pulse' : '',
-      ]"
-      :style="{ transform: `translateY(${props.start}px)` }"
-      @click="emit('select', props.clip)"
-      @dblclick="emit('openPreview', props.clip)"
-    >
+  <div
+    :id="`tote-clip-${props.clip.id}`"
+    role="option"
+    :aria-selected="props.selected"
+    class="group absolute left-0 top-0 flex h-9 w-full cursor-pointer select-none items-center gap-2.5 overflow-hidden border-b border-[var(--tote-border)] px-3 text-[13px] transition-colors duration-100"
+    :class="[
+      props.selected
+        ? 'bg-[var(--tote-surface-selected)] text-[var(--tote-text)]'
+        : 'bg-transparent text-[var(--tote-text)] hover:bg-[var(--tote-surface-hover)]',
+      props.pulsed ? 'tote-row-pulse' : '',
+    ]"
+    :style="{ transform: `translateY(${props.start}px)` }"
+    @click="emit('select', props.clip)"
+    @dblclick="emit('openPreview', props.clip)"
+    @contextmenu.prevent.stop="emit('contextmenu', props.clip, $event)"
+  >
       <!-- 1-9 instant-paste slot hint (or bundle selection toggle when active) -->
       <button
         v-if="props.bundleActive"
@@ -176,6 +175,5 @@ watch(imageSrc, () => {
           </button>
         </span>
       </span>
-    </div>
-  </UContextMenu>
+  </div>
 </template>

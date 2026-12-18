@@ -1,13 +1,11 @@
 <script setup lang="ts">
-import type { ContextMenuItem, DropdownMenuItem, TabsItem } from '@nuxt/ui'
+import type { TabsItem } from '@nuxt/ui'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import type { Clip, ClipQuickFilter } from '~/types/tote'
 import {
-  DEFAULT_COLLECTIONS,
   buildCollectionTree,
   formatCollectionBreadcrumb,
-  formatCollectionMenuLabel,
 } from '~/utils/collections'
 import { splitShortcutKeys } from '~/utils/format'
 
@@ -40,30 +38,14 @@ const quickFilter = computed<ClipQuickFilter>({
   },
 })
 
-const collectionMenuItems = computed<DropdownMenuItem[][]>(() => {
-  const base: DropdownMenuItem[] = [
-    {
-      label: 'All collections',
-      icon: !store.selectedCollection.value ? 'i-lucide-check' : 'i-lucide-folder',
-      onSelect: () => {
-        store.selectedCollection.value = null
-        void store.refreshClips()
-      },
-    },
-  ]
-  const tree = buildCollectionTree(store.collections.value)
-  const dynamic: DropdownMenuItem[] = tree.map(node => ({
-    label: formatCollectionMenuLabel(node),
-    icon: store.selectedCollection.value === node.path
-      ? 'i-lucide-check'
-      : (node.depth > 0 ? 'i-lucide-folder-open' : 'i-lucide-folder'),
-    onSelect: () => {
-      store.selectedCollection.value = node.path
-      void store.refreshClips()
-    },
-  }))
-  return dynamic.length > 0 ? [base, dynamic] : [base]
-})
+const collectionsMenuOpen = ref(false)
+const collectionTree = computed(() => buildCollectionTree(store.collections.value))
+
+function selectCollectionFilter(path: string | null) {
+  store.selectedCollection.value = path
+  collectionsMenuOpen.value = false
+  void store.refreshClips()
+}
 
 const activeCollectionLabel = computed(() =>
   store.selectedCollection.value ? formatCollectionBreadcrumb(store.selectedCollection.value) : 'Collections',
@@ -252,104 +234,15 @@ function handleRowQuickCopy(clip: Clip) {
   void store.pasteClip(clip, { copyOnly: true })
 }
 
-function getContextMenuItems(clip: Clip): ContextMenuItem[][] {
-  const collectionNodes = buildCollectionTree([...DEFAULT_COLLECTIONS, ...store.collections.value])
-  const inBundle = bundlePosition(clip.id) > 0
-  return [
-    [
-      {
-        label: 'Paste',
-        icon: 'i-lucide-clipboard-paste',
-        kbds: ['enter'],
-        onSelect: () => void store.pasteClip(clip),
-      },
-      {
-        label: 'Paste as plain text',
-        icon: 'i-lucide-remove-formatting',
-        kbds: ['shift', 'enter'],
-        onSelect: () => void store.pasteClip(clip, { plainText: true, shiftPaste: true }),
-      },
-      {
-        label: 'Copy only',
-        icon: 'i-lucide-copy',
-        onSelect: () => void store.pasteClip(clip, { copyOnly: true }),
-      },
-    ],
-    [
-      {
-        label: store.previewOpen.value ? 'Hide preview' : 'Show preview',
-        icon: 'i-lucide-panel-right',
-        kbds: ['ctrl', 'space'],
-        onSelect: () => {
-          store.selectedClipId.value = clip.id
-          store.previewOpen.value = !store.previewOpen.value
-        },
-      },
-      {
-        label: 'Transform...',
-        icon: 'i-lucide-wand-sparkles',
-        kbds: ['meta', 'K'],
-        disabled: clip.kind === 'image',
-        onSelect: () => {
-          if (clip.kind === 'image') return
-          store.selectedClipId.value = clip.id
-          store.paletteOpen.value = true
-        },
-      },
-      {
-        label: 'Redact and copy',
-        icon: 'i-lucide-shield-check',
-        kbds: ['meta', 'R'],
-        onSelect: () => void store.applyTransform(clip, 'redact-secrets', 'copy'),
-      },
-    ],
-    [
-      {
-        label: clip.pinned ? 'Unpin' : 'Pin',
-        icon: clip.pinned ? 'i-lucide-pin-off' : 'i-lucide-pin',
-        kbds: ['meta', 'P'],
-        onSelect: () => void store.togglePin(clip),
-      },
-      {
-        label: inBundle ? 'Remove from bundle' : 'Add to bundle',
-        icon: 'i-lucide-layers',
-        kbds: ['meta', 'B'],
-        onSelect: () => store.toggleBundleClip(clip),
-      },
-      {
-        label: clip.mcpShared ? 'Stop sharing with agents' : 'Share with agents',
-        icon: 'i-lucide-plug',
-        onSelect: () => void store.toggleMcpShared(clip),
-      },
-      {
-        label: 'Collection',
-        icon: 'i-lucide-folder',
-        children: [
-          ...collectionNodes.map(node => ({
-            label: formatCollectionMenuLabel(node),
-            icon: clip.collection === node.path ? 'i-lucide-check' : undefined,
-            onSelect: () => void store.setCollection(clip, node.path),
-          })),
-          {
-            label: 'New collection or sub-collection...',
-            icon: 'i-lucide-folder-plus',
-            onSelect: () => store.openCollectionPicker(clip),
-          },
-          ...(clip.collection
-            ? [{ label: 'Clear collection', icon: 'i-lucide-x', onSelect: () => void store.setCollection(clip, null) }]
-            : []),
-        ],
-      },
-    ],
-    [
-      {
-        label: 'Delete',
-        icon: 'i-lucide-trash-2',
-        color: 'error',
-        onSelect: () => void store.deleteClip(clip),
-      },
-    ],
-  ]
+const contextMenu = ref<{ clip: Clip, x: number, y: number } | null>(null)
+
+function openRowContextMenu(clip: Clip, event: MouseEvent) {
+  store.selectedClipId.value = clip.id
+  contextMenu.value = { clip, x: event.clientX, y: event.clientY }
+}
+
+function closeRowContextMenu() {
+  contextMenu.value = null
 }
 </script>
 
@@ -403,17 +296,71 @@ function getContextMenuItems(clip: Clip): ContextMenuItem[][] {
         />
 
         <div class="flex shrink-0 items-center gap-1.5">
-          <UDropdownMenu :items="collectionMenuItems">
+          <UPopover
+            v-model:open="collectionsMenuOpen"
+            mode="hover"
+            :open-delay="60"
+            :close-delay="140"
+            :content="{ align: 'end', sideOffset: 6 }"
+            :ui="{ content: 'min-w-[200px] max-w-[280px] p-1' }"
+          >
             <UButton
               size="xs"
               color="neutral"
               :variant="store.selectedCollection.value ? 'soft' : 'ghost'"
               icon="i-lucide-folder"
               trailing-icon="i-lucide-chevron-down"
+              @click="collectionsMenuOpen = !collectionsMenuOpen"
             >
               <span class="max-w-[150px] truncate">{{ activeCollectionLabel }}</span>
             </UButton>
-          </UDropdownMenu>
+
+            <template #content>
+              <div class="max-h-64 space-y-0.5 overflow-y-auto">
+                <button
+                  type="button"
+                  class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--ui-bg-elevated)]"
+                  :class="!store.selectedCollection.value
+                    ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent)]'
+                    : 'text-[var(--tote-text)]'"
+                  @click="selectCollectionFilter(null)"
+                >
+                  <span class="flex items-center gap-1.5">
+                    <UIcon name="i-lucide-folder" class="size-3.5 shrink-0 opacity-75" />
+                    <span>All collections</span>
+                  </span>
+                  <UIcon v-if="!store.selectedCollection.value" name="i-lucide-check" class="size-3.5 shrink-0" />
+                </button>
+
+                <div v-if="collectionTree.length > 0" class="my-1 border-t border-[var(--tote-border)]" />
+
+                <button
+                  v-for="node in collectionTree"
+                  :key="node.path"
+                  type="button"
+                  class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--ui-bg-elevated)]"
+                  :class="store.selectedCollection.value === node.path
+                    ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent)]'
+                    : 'text-[var(--tote-text)]'"
+                  :style="{ paddingLeft: `${8 + node.depth * 14}px` }"
+                  @click="selectCollectionFilter(node.path)"
+                >
+                  <span class="flex min-w-0 items-center gap-1.5 truncate">
+                    <UIcon
+                      :name="node.depth > 0 ? 'i-lucide-corner-down-right' : 'i-lucide-folder'"
+                      class="size-3.5 shrink-0 opacity-75"
+                    />
+                    <span class="truncate">{{ node.name }}</span>
+                  </span>
+                  <UIcon
+                    v-if="store.selectedCollection.value === node.path"
+                    name="i-lucide-check"
+                    class="size-3.5 shrink-0"
+                  />
+                </button>
+              </div>
+            </template>
+          </UPopover>
 
           <UTooltip :text="store.previewOpen.value ? 'Hide preview (Ctrl+Space)' : 'Show preview (Ctrl+Space)'">
             <UButton
@@ -556,11 +503,11 @@ function getContextMenuItems(clip: Clip): ContextMenuItem[][] {
               :bundle-active="store.bundleClipIds.value.length > 0"
               :bundle-pos="bundlePosition(store.clips.value[vRow.index]!.id)"
               :now-ms="nowMs"
-              :context-menu-items="getContextMenuItems(store.clips.value[vRow.index]!)"
               @select="handleRowSelect"
               @open-preview="c => { store.selectedClipId.value = c.id; store.previewOpen.value = true }"
               @toggle-bundle="c => store.toggleBundleClip(c)"
               @quick-copy="handleRowQuickCopy"
+              @contextmenu="openRowContextMenu"
             />
           </template>
         </div>
@@ -614,5 +561,25 @@ function getContextMenuItems(clip: Clip): ContextMenuItem[][] {
         </button>
       </UTooltip>
     </footer>
+
+    <ClipContextMenu
+      :clip="contextMenu?.clip ?? null"
+      :x="contextMenu?.x ?? 0"
+      :y="contextMenu?.y ?? 0"
+      :preview-open="store.previewOpen.value"
+      :in-bundle="contextMenu ? bundlePosition(contextMenu.clip.id) > 0 : false"
+      @close="closeRowContextMenu"
+      @paste="c => void store.pasteClip(c)"
+      @paste-plain="c => void store.pasteClip(c, { plainText: true, shiftPaste: true })"
+      @copy-only="c => void store.pasteClip(c, { copyOnly: true })"
+      @toggle-preview="c => { store.selectedClipId.value = c.id; store.previewOpen.value = !store.previewOpen.value }"
+      @transform="c => { store.selectedClipId.value = c.id; store.paletteOpen.value = true }"
+      @redact-and-copy="c => void store.applyTransform(c, 'redact-secrets', 'copy')"
+      @toggle-pin="c => void store.togglePin(c)"
+      @toggle-bundle="c => store.toggleBundleClip(c)"
+      @toggle-mcp="c => void store.toggleMcpShared(c)"
+      @pick-collection="c => store.openCollectionPicker(c)"
+      @delete="c => void store.deleteClip(c)"
+    />
   </section>
 </template>
