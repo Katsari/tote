@@ -140,6 +140,7 @@ pub fn run() {
             commands::search_clips,
             commands::get_clip,
             commands::paste_clip,
+            commands::copy_text,
             commands::delete_clip,
             commands::restore_clip,
             commands::toggle_pin,

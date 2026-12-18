@@ -157,6 +157,49 @@ describe('deterministic developer transforms', () => {
     )
   })
 
+  it('preserves plain text and Markdown with angle-bracket placeholders intact', async () => {
+    const sample = [
+      '# Deploy n-bis',
+      'Actualizar odoo-gnr-addons en Odoo.sh',
+      '',
+      '## Sintaxis general',
+      './update-submodule.sh <repo-path> [submodule] [opciones]',
+      '',
+      '## Qué hace el script',
+      'Actualiza el submódulo con fetch, checkout <rama> y pull.',
+      'Menciona `<div>` dentro de código inline.',
+    ].join('\n')
+
+    const result = await htmlToMarkdown(sample)
+    expect(result).toBe(sample)
+    expect(result).toContain('<repo-path>')
+    expect(result).toContain('<rama>')
+    expect(result).toContain('[submodule] [opciones]')
+    expect(result).not.toContain('\\#')
+    expect(result).not.toContain('\\[')
+  })
+
+  it('converts rich HTML documents and lists cleanly while remaining idempotent on Markdown', async () => {
+    const html = '<!DOCTYPE html><h1>Release</h1><ul><li>First <a href="https://tote.dev">link</a></li><li>Second</li></ul>'
+    const md = await htmlToMarkdown(html)
+    expect(md).toContain('# Release')
+    expect(md).toContain('[link](https://tote.dev)')
+    // Running To Markdown a second time on the generated Markdown should not corrupt it.
+    expect(await htmlToMarkdown(md)).toBe(md)
+  })
+
+  it('runs all safe transforms on Markdown and plain text without corrupting or throwing', async () => {
+    const strictInputOnly = new Set(['json-pretty', 'json-minify', 'base64-decode', 'url-decode'])
+    const sample = '# Heading\n\nRun `./cmd <arg> [opt]` with https://example.com/?a=1&utm_source=test'
+
+    for (const spec of TRANSFORMS) {
+      if (strictInputOnly.has(spec.id)) continue
+      const out = await runTransform(spec.id, sample, 'MD')
+      expect(typeof out).toBe('string')
+      expect(out.length).toBeGreaterThan(0)
+    }
+  })
+
   it('strips formatting to plain text', () => {
     expect(toPlainText('# Hello\n<p><strong>Bold</strong> and [link](https://example.com)</p>')).toBe(
       'Hello\nBold and link',

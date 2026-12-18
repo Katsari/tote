@@ -149,6 +149,11 @@ pub fn paste_clip(
 }
 
 #[tauri::command]
+pub fn copy_text(state: State<'_, AppState>, text: String) -> ToteResult<()> {
+    state.paste_backend.copy_text(&text)
+}
+
+#[tauri::command]
 pub fn delete_clip(state: State<'_, AppState>, id: String) -> ToteResult<bool> {
     // Keep image files on disk so Undo can restore image clips cleanly.
     state.lock_db()?.delete_clip(&id)

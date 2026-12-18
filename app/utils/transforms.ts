@@ -401,12 +401,26 @@ type TurndownCtor = new (options?: TurndownService.Options) => TurndownService
 
 let turndownCtorPromise: Promise<TurndownCtor> | null = null
 
+const HTML_MARKUP_RE = /<!doctype\s+html\b|<\/?(?:a|abbr|address|article|aside|b|blockquote|body|br|caption|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|footer|h[1-6]|head|header|hr|html|i|img|ins|kbd|li|main|mark|nav|ol|p|pre|q|s|samp|section|small|span|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|u|ul|var)(?:\s[^>]*)?\/?>/i
+
+function containsHtmlMarkup(input: string): boolean {
+  // Ignore angle brackets inside fenced or inline Markdown code spans so
+  // Markdown docs mentioning HTML tags aren't flattened by Turndown.
+  const withoutCode = input
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/~~~[\s\S]*?~~~/g, '')
+    .replace(/`[^`\n]+`/g, '')
+  return HTML_MARKUP_RE.test(withoutCode)
+}
+
 export async function htmlToMarkdown(input: string): Promise<string> {
   const trimmed = input.trim()
   if (!trimmed) return ''
 
+  const hasHtml = containsHtmlMarkup(trimmed)
+
   // If input looks like TSV (spreadsheet cells), convert to a Markdown table.
-  if (!/<[a-z][\s\S]*>/i.test(trimmed) && trimmed.includes('\t')) {
+  if (!hasHtml && trimmed.includes('\t')) {
     const rows = trimmed.split(/\r?\n/).map(r => r.split('\t').map(c => c.trim()))
     if (rows.length >= 2 && rows[0] && rows[0].length >= 2) {
       const header = `| ${rows[0].join(' | ')} |`
@@ -414,6 +428,15 @@ export async function htmlToMarkdown(input: string): Promise<string> {
       const body = rows.slice(1).map(r => `| ${r.join(' | ')} |`).join('\n')
       return `${header}\n${sep}\n${body}`
     }
+  }
+
+  // Plain text or already-Markdown input must not be parsed as HTML by Turndown,
+  // which would collapse newlines, escape `#`/`[...]`, and strip `<placeholder>` tokens.
+  if (!hasHtml) {
+    return trimmed
+      .replace(/\r\n/g, '\n')
+      .replace(/[ \t]+$/gm, '')
+      .replace(/\n{3,}/g, '\n\n')
   }
 
   if (!turndownCtorPromise) {

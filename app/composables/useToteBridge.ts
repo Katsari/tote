@@ -87,6 +87,10 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
 }
 
 export async function writeSystemClipboard(text: string): Promise<void> {
+  if (isTauri()) {
+    await tauriInvoke<void>('copy_text', { text })
+    return
+  }
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     await navigator.clipboard.writeText(text)
     return
