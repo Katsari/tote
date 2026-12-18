@@ -3,6 +3,7 @@ const ScratchpadView = defineAsyncComponent(() => import('~/components/Scratchpa
 const McpView = defineAsyncComponent(() => import('~/components/McpView.vue'))
 const TransformPalette = defineAsyncComponent(() => import('~/components/TransformPalette.vue'))
 const SettingsModal = defineAsyncComponent(() => import('~/components/SettingsModal.vue'))
+const CollectionPickerModal = defineAsyncComponent(() => import('~/components/CollectionPickerModal.vue'))
 
 const store = useToteStore()
 const colorMode = useColorMode()
@@ -23,7 +24,7 @@ function handleGlobalKeydown(event: KeyboardEvent) {
       && event.target.value.length === 0
     if (!isEmptySearchInput) return
   }
-  if (store.settingsOpen.value || store.paletteOpen.value) return
+  if (store.settingsOpen.value || store.paletteOpen.value || store.collectionPickerClip.value !== null) return
   event.preventDefault()
   store.helpOpen.value = !store.helpOpen.value
 }
@@ -124,7 +125,7 @@ defineShortcuts({
   'meta_/': {
     usingInput: true,
     handler: () => {
-      if (store.settingsOpen.value || store.paletteOpen.value) return
+      if (store.settingsOpen.value || store.paletteOpen.value || store.collectionPickerClip.value !== null) return
       store.helpOpen.value = !store.helpOpen.value
     },
   },
@@ -137,6 +138,10 @@ defineShortcuts({
       }
       if (store.settingsOpen.value) {
         store.settingsOpen.value = false
+        return
+      }
+      if (store.collectionPickerClip.value !== null) {
+        store.collectionPickerClip.value = null
         return
       }
       if (store.paletteOpen.value) {
@@ -205,5 +210,6 @@ defineShortcuts({
 
     <TransformPalette v-if="store.paletteOpen.value" />
     <SettingsModal v-if="store.settingsOpen.value" />
+    <CollectionPickerModal v-if="store.collectionPickerClip.value !== null" />
   </main>
 </template>

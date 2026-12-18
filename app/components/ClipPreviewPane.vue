@@ -273,6 +273,7 @@ async function runTextCleanup() {
       @transform="id => clip && void store.applyTransform(clip, id, 'copy')"
       @cleanup="void runTextCleanup()"
       @toggle-edit="store.editingClip.value = !store.editingClip.value"
+      @pick-collection="store.openCollectionPicker(clip)"
       @toggle-pin="void store.togglePin(clip)"
       @toggle-mcp="void store.toggleMcpShared(clip)"
     />

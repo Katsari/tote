@@ -40,6 +40,11 @@ pub fn run() {
             let images_dir = data_dir.join(IMAGES_DIRNAME);
 
             let db_inner = Db::open(&db_path)?;
+            if let Ok(repaired) = db_inner.repair_image_paths(&images_dir) {
+                if repaired > 0 {
+                    tracing::info!(repaired, "Re-rooted legacy image paths to current images dir");
+                }
+            }
             let _ = db_inner.prune_expired(crate::db::now_ms());
             let saved_shortcut = db_inner
                 .get_setting(setting_keys::GLOBAL_SHORTCUT)

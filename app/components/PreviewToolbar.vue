@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Clip, TransformId } from '~/types/tote'
+import { formatCollectionBreadcrumb } from '~/utils/collections'
 import { clipTypeLabel, formatBytes, formatRelativeAge, lineCount } from '~/utils/format'
 import { looksWrappedTerminalText } from '~/utils/transforms'
 
@@ -17,6 +18,7 @@ const emit = defineEmits<{
   transform: [id: TransformId]
   cleanup: []
   toggleEdit: []
+  pickCollection: []
   togglePin: []
   toggleMcp: []
 }>()
@@ -131,6 +133,16 @@ const isWrappedTerminalClip = computed(() =>
           :aria-pressed="props.editing"
           :aria-label="props.editing ? 'Exit edit mode (Ctrl+E)' : 'Edit clip inline (Ctrl+E)'"
           @click="emit('toggleEdit')"
+        />
+      </UTooltip>
+      <UTooltip :text="props.clip.collection ? `Collection: ${formatCollectionBreadcrumb(props.clip.collection)}` : 'Set collection'">
+        <UButton
+          size="xs"
+          :color="props.clip.collection ? 'primary' : 'neutral'"
+          :variant="props.clip.collection ? 'soft' : 'ghost'"
+          icon="i-lucide-folder"
+          :aria-label="props.clip.collection ? `Collection: ${formatCollectionBreadcrumb(props.clip.collection)}` : 'Set collection'"
+          @click="emit('pickCollection')"
         />
       </UTooltip>
       <UTooltip :text="props.clip.pinned ? 'Unpin clip (Ctrl+P)' : 'Pin clip (Ctrl+P)'">

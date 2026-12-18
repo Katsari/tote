@@ -1,5 +1,5 @@
 import { createSharedComposable } from '@vueuse/core'
-import type { HealthStatus, ToteTab } from '~/types/tote'
+import type { Clip, HealthStatus, ToteTab } from '~/types/tote'
 import { logClientEvent } from '~/utils/logger'
 import { preloadImageResolver, useToteBridge } from '~/composables/useToteBridge'
 import { useToteClips } from '~/composables/useToteClips'
@@ -15,6 +15,7 @@ export const useToteStore = createSharedComposable(() => {
   const health = ref<HealthStatus | null>(null)
   const previewOpen = ref(false)
   const paletteOpen = ref(false)
+  const collectionPickerClip = ref<Clip | null>(null)
   const editingClip = ref(false)
   const revealTick = ref(0)
   const liveAnnouncement = ref('')
@@ -156,6 +157,10 @@ export const useToteStore = createSharedComposable(() => {
     health,
     previewOpen,
     paletteOpen,
+    collectionPickerClip,
+    openCollectionPicker: (clip: Clip) => {
+      collectionPickerClip.value = clip
+    },
     editingClip,
     revealTick,
     liveAnnouncement,

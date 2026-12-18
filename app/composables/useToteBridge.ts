@@ -12,6 +12,7 @@ import type {
   Scratchpad,
 } from '~/types/tote'
 import { DEFAULT_APP_SETTINGS } from '~/utils/aiConfig'
+import { matchesCollectionFilter, normalizeCollectionPath } from '~/utils/collections'
 import {
   createSeedClips,
   createSeedMcpAuditLog,
@@ -54,7 +55,7 @@ function applyMockFilter(clips: Clip[], filter?: ClipFilter): Clip[] {
       if (c.expiresAt != null && c.expiresAt <= now && !c.pinned) return false
       if (filter?.kind && c.kind !== filter.kind) return false
       if (filter?.pinned != null && c.pinned !== filter.pinned) return false
-      if (filter?.collection && c.collection !== filter.collection) return false
+      if (filter?.collection && !matchesCollectionFilter(c.collection, filter.collection)) return false
       if (filter?.mcpShared != null && c.mcpShared !== filter.mcpShared) return false
       if (filter?.sourceApp && c.sourceApp !== filter.sourceApp) return false
       return true
@@ -215,7 +216,7 @@ export function useToteBridge() {
     const { clips } = ensureMocks()
     const clip = clips.find(c => c.id === id)
     if (!clip) throw new Error('Clip not found')
-    clip.collection = collection?.trim() || null
+    clip.collection = normalizeCollectionPath(collection)
     clip.updatedAt = Date.now()
     return { ...clip }
   }

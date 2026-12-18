@@ -331,7 +331,11 @@ export async function runAiAction(
 
     const durationMs = elapsedMs(startedAt)
     const metadata = (aiLog.getMetadata() ?? {}) as unknown as Record<string, unknown>
-    const estimatedCost = aiLog.getEstimatedCost() ?? null
+    const providerMeta = response.providerMetadata as Record<string, Record<string, unknown>> | undefined
+    const providerCostUsd = typeof (providerMeta?.openrouter?.usage as Record<string, unknown> | undefined)?.cost === 'number'
+      ? (providerMeta?.openrouter?.usage as { cost: number }).cost
+      : (typeof metadata.costUsd === 'number' ? metadata.costUsd : null)
+    const estimatedCost = providerCostUsd ?? aiLog.getEstimatedCost() ?? null
 
     logClientEvent('ai.action', {
       ai: {
@@ -340,7 +344,8 @@ export async function runAiAction(
         provider,
         model: modelName,
         redactedCount,
-        estimatedCost,
+        ...(providerCostUsd !== null ? { costUsd: providerCostUsd } : {}),
+        ...(estimatedCost !== null ? { estimatedCost } : {}),
         metadata,
       },
       durationMs,

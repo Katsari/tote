@@ -3,6 +3,12 @@ import type { ContextMenuItem, DropdownMenuItem, TabsItem } from '@nuxt/ui'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import type { Clip, ClipQuickFilter } from '~/types/tote'
+import {
+  DEFAULT_COLLECTIONS,
+  buildCollectionTree,
+  formatCollectionBreadcrumb,
+  formatCollectionMenuLabel,
+} from '~/utils/collections'
 import { splitShortcutKeys } from '~/utils/format'
 
 const ClipPreviewPane = defineAsyncComponent(() => import('~/components/ClipPreviewPane.vue'))
@@ -45,16 +51,23 @@ const collectionMenuItems = computed<DropdownMenuItem[][]>(() => {
       },
     },
   ]
-  const dynamic: DropdownMenuItem[] = store.collections.value.map(col => ({
-    label: col,
-    icon: store.selectedCollection.value === col ? 'i-lucide-check' : 'i-lucide-folder',
+  const tree = buildCollectionTree(store.collections.value)
+  const dynamic: DropdownMenuItem[] = tree.map(node => ({
+    label: formatCollectionMenuLabel(node),
+    icon: store.selectedCollection.value === node.path
+      ? 'i-lucide-check'
+      : (node.depth > 0 ? 'i-lucide-folder-open' : 'i-lucide-folder'),
     onSelect: () => {
-      store.selectedCollection.value = col
+      store.selectedCollection.value = node.path
       void store.refreshClips()
     },
   }))
   return dynamic.length > 0 ? [base, dynamic] : [base]
 })
+
+const activeCollectionLabel = computed(() =>
+  store.selectedCollection.value ? formatCollectionBreadcrumb(store.selectedCollection.value) : 'Collections',
+)
 
 const debouncedSearch = useDebounceFn(() => {
   void store.refreshClips()
@@ -122,7 +135,13 @@ function isInteractiveControl(target: EventTarget | null): boolean {
 }
 
 function handleKeydown(event: KeyboardEvent) {
-  if (store.activeTab.value !== 'clips' || store.paletteOpen.value || store.settingsOpen.value || store.helpOpen.value) return
+  if (
+    store.activeTab.value !== 'clips'
+    || store.paletteOpen.value
+    || store.settingsOpen.value
+    || store.helpOpen.value
+    || store.collectionPickerClip.value !== null
+  ) return
 
   const key = event.key
   const inInput = isTypingInInput(event.target)
@@ -234,7 +253,7 @@ function handleRowQuickCopy(clip: Clip) {
 }
 
 function getContextMenuItems(clip: Clip): ContextMenuItem[][] {
-  const presets = Array.from(new Set(['Work', 'SQL', 'Commands', 'Prompts', ...store.collections.value]))
+  const collectionNodes = buildCollectionTree([...DEFAULT_COLLECTIONS, ...store.collections.value])
   const inBundle = bundlePosition(clip.id) > 0
   return [
     [
@@ -306,11 +325,16 @@ function getContextMenuItems(clip: Clip): ContextMenuItem[][] {
         label: 'Collection',
         icon: 'i-lucide-folder',
         children: [
-          ...presets.map(name => ({
-            label: name,
-            icon: clip.collection === name ? 'i-lucide-check' : undefined,
-            onSelect: () => void store.setCollection(clip, name),
+          ...collectionNodes.map(node => ({
+            label: formatCollectionMenuLabel(node),
+            icon: clip.collection === node.path ? 'i-lucide-check' : undefined,
+            onSelect: () => void store.setCollection(clip, node.path),
           })),
+          {
+            label: 'New collection or sub-collection...',
+            icon: 'i-lucide-folder-plus',
+            onSelect: () => store.openCollectionPicker(clip),
+          },
           ...(clip.collection
             ? [{ label: 'Clear collection', icon: 'i-lucide-x', onSelect: () => void store.setCollection(clip, null) }]
             : []),
@@ -387,7 +411,7 @@ function getContextMenuItems(clip: Clip): ContextMenuItem[][] {
               icon="i-lucide-folder"
               trailing-icon="i-lucide-chevron-down"
             >
-              <span class="max-w-[120px] truncate">{{ store.selectedCollection.value || 'Collections' }}</span>
+              <span class="max-w-[150px] truncate">{{ activeCollectionLabel }}</span>
             </UButton>
           </UDropdownMenu>
 

@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use rusqlite::{OptionalExtension, Row, params, types::Value};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -375,7 +377,7 @@ impl Db {
     }
 
     pub fn set_collection(&self, id: &str, collection: Option<&str>) -> ToteResult<Clip> {
-        let normalized = collection.map(str::trim).filter(|s| !s.is_empty());
+        let normalized = collection.and_then(normalize_collection_path);
         let affected = self.conn.execute(
             "UPDATE clips SET collection = ?1, updated_at = ?2 WHERE id = ?3",
             params![normalized, now_ms(), id],
@@ -384,6 +386,39 @@ impl Db {
             return Err(ToteError::NotFound(format!("clip {id}")));
         }
         self.fetch_clip_or_not_found(id)
+    }
+
+    /// Re-roots any image_path pointing outside `images_dir` when the matching
+    /// filename exists inside `images_dir` (e.g. after moving data directories).
+    pub fn repair_image_paths(&self, images_dir: &Path) -> ToteResult<usize> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, image_path FROM clips WHERE image_path IS NOT NULL AND image_path != ''",
+        )?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        let mut updated = 0usize;
+        for (id, old_path) in rows {
+            let p = Path::new(&old_path);
+            if p.starts_with(images_dir) {
+                continue;
+            }
+            let Some(file_name) = p.file_name() else {
+                continue;
+            };
+            let candidate = images_dir.join(file_name);
+            if candidate.is_file() {
+                let next_path = candidate.to_string_lossy().into_owned();
+                self.conn.execute(
+                    "UPDATE clips SET image_path = ?1 WHERE id = ?2",
+                    params![next_path, id],
+                )?;
+                updated += 1;
+            }
+        }
+        Ok(updated)
     }
 
     pub fn toggle_mcp_shared(&self, id: &str) -> ToteResult<Clip> {
@@ -554,9 +589,15 @@ fn append_filter_clauses(sql: &mut String, values: &mut Vec<Value>, filter: &Cli
         sql.push_str(&format!(" AND c.pinned = ?{}", values.len()));
     }
     if let Some(ref collection) = filter.collection {
-        if !collection.trim().is_empty() {
-            values.push(Value::Text(collection.trim().to_string()));
-            sql.push_str(&format!(" AND c.collection = ?{}", values.len()));
+        if let Some(normalized) = normalize_collection_path(collection) {
+            let prefix = format!("{}/%", escape_like_prefix(&normalized));
+            values.push(Value::Text(normalized));
+            let exact_idx = values.len();
+            values.push(Value::Text(prefix));
+            let prefix_idx = values.len();
+            sql.push_str(&format!(
+                " AND (c.collection = ?{exact_idx} OR c.collection LIKE ?{prefix_idx} ESCAPE '\\')"
+            ));
         }
     }
     if let Some(mcp_shared) = filter.mcp_shared {
@@ -569,6 +610,26 @@ fn append_filter_clauses(sql: &mut String, values: &mut Vec<Value>, filter: &Cli
             sql.push_str(&format!(" AND c.source_app = ?{}", values.len()));
         }
     }
+}
+
+pub fn normalize_collection_path(raw: &str) -> Option<String> {
+    let parts: Vec<&str> = raw
+        .split('/')
+        .map(str::trim)
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("/"))
+    }
+}
+
+fn escape_like_prefix(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }
 
 fn append_pagination(
@@ -966,5 +1027,107 @@ mod tests {
         assert!(db.get_clip(&old_img_clip.id).unwrap().is_none());
         assert!(db.get_clip(&pinned_img_clip.id).unwrap().is_some());
         assert!(db.get_clip(&new_img_clip.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn normalizes_and_filters_sub_collections_hierarchically() {
+        let db = Db::open_in_memory().unwrap();
+        let t = 50_000;
+        let root_clip = db
+            .upsert_clip_at(NewClip::from_text("root work".into(), None, t), t)
+            .unwrap();
+        let sub_clip = db
+            .upsert_clip_at(NewClip::from_text("client query".into(), None, t + 1), t + 1)
+            .unwrap();
+        let deep_clip = db
+            .upsert_clip_at(NewClip::from_text("deep sql".into(), None, t + 2), t + 2)
+            .unwrap();
+        let sibling_prefix = db
+            .upsert_clip_at(NewClip::from_text("unrelated workflow".into(), None, t + 3), t + 3)
+            .unwrap();
+
+        let root_clip = db.set_collection(&root_clip.id, Some("  Work  ")).unwrap();
+        let sub_clip = db
+            .set_collection(&sub_clip.id, Some(" Work / Client A / "))
+            .unwrap();
+        let deep_clip = db
+            .set_collection(&deep_clip.id, Some("Work//Client A/SQL"))
+            .unwrap();
+        db.set_collection(&sibling_prefix.id, Some("Workflow")).unwrap();
+
+        assert_eq!(root_clip.collection.as_deref(), Some("Work"));
+        assert_eq!(sub_clip.collection.as_deref(), Some("Work/Client A"));
+        assert_eq!(deep_clip.collection.as_deref(), Some("Work/Client A/SQL"));
+
+        let in_work = db
+            .list_clips_at(
+                &ClipFilter {
+                    collection: Some("Work".into()),
+                    ..Default::default()
+                },
+                t + 10,
+            )
+            .unwrap();
+        assert_eq!(in_work.len(), 3);
+        assert!(!in_work.iter().any(|c| c.id == sibling_prefix.id));
+
+        let in_client = db
+            .list_clips_at(
+                &ClipFilter {
+                    collection: Some("Work/Client A".into()),
+                    ..Default::default()
+                },
+                t + 10,
+            )
+            .unwrap();
+        assert_eq!(in_client.len(), 2);
+
+        let in_sql = db
+            .list_clips_at(
+                &ClipFilter {
+                    collection: Some("Work/Client A/SQL".into()),
+                    ..Default::default()
+                },
+                t + 10,
+            )
+            .unwrap();
+        assert_eq!(in_sql.len(), 1);
+        assert_eq!(in_sql[0].id, deep_clip.id);
+    }
+
+    #[test]
+    fn repairs_image_paths_outside_current_images_dir() {
+        let db = Db::open_in_memory().unwrap();
+        let tmp_dir = std::env::temp_dir().join(format!("tote-img-repair-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let file_path = tmp_dir.join("sample.png");
+        std::fs::write(&file_path, b"png").unwrap();
+
+        let mut clip = NewClip::from_text("Image 10x10".into(), None, 100);
+        clip.kind = ClipKind::Image;
+        clip.image_path = Some("/old/location/images/sample.png".into());
+        let saved = db.upsert_clip_at(clip, 100).unwrap();
+
+        let mut missing = NewClip::from_text("Image 20x20".into(), None, 101);
+        missing.kind = ClipKind::Image;
+        missing.image_path = Some("/old/location/images/missing.png".into());
+        let saved_missing = db.upsert_clip_at(missing, 101).unwrap();
+
+        let repaired = db.repair_image_paths(&tmp_dir).unwrap();
+        assert_eq!(repaired, 1);
+        assert_eq!(
+            db.get_clip(&saved.id).unwrap().unwrap().image_path.as_deref(),
+            Some(file_path.to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            db.get_clip(&saved_missing.id)
+                .unwrap()
+                .unwrap()
+                .image_path
+                .as_deref(),
+            Some("/old/location/images/missing.png")
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }
