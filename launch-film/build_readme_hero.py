@@ -146,29 +146,65 @@ def build_video_poster() -> None:
     scrim = Image.new('RGBA', (pw, ph), (14, 15, 18, 76))
     bg.alpha_composite(scrim)
 
-    # Centered translucent glass play button (clean circle + white play triangle)
-    btn_r = 46
-    cx, cy = pw // 2, ph // 2
-    btn = Image.new('RGBA', (pw, ph), (0, 0, 0, 0))
-    bd = ImageDraw.Draw(btn)
-    bd.ellipse([cx - btn_r, cy - btn_r, cx + btn_r, cy + btn_r], fill=(17, 18, 20, 224), outline=(169, 133, 230, 235), width=3)
-    tri = [(cx - 12, cy - 18), (cx - 12, cy + 18), (cx + 20, cy)]
-    bd.polygon(tri, fill=(240, 241, 242, 255))
-    bg.alpha_composite(btn)
+    # Centered translucent play button + pill rendered at 4x supersampling for crisp edges
+    ov_ss = 4
+    ov = Image.new('RGBA', (pw * ov_ss, ph * ov_ss), (0, 0, 0, 0))
+    od = ImageDraw.Draw(ov)
 
-    # Clean 2x-supersampled caption pill underneath play button
-    f_lbl = ImageFont.truetype(str(FONT_MED), 19)
-    label = 'Watch the launch film (40s)'
-    lb = ImageDraw.Draw(bg).textbbox((0, 0), label, font=f_lbl)
+    btn_r = 46 * ov_ss
+    cx, cy = (pw // 2) * ov_ss, (ph // 2 - 14) * ov_ss
+
+    # Soft dark drop shadow behind play circle
+    shadow = Image.new('RGBA', (pw * ov_ss, ph * ov_ss), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow)
+    sd.ellipse(
+        [cx - btn_r - 2 * ov_ss, cy - btn_r + 6 * ov_ss, cx + btn_r + 2 * ov_ss, cy + btn_r + 10 * ov_ss],
+        fill=(0, 0, 0, 140),
+    )
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=14 * ov_ss))
+    ov.alpha_composite(shadow)
+
+    # Crisp dark circle with clean Catppuccin Mauve ring
+    od.ellipse(
+        [cx - btn_r, cy - btn_r, cx + btn_r, cy + btn_r],
+        fill=(17, 18, 20, 232),
+        outline=(169, 133, 230, 245),
+        width=int(round(2.5 * ov_ss)),
+    )
+
+    # Optically centered play triangle (shifted slightly right for visual balance)
+    tri = [
+        (cx - 10 * ov_ss, cy - 16 * ov_ss),
+        (cx - 10 * ov_ss, cy + 16 * ov_ss),
+        (cx + 18 * ov_ss, cy),
+    ]
+    od.polygon(tri, fill=(244, 245, 247, 255))
+
+    # Crisp 4x-supersampled caption pill underneath play button
+    f_lbl = ImageFont.truetype(str(FONT_MED), 18 * ov_ss)
+    label = 'Watch the launch video'
+    lb = od.textbbox((0, 0), label, font=f_lbl)
     lw, lh = lb[2] - lb[0], lb[3] - lb[1]
-    pill_w, pill_h = lw + 36, lh + 20
+    pad_x, pad_y = 18 * ov_ss, 10 * ov_ss
+    pill_w, pill_h = lw + pad_x * 2, lh + pad_y * 2
     px0 = cx - pill_w // 2
-    py0 = cy + btn_r + 18
-    pill = Image.new('RGBA', (pw, ph), (0, 0, 0, 0))
-    pd = ImageDraw.Draw(pill)
-    pd.rounded_rectangle([px0, py0, px0 + pill_w, py0 + pill_h], radius=10, fill=(17, 18, 20, 228), outline=(55, 61, 69, 255), width=1)
-    pd.text((px0 + 18 - lb[0], py0 + 10 - lb[1]), label, font=f_lbl, fill=(240, 241, 242, 255))
-    bg.alpha_composite(pill)
+    py0 = cy + btn_r + 18 * ov_ss
+    od.rounded_rectangle(
+        [px0, py0, px0 + pill_w, py0 + pill_h],
+        radius=10 * ov_ss,
+        fill=(17, 18, 20, 234),
+        outline=(62, 68, 78, 255),
+        width=int(round(1.25 * ov_ss)),
+    )
+    od.text(
+        (px0 + pad_x - lb[0], py0 + pad_y - lb[1]),
+        label,
+        font=f_lbl,
+        fill=(240, 241, 242, 255),
+    )
+
+    ov_crisp = ov.resize((pw, ph), Image.Resampling.LANCZOS)
+    bg.alpha_composite(ov_crisp)
 
     bg.convert('RGB').save(OUT_POSTER, format='PNG', optimize=True)
     print('Saved video poster:', OUT_POSTER, bg.size)
