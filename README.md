@@ -17,11 +17,7 @@
 
 ## Watch it in action
 
-<p align="center">
-  <a href="https://pub-89c58a3ca90546a68e0c157ce953c125.r2.dev/pr-proofs/tote/tote-launch-film.mp4">
-    <img src="docs/assets/tote-launch-poster.png" alt="Watch the launch video" width="88%" />
-  </a>
-</p>
+https://github.com/user-attachments/assets/74152790-2987-4118-a267-f7d57feb7813
 
 ## What Tote does
 
