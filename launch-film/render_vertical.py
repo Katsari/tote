@@ -293,7 +293,7 @@ def main() -> None:
 
     # Pre-build stacked vertical lifted cards for Act 5's portrait redaction beat
     def make_v_card(img_name: str, border_rgba: tuple[int, int, int, int]) -> np.ndarray:
-        crop = Image.open(CAP_DIR / img_name).convert('RGB').crop((1006, 346, 1978, 728))
+        crop = Image.open(CAP_DIR / img_name).convert('RGB').crop((1004, 270, 1988, 660))
         tw = 880
         th = int(round(crop.height * (tw / crop.width)))
         crop = crop.resize((tw, th), Image.Resampling.LANCZOS)

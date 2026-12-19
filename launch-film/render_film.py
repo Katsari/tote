@@ -342,7 +342,7 @@ def main() -> None:
 
     # Pre-build advancing matte for signature Ctrl+R secret redaction sweep (left-to-right + slight organic jitter)
     red_sel = np.zeros((WIN_H, WIN_W), dtype=np.float32)
-    red_sel[138:WIN_H - 36, WIN_W // 2:WIN_W] = 1.0
+    red_sel[195:WIN_H - 36, WIN_W // 2:WIN_W] = 1.0
     yy, xx = np.indices((WIN_H, WIN_W), dtype=np.float32)
     red_order = ((xx - WIN_W * 0.5) / (WIN_W * 0.5)) * 0.85 + (yy / WIN_H) * 0.15
     red_order = np.clip(red_order, 0.0, 1.0)
@@ -350,8 +350,8 @@ def main() -> None:
     pine_plate = np.full((WIN_H, WIN_W, 3), PINE_DARK, dtype=np.uint8)
 
     # Pre-build lifted 2x HiDPI JSON cards for Act 5's Paco-inspired drafting beat (no clutter, real pixels!)
-    lifted_raw = make_lifted_card(CAP_DIR / '08_preview_raw_json.png', (1006, 346, 1978, 728), 708, (58, 71, 65, 235), radius=14)
-    lifted_red = make_lifted_card(CAP_DIR / '09_preview_redacted.png', (1006, 346, 1978, 728), 708, (76, 154, 124, 230), radius=14)
+    lifted_raw = make_lifted_card(CAP_DIR / '08_preview_raw_json.png', (1004, 270, 1988, 660), 708, (58, 71, 65, 235), radius=14)
+    lifted_red = make_lifted_card(CAP_DIR / '09_preview_redacted.png', (1004, 270, 1988, 660), 708, (76, 154, 124, 230), radius=14)
     lifted_ctx_base = make_canvas(DARK_BG)
     # Build full 1920x1080 target plate of the completed lifted comparison for smooth fx.bands handoff
     lifted_full_end = make_canvas(DARK_BG)

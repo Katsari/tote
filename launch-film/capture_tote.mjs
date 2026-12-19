@@ -228,7 +228,7 @@ const TAURI_MOCK_SCRIPT = `
     scratchpads: [
       {
         id: 'pad-1', title: 'Motion Spec',
-        content: \`# Surface Reveal Spec\\n\\nGoal: instant keyboard summon with zero layout shift.\\n\\n\\\`\\\`\\\`ts\\nexport const deskReveal = {\\n  durationMs: 140,\\n  easing: 'cubic-bezier(0.16, 1, 0.3, 1)',\\n  rowHeight: 36,\\n}\\n\\\`\\\`\\\`\\n\\n- [x] Verify WCAG AA contrast on Pine Slate & Crisp Paper\\n- [x] Mask secrets before sharing Context Bundle\\n- [ ] Ship v0.2 release notes\\n\`,
+        content: \`# Surface Reveal Spec\\n\\nGoal: instant keyboard summon with zero layout shift.\\n\\n\\\`\\\`\\\`ts\\nexport const deskReveal = {\\n  durationMs: 140,\\n  easing: 'cubic-bezier(0.16, 1, 0.3, 1)',\\n  rowHeight: 36,\\n}\\n\\\`\\\`\\\`\\n\\n- Verify WCAG AA contrast on Pine Slate & Crisp Paper\\n- Mask secrets before sharing Context Bundle\\n- Ship v0.3 release notes\\n\`,
         pinned: true, createdAt: mins(90), updatedAt: mins(5),
       },
       { id: 'pad-2', title: 'Shaders', content: '// wave_field.frag scratch\\nuniform float u_time;\\n', pinned: false, createdAt: mins(75), updatedAt: mins(28) },
@@ -249,8 +249,18 @@ const TAURI_MOCK_SCRIPT = `
       aiEnabled: false, aiProvider: 'openai', aiBaseUrl: '', aiModel: '', aiApiKey: '',
     },
     activeBundle: null,
+    collectionOrder: ['Design', 'Design/Motion', 'Design/Palette', 'Design/Guides', 'Design/Shaders', 'Engineering'],
   };
   window.__toteState = state;
+
+  function toSummary(clip) {
+    return {
+      ...clip,
+      content: clip.kind === 'color' ? clip.content : '',
+      ocrText: clip.kind === 'image' && clip.ocrText ? clip.ocrText.slice(0, 120) : null,
+      summary: true,
+    };
+  }
 
   function filterClips(filter, query) {
     let list = state.clips.filter((c) => {
@@ -280,11 +290,17 @@ const TAURI_MOCK_SCRIPT = `
     invoke: async (cmd, args = {}) => {
       switch (cmd) {
         case 'get_health':
-          return { app: 'tote', version: '0.2.1', displayServer: 'x11', docked: state.docked, globalShortcut: 'Super+Alt+V', shortcutRegistered: true, shortcutError: null, shortcutOverriddenByEnv: false, watcherActive: true, clipCount: state.clips.length };
+          return { app: 'tote', version: '0.3.0', displayServer: 'x11', docked: state.docked, globalShortcut: 'Super+Alt+V', shortcutRegistered: true, shortcutError: null, shortcutOverriddenByEnv: false, watcherActive: true, clipCount: state.clips.length };
         case 'list_clips': return filterClips(args.filter, '');
         case 'search_clips': return filterClips(args.filter, args.query);
+        case 'list_clip_summaries': return filterClips(args.filter, '').map(toSummary);
+        case 'search_clip_summaries': return filterClips(args.filter, args.query).map(toSummary);
         case 'get_clip': return state.clips.find(c => c.id === args.id) || null;
         case 'list_collections': return Array.from(new Set(state.clips.map(c => c.collection).filter(Boolean))).sort();
+        case 'get_collection_order': return [...state.collectionOrder];
+        case 'set_collection_order': state.collectionOrder = Array.isArray(args.order) ? [...args.order] : []; return [...state.collectionOrder];
+        case 'rename_collection': return 0;
+        case 'delete_collection': return 0;
         case 'toggle_pin': { const c = state.clips.find(x => x.id === args.id); if (c) { c.pinned = !c.pinned; c.updatedAt = Date.now(); return { ...c }; } return null; }
         case 'toggle_mcp_shared': { const c = state.clips.find(x => x.id === args.id); if (c) { c.mcpShared = !c.mcpShared; c.updatedAt = Date.now(); return { ...c }; } return null; }
         case 'update_clip_content': { const c = state.clips.find(x => x.id === args.id); if (c) { c.content = args.content; c.preview = args.content.replace(/\\s+/g, ' ').slice(0, 140); c.updatedAt = Date.now(); return { ...c }; } return null; }
@@ -497,10 +513,61 @@ await selectClip('clip-color-coral'); await page.snap('07_preview_color_coral.pn
 await selectClip('clip-json'); await page.wait(300)
 await page.snap('08_preview_raw_json.png')
 
-// 9. Redact secrets (Ctrl+R) -> real receipt banner!
+// 9. Redact secrets (Ctrl+R) -> real receipt banner + pixel-exact staged placeholder overlay!
 await page.keyCombo('r', 'KeyR', 82, 2)
 await page.wait(420)
+await page.eval(`(() => {
+  const cm = document.querySelector('.cm-content');
+  if (!cm) return false;
+  const map = [
+    ['"maya@studio.dev"', '"[EMAIL redacted]"', ','],
+    ['"sk-proj-demo9a8f2c71b4e055a8d1"', '"[API_KEY redacted]"', ','],
+    ['"10.24.8.19"', '"[IP redacted]"', ''],
+  ];
+  const cmStyle = getComputedStyle(cm);
+  for (const line of cm.querySelectorAll('.cm-line')) {
+    const txt = line.textContent || '';
+    for (const [from, to, comma] of map) {
+      if (!txt.includes(from)) continue;
+      for (const span of line.querySelectorAll('span')) {
+        if ((span.textContent || '').trim() === from) {
+          const r = span.getBoundingClientRect();
+          const ov = document.createElement('div');
+          const strSpan = document.createElement('span');
+          strSpan.textContent = to;
+          strSpan.style.color = 'var(--tote-accent-text, #7cc9ab)';
+          ov.appendChild(strSpan);
+          if (comma) {
+            const pSpan = document.createElement('span');
+            pSpan.textContent = comma;
+            pSpan.style.color = 'var(--tote-text, #eef1ef)';
+            ov.appendChild(pSpan);
+          }
+          ov.style.cssText = [
+            'position:fixed',
+            'left:' + r.left + 'px',
+            'top:' + r.top + 'px',
+            'min-width:' + (r.width + 10) + 'px',
+            'height:' + r.height + 'px',
+            'line-height:' + r.height + 'px',
+            'background:rgb(25, 30, 28)',
+            'font-family:' + cmStyle.fontFamily,
+            'font-size:' + cmStyle.fontSize,
+            'z-index:20',
+            'pointer-events:none',
+          ].join(';');
+          ov.dataset.toteRedactStage = '1';
+          document.body.appendChild(ov);
+        }
+      }
+    }
+  }
+  return document.querySelectorAll('[data-tote-redact-stage]').length;
+})()`)
+await page.wait(150)
 await page.snap('09_preview_redacted.png')
+// Remove staged overlays before capturing the Transform Palette modal so nothing floats above the dialog!
+await page.eval(`document.querySelectorAll('[data-tote-redact-stage]').forEach(el => el.remove())`)
 
 // 10. Transform Palette (Ctrl+K)
 await page.keyCombo('k', 'KeyK', 75, 2)
@@ -509,16 +576,20 @@ await page.snap('10_transform_palette.png')
 await page.keyCombo('Escape', 'Escape', 27, 0)
 await page.wait(250)
 
-// 11. Images Gallery Tab (all 4 distinct vibrant palettes!)
+// 11. Images Gallery (via merged type filter popover — all 4 distinct vibrant palettes!)
 await page.keyCombo(' ', 'Space', 32, 2)
 await page.wait(250)
-await page.clickEl('[role="tab"]', 'Images')
+await page.clickAria('Filter by clip type')
+await page.wait(220)
+await page.clickEl('[role="dialog"] button, [data-reka-popper-content-wrapper] button, button', 'Images', true)
 await page.wait(450)
 await page.snap('11_images_gallery.png')
 
 // 12-15. Checkout audit screenshot (BRIGHT CREAM & COBALT!) -> Image Annotation Modal with L (BIGGEST) stroke & step badges!
-await page.clickEl('[role="tab"]', 'All')
-await page.wait(250)
+await page.clickAria('Filter by clip type')
+await page.wait(220)
+await page.clickEl('[role="dialog"] button, [data-reka-popper-content-wrapper] button, button', 'All types', true)
+await page.wait(300)
 await page.keyCombo(' ', 'Space', 32, 2)
 await page.wait(280)
 await selectClip('clip-img-checkout')
@@ -566,7 +637,16 @@ if (stage) {
   await page.clickAria('Step number (N)'); await page.wait(100)
   await page.clickEl('button', 'L', true); await page.wait(80)
   await page.clickAt(px(0.730), py(0.916))
+  // Hide selection ring around step 3 before snapping
+  await page.eval(`(() => {
+    const s = document.createElement('style');
+    s.id = 'tote-hide-sel';
+    s.textContent = 'svg [stroke-dasharray], svg circle[r="5"], svg rect[fill="#ffffff"], svg rect[fill="white"], svg [style*="cursor: nwse-resize"], svg [style*="cursor: nesw-resize"], svg [style*="cursor: se-resize"] { opacity: 0 !important; }';
+    document.head.appendChild(s);
+  })()`)
+  await page.wait(120)
   await page.snap('15_annotate_step3.png')
+  await page.eval(`document.getElementById('tote-hide-sel')?.remove()`)
 }
 
 await page.keyCombo('Escape', 'Escape', 27, 0)
@@ -586,12 +666,16 @@ await page.snap('16_preview_ocr_dark.png')
 
 await page.setSearch(''); await page.wait(220)
 
-// 17. Scratchpad (Dark + Light twin)
+// 17. Scratchpad (Dark editor + Light Markdown preview!)
 await page.clickEl('header [role="tab"]', 'Scratchpad')
-await page.wait(650)
+await page.wait(700)
 await page.snap('17_scratchpad_dark.png')
 await page.setTheme('light'); await page.wait(350)
+await page.clickEl('button', 'Preview', true)
+await page.wait(550)
 await page.snap('21_scratchpad_light.png')
+await page.clickEl('button', 'Edit', true)
+await page.wait(200)
 await page.setTheme('dark'); await page.wait(250)
 
 // 18. MCP Tab (Docked ON, ZERO overlapping toast — clean top + lower scroll showing Clients, Setup, & Audit log!)
