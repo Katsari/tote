@@ -67,7 +67,7 @@ install -Dm644 "$ICON_128" "${HICOLOR_DIR}/128x128/apps/tote.png"
 DESKTOP_CONTENT="[Desktop Entry]
 Type=Application
 Name=Tote
-Comment=Fast, local-first clipboard shelf, scratchpad, and MCP desk.
+Comment=Fast, local-first clipboard shelf, scratchpad, and local MCP bridge.
 Exec=${BIN_DIR}/tote
 Icon=tote
 Terminal=false

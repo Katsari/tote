@@ -6,7 +6,7 @@ cask "tote" do
 
   url "https://github.com/Katsari/tote/releases/download/v#{version}/Tote_#{version}_universal.dmg"
   name "Tote"
-  desc "Fast, local-first clipboard shelf, scratchpad, and MCP desk"
+  desc "Fast, local-first clipboard shelf, scratchpad, and local MCP bridge"
   homepage "https://github.com/Katsari/tote"
 
   app "Tote.app"

@@ -7,6 +7,27 @@ and Tote follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
+### Added
+
+- **preview:** Read-only rendered Markdown preview (`ToteMarkdownPreview.vue` powered by Nuxt UI `UEditor`) for Markdown clips (open rendered by default with `Raw`/`Preview` flip) and Scratchpad tabs with detected Markdown (`Preview`/`Edit` flip).
+- **clips:** Merged single `h-10` search and filter bar with hover `All types` and `Collections` popovers, inline **Pinned** and **Most recent** section headers when unsearched, and hairline-tick metadata in `PreviewToolbar`.
+- **ui:** Optically matched `20×20` row icons (`clipTypeIcon`), thumbnails, and color swatches with borderless rounded pill rows across **Clips**, **Images**, **Scratchpad**, **MCP**, **Collections**, **Settings**, and **Help**.
+- **ai:** Shortened, destination-aware prompts across all 7 AI actions that adapt output structure to any input type without rigid templates.
+
+### Changed
+
+- **transforms:** Renamed `Fix wrapped lines` to `Unwrap lines` and placed `Format` first so `Unwrap lines` leads the `Ctrl+K` palette.
+- **ux:** Renamed `Docked`/`Float` to `Keep open`/`Auto-hide` in the header and `Keep Window Open` in the system tray, removed header keycaps from `Transform`, simplified the footer shortcuts with clickable `? Shortcuts` and context-aware `Edit`/`Annotate`, removed relative ages from clip rows, and hid redundant pin icons inside the **Pinned** section.
+- **copy:** Removed `"MCP desk"` jargon across config, packaging, UI, and docs; refined Help modal shortcuts and workflow wording.
+
+### Fixed
+
+- **ui:** Eliminated the white-to-green focus flash on inputs in WebKitGTK by moving `:focus-visible` into `@layer base` and using a smooth `focus-within` bottom hairline on the merged search bar.
+- **editor:** Made `ImageAnnotationModal` solid edge-to-edge (`:fullscreen="true"`, opaque `--tote-surface` overlay) so the background behind Tote no longer shows through modal margins.
+- **preview:** Fixed oversized inline `<code>` inside Markdown headings, hid `To Markdown` on Markdown clips containing `<placeholder>` text, removed false `User note:` headers when running `Summarize for AI` on images, disabled `Summarize for AI` until OCR exists, fixed `CODE - MD` headings in Context Bundles, and hardened `wrapInCodeFence` for nested ```` ``` ```` + `~~~~` blocks.
+
 ## [0.2.2] - 2026-12-18
 
 ### Added
@@ -29,7 +50,7 @@ and Tote follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Features
 
-- Initial release of Tote: local-first clipboard shelf, scratchpad, and MCP desk for Linux (X11 and Wayland) and macOS.
+- Initial release of Tote: local-first clipboard shelf, scratchpad, and local MCP bridge for Linux (X11 and Wayland) and macOS.
 - **collections:** Hierarchical sub-collections with slash-path filtering, hover Collections menu, and collection picker modal.
 - **ai:** Optional BYOK AI transforms powered by official Vercel AI SDK providers (Google, OpenAI, Anthropic, OpenRouter, Ollama) with configurable reasoning effort and secret redaction before sending.
 - **ocr:** Local PP-OCRv5 Mobile ONNX text extraction for screenshot clips.

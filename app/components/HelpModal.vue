@@ -23,13 +23,11 @@ const shortcuts = computed<ShortcutItem[]>(() => [
   {
     label: 'Open Tote',
     keys: splitShortcutKeys(store.health.value?.globalShortcut || store.appSettings.value.globalShortcut),
-    note: 'or',
-    monoNote: 'tote --toggle',
   },
   { label: 'Paste selected', keys: ['Enter'] },
   { label: 'Paste plain text', keys: ['Shift', 'Enter'] },
   { label: 'Quick paste top 9', keys: ['1', '9'], range: true, note: 'or Alt+1-9 while searching' },
-  { label: 'Toggle preview', keys: ['Ctrl', 'Space'], note: 'or ArrowRight when search is empty, double-click' },
+  { label: 'Toggle preview', keys: ['Ctrl', 'Space'], note: 'or Right arrow, double-click' },
   { label: 'Edit clip', keys: ['Ctrl', 'E'], altKeys: ['E'] },
   { label: 'Transform menu', keys: ['Ctrl', 'K'] },
   { label: 'Redact and copy', keys: ['Ctrl', 'R'] },
@@ -72,16 +70,16 @@ const shortcuts = computed<ShortcutItem[]>(() => [
           </UTooltip>
         </div>
 
-        <div class="flex max-h-[75vh] flex-col gap-4 overflow-y-auto px-4 py-3 text-xs">
+        <div class="flex max-h-[75vh] flex-col gap-6 overflow-y-auto px-5 py-4 text-xs">
           <div>
-            <h3 class="mb-2 text-xs font-semibold text-[var(--tote-text)]">
+            <h3 class="mb-2 text-[13px] font-semibold text-[var(--tote-text)]">
               Shortcuts
             </h3>
-            <dl class="grid grid-cols-1 gap-x-5 gap-y-2 sm:grid-cols-2">
+            <dl class="grid grid-cols-1 gap-x-5 gap-y-0.5 sm:grid-cols-2">
               <div
                 v-for="item in shortcuts"
                 :key="item.label"
-                class="flex items-start justify-between gap-2 border-b border-[var(--tote-border)] pb-1.5"
+                class="-mx-2 flex items-start justify-between gap-2 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]"
               >
                 <dt class="min-w-0">
                   <span class="text-[var(--tote-text)]">{{ item.label }}</span>
@@ -111,20 +109,20 @@ const shortcuts = computed<ShortcutItem[]>(() => [
           </div>
 
           <div class="flex flex-col gap-2">
-            <h3 class="text-xs font-semibold text-[var(--tote-text)]">
+            <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
               Three quick workflows
             </h3>
             <ul class="flex flex-col gap-1.5 leading-relaxed text-[var(--tote-text-muted)]">
               <li class="text-pretty">
-                <strong class="font-medium text-[var(--tote-text)]">Clean before pasting:</strong>
-                Press <UKbd value="Ctrl" size="sm" /> <UKbd value="K" size="sm" /> to strip terminal line wraps or format JSON, or <UKbd value="Ctrl" size="sm" /> <UKbd value="R" size="sm" /> to hide secrets and copy in one step.
+                <strong class="font-medium text-[var(--tote-text)]">Transform before pasting:</strong>
+                Press <UKbd value="Ctrl" size="sm" /> <UKbd value="K" size="sm" /> to open transforms (unwrap lines, format JSON, summarize, and more), or <UKbd value="Ctrl" size="sm" /> <UKbd value="R" size="sm" /> to hide secrets and copy in one step.
               </li>
               <li class="text-pretty">
                 <strong class="font-medium text-[var(--tote-text)]">Send context to an agent:</strong>
                 Mark 2 to 4 clips with <UKbd value="Ctrl" size="sm" /> <UKbd value="B" size="sm" /> and click Create bundle to build one redacted Markdown bundle for <span class="tote-meta-mono font-mono text-[11px] text-[var(--tote-text)]">tote_bundle</span>.
               </li>
               <li class="text-pretty">
-                <strong class="font-medium text-[var(--tote-text)]">Two-way MCP desk:</strong>
+                <strong class="font-medium text-[var(--tote-text)]">Two-way MCP:</strong>
                 Pin or share clips so approved agents can search them, and paste commands agents send to your From agent list.
               </li>
             </ul>

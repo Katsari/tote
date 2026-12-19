@@ -643,7 +643,7 @@ pub fn setup_tray(app: &AppHandle, state: Arc<WindowState>) {
     let Ok(dock_item) = CheckMenuItem::with_id(
         app,
         "toggle_dock",
-        "Keep Window Open (Docked)",
+        "Keep Window Open",
         true,
         state.is_docked(),
         None::<&str>,

@@ -110,4 +110,18 @@ describe('compileContextBundle', () => {
     expect(result.markdown).toContain('[EMAIL redacted]')
     expect(result.markdown).not.toContain('ops@example.com')
   })
+
+  it('labels Markdown clips as MD instead of CODE - MD and trims sourceApp', () => {
+    const mdClip = makeClip({
+      id: 'm1',
+      kind: 'code',
+      language: 'MD',
+      content: '# Heading\n\nBody text',
+      sourceApp: '  Obsidian  ',
+    })
+    const result = compileContextBundle([mdClip])
+    expect(result.markdown).toContain('## Clip 1 - MD - Obsidian')
+    expect(result.markdown).not.toContain('CODE - MD')
+    expect(result.markdown).toContain('```markdown')
+  })
 })

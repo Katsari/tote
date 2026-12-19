@@ -75,7 +75,7 @@ impl ksni::Tray for ToteLinuxTray {
             }
             .into(),
             CheckmarkItem {
-                label: "Keep Window Open (Docked)".to_string(),
+                label: "Keep Window Open".to_string(),
                 checked: self.state.is_docked(),
                 activate: Box::new(|this: &mut Self| {
                     let next = !this.state.is_docked();

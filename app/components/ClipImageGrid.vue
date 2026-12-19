@@ -3,7 +3,7 @@ import { useVirtualizer } from '@tanstack/vue-virtual'
 import type { Clip } from '~/types/tote'
 import { resolveImageSrc } from '~/composables/useToteBridge'
 import { handleClipDragStart } from '~/utils/drag'
-import { formatRelativeAge, imageClipLabel } from '~/utils/format'
+import { imageClipLabel } from '~/utils/format'
 
 const GRID_PADDING = 12
 const GRID_GAP = 10
@@ -142,11 +142,11 @@ watch(() => props.selectedIndex, (idx) => {
         role="option"
         :aria-selected="props.selectedIndex === idx"
         draggable="true"
-        class="group flex cursor-pointer select-none flex-col overflow-hidden rounded-md border"
+        class="group flex cursor-pointer select-none flex-col overflow-hidden rounded-md transition-colors duration-100"
         :class="[
           props.selectedIndex === idx
-            ? 'border-[var(--tote-accent)] bg-[var(--tote-surface-selected)] ring-1 ring-[var(--tote-accent)]'
-            : 'border-[var(--tote-border)] bg-[var(--tote-surface)] hover:border-[var(--tote-border-strong)] hover:bg-[var(--tote-surface-hover)]',
+            ? 'bg-[var(--tote-surface-selected)] ring-1 ring-[var(--tote-accent)]'
+            : 'bg-[var(--tote-surface)] hover:bg-[var(--tote-surface-hover)]',
           props.pulsedClipId === clip.id ? 'tote-row-pulse' : '',
         ]"
         @click="emit('select', clip)"
@@ -209,13 +209,16 @@ watch(() => props.selectedIndex, (idx) => {
           </span>
         </div>
 
-        <!-- Bottom caption: clean filename / label + relative age -->
-        <div class="flex items-center justify-between gap-2 border-t border-[var(--tote-border)] px-2 py-1.5">
+        <!-- Bottom caption: clean filename / label + dimensions -->
+        <div class="flex items-center justify-between gap-2 px-2.5 py-1.5">
           <span class="min-w-0 truncate text-[12px] font-medium text-[var(--tote-text)]">
             {{ imageClipLabel(clip) }}
           </span>
-          <span class="tote-meta-mono shrink-0 font-mono text-[10px] tabular-nums text-[var(--tote-text-muted)]">
-            {{ formatRelativeAge(clip.updatedAt, props.nowMs) }}
+          <span
+            v-if="clip.width && clip.height"
+            class="tote-meta-mono shrink-0 font-mono text-[10px] tabular-nums text-[var(--tote-text-muted)]"
+          >
+            {{ clip.width }}×{{ clip.height }}
           </span>
         </div>
       </div>

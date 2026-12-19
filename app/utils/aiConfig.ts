@@ -32,14 +32,14 @@ export const AI_CLIP_TRANSFORMS: readonly AiClipTransformDefinition[] = [
   },
   {
     id: 'format-agent-prompt',
-    label: 'Format for coding agent',
+    label: 'Format as AI prompt',
     description: 'Turn notes into a clear prompt',
     icon: 'i-lucide-bot',
   },
   {
     id: 'explain-error',
     label: 'Explain error or log',
-    description: 'Plain root cause and likely fix',
+    description: 'Plain explanation and likely fixes',
     icon: 'i-lucide-bug',
   },
   {

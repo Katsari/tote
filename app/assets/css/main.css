@@ -167,15 +167,17 @@ p {
   color: var(--tote-text);
 }
 
-input,
-textarea,
-[contenteditable="true"] {
-  caret-color: var(--tote-accent);
-}
+@layer base {
+  input,
+  textarea,
+  [contenteditable="true"] {
+    caret-color: var(--tote-accent);
+  }
 
-:focus-visible {
-  outline: 2px solid var(--tote-accent);
-  outline-offset: -2px;
+  :focus-visible {
+    outline: 2px solid var(--tote-accent);
+    outline-offset: -2px;
+  }
 }
 
 /* Subtle themed scrollbars */

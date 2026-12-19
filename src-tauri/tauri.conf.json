@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Tote",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "identifier": "dev.tote.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -37,8 +37,8 @@
     "active": true,
     "targets": "all",
     "category": "Utility",
-    "shortDescription": "Fast, local-first clipboard shelf, scratchpad, and MCP desk.",
-    "longDescription": "Fast, local-first clipboard shelf, scratchpad, and MCP desk for developers and makers. Captures text, code, links, colors, and screenshots with local OCR and secret redaction.",
+    "shortDescription": "Fast, local-first clipboard shelf, scratchpad, and local MCP bridge.",
+    "longDescription": "Fast, local-first clipboard shelf, scratchpad, and local MCP bridge for developers and makers. Captures text, code, links, colors, and screenshots with local OCR and secret redaction.",
     "icon": [
       "icons/32x32.png",
       "icons/64x64.png",

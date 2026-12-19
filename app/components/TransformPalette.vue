@@ -17,7 +17,7 @@ const open = computed({
   },
 })
 
-const GROUP_ORDER: TransformGroup[] = ['Privacy', 'Format', 'Encode', 'Text & Code']
+const GROUP_ORDER: TransformGroup[] = ['Format', 'Privacy', 'Text & Code', 'Encode']
 
 const groups = computed<CommandPaletteGroup[]>(() => {
   const base: CommandPaletteGroup[] = GROUP_ORDER.map(groupName => ({

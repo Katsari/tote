@@ -13,7 +13,7 @@ Everything stays on your device. No account, no cloud sync, no subscription.
 - **Rich previews for links, colors, and code:**
   - **Colors:** Tweak copied colors with the built-in color picker, check light/dark WCAG contrast, and copy as `HEX`, `RGB`, or `HSL`.
   - **Links:** Preview page titles and descriptions safely (local/private URLs and auth links are skipped), strip tracking parameters, or open in your browser.
-  - **Code & text:** Syntax-highlighted inline editing across 12+ languages, plus 18 instant offline transforms (fix wrapped terminal lines, redact secrets/PII with Undo, format JSON, HTML to Markdown, and more).
+  - **Code & text:** Syntax-highlighted inline editing across 12+ languages, plus 18 instant offline transforms (unwrap terminal or PDF lines, redact secrets/PII with Undo, format JSON, HTML to Markdown, and more).
 - **Quick scratchpad & Context Bundles:** Keep up to 5 multi-language scratchpad tabs for drafts and snippets, or bundle 2–4 clips into clean, secret-redacted Markdown.
 - **Private by default:** Automatically ignores 22 password managers and system keyrings (1Password, Bitwarden, KeePassXC, GNOME Secrets, Proton Pass, and more), expires 2FA/OTP codes after 2 minutes, and starts quietly in your tray on login.
 - **Optional MCP & BYOK AI:** Connect coding agents over local stdio (`tote-mcp`) with per-app approval, automatic secret redaction, and an audit log — or add your own API key (OpenAI, Anthropic, Gemini, OpenRouter, or local Ollama) in Settings for optional AI actions.
@@ -24,11 +24,11 @@ Download the latest package from [GitHub Releases](https://github.com/Katsari/to
 
 - **Ubuntu / Pop!_OS / Debian (`.deb`):**
   ```bash
-  sudo apt install ./Tote_0.2.2_amd64.deb
+  sudo apt install ./Tote_0.3.0_amd64.deb
   ```
 - **Fedora / RHEL (`.rpm`):**
   ```bash
-  sudo dnf install ./Tote-0.2.2-1.x86_64.rpm
+  sudo dnf install ./Tote-0.3.0-1.x86_64.rpm
   ```
 - **Arch Linux (AUR):** [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD)
 - **macOS (Homebrew Cask):** [`packaging/homebrew/Casks/tote.rb`](packaging/homebrew/Casks/tote.rb)
@@ -62,7 +62,7 @@ windowrule = float on, move onscreen cursor -120 -142, size 860 540, match:class
 | Add/remove clip in Context Bundle | `Ctrl+B` |
 | Delete clip (with Undo) | `Del` or `Ctrl+Backspace` |
 | Switch tabs (Clips / Scratchpad / MCP) | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
-| Keep window open (docked) | `Ctrl+D` |
+| Keep window open | `Ctrl+D` |
 | Switch light / dark theme | `Ctrl+Shift+T` |
 | Settings | `Ctrl+,` |
 | Help and shortcuts | `?` or `Ctrl+/` |

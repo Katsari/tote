@@ -100,7 +100,7 @@ function submitNew() {
         </div>
 
         <div class="flex max-h-[75vh] flex-col gap-4 overflow-y-auto px-4 py-3.5 text-xs">
-          <div class="rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] px-3 py-2">
+          <div class="rounded-md bg-[var(--tote-bg)] px-3 py-2">
             <p class="truncate text-xs text-[var(--tote-text-muted)]">
               {{ clip?.preview || 'Selected clip' }}
             </p>
@@ -157,8 +157,8 @@ function submitNew() {
             </div>
           </form>
 
-          <div class="border-t border-[var(--tote-border)] pt-3">
-            <p class="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-[var(--tote-text-muted)]">
+          <div class="pt-1">
+            <p class="mb-1.5 text-[13px] font-semibold text-[var(--tote-text)]">
               Existing collections
             </p>
             <div class="max-h-52 space-y-0.5 overflow-y-auto pr-1">

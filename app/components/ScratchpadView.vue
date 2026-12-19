@@ -9,9 +9,11 @@ import {
   type EditorLang,
   type EditorLangMode,
   detectEditorLanguage,
+  hasMarkdownSyntax,
 } from '~/utils/cmLanguages'
 
 const ToteCodeEditor = defineAsyncComponent(() => import('~/components/ToteCodeEditor.vue'))
+const ToteMarkdownPreview = defineAsyncComponent(() => import('~/components/ToteMarkdownPreview.vue'))
 
 const MAX_TABS = 5
 const store = useToteStore()
@@ -28,6 +30,7 @@ const copiedTab = ref(false)
 const copiedBundle = ref(false)
 const addingTab = ref(false)
 const deletingTab = ref(false)
+const previewingMarkdown = ref(false)
 let renameCancelled = false
 let renaming = false
 let copiedTabTimer: ReturnType<typeof setTimeout> | null = null
@@ -68,6 +71,22 @@ const detectedLanguage = computed<EditorLang>(() => detectEditorLanguage(editorC
 const resolvedLanguage = computed<EditorLang>(() =>
   activeLanguageMode.value === 'auto' ? detectedLanguage.value : activeLanguageMode.value,
 )
+
+const canPreviewMarkdown = computed(() =>
+  editorContent.value.trim().length > 0
+  && (
+    activeLanguageMode.value === 'markdown'
+    || (resolvedLanguage.value === 'markdown' && hasMarkdownSyntax(editorContent.value))
+  ),
+)
+
+watch(activePadId, () => {
+  previewingMarkdown.value = false
+})
+
+watch(canPreviewMarkdown, (can) => {
+  if (!can) previewingMarkdown.value = false
+})
 
 const languageButtonLabel = computed(() =>
   activeLanguageMode.value === 'auto'
@@ -357,11 +376,11 @@ async function cleanupActiveTab() {
         <div
           v-for="pad in store.scratchpads.value"
           :key="pad.id"
-          class="group flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-xs transition-colors duration-100"
+          class="group flex h-7 shrink-0 items-center gap-1 rounded-md px-2.5 text-xs transition-colors duration-100"
           :class="
             activePadId === pad.id
-              ? 'border-[var(--tote-border-strong)] bg-[var(--tote-surface-selected)] text-[var(--tote-text)]'
-              : 'border-transparent bg-transparent text-[var(--tote-text-muted)] hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)]'
+              ? 'bg-[var(--tote-surface-selected)] text-[var(--tote-text)]'
+              : 'bg-transparent text-[var(--tote-text-muted)] hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)]'
           "
         >
           <UInput
@@ -440,6 +459,17 @@ async function cleanupActiveTab() {
           {{ saveState === 'saving' ? 'Saving...' : saveState === 'saved' ? 'Saved' : '' }}
         </span>
 
+        <UButton
+          v-if="activePad && canPreviewMarkdown"
+          size="xs"
+          color="neutral"
+          variant="ghost"
+          :icon="previewingMarkdown ? 'i-lucide-code-2' : 'i-lucide-eye'"
+          @click="previewingMarkdown = !previewingMarkdown"
+        >
+          {{ previewingMarkdown ? 'Edit' : 'Preview' }}
+        </UButton>
+
         <UDropdownMenu v-if="activePad" :items="languageMenuItems">
           <UButton
             size="xs"
@@ -479,9 +509,24 @@ async function cleanupActiveTab() {
       </div>
     </div>
 
-    <!-- Shared CodeMirror 6 editor -->
+    <!-- Shared CodeMirror 6 editor or lazy read-only Markdown preview -->
     <div class="relative min-h-0 flex-1 overflow-hidden">
-      <Suspense>
+      <div
+        v-if="previewingMarkdown && canPreviewMarkdown"
+        class="h-full overflow-y-auto bg-[var(--tote-bg)]"
+      >
+        <Suspense>
+          <ToteMarkdownPreview :content="editorContent" aria-label="Scratchpad Markdown preview" />
+          <template #fallback>
+            <div class="flex flex-col gap-2 p-4">
+              <div class="h-4 w-2/5 rounded-xs bg-[var(--tote-surface-subtle)]" />
+              <div class="h-3.5 w-full rounded-xs bg-[var(--tote-surface-subtle)]" />
+              <div class="h-3.5 w-4/5 rounded-xs bg-[var(--tote-surface-subtle)]" />
+            </div>
+          </template>
+        </Suspense>
+      </div>
+      <Suspense v-else>
         <ToteCodeEditor
           :model-value="editorContent"
           :language="resolvedLanguage"
@@ -544,7 +589,7 @@ async function cleanupActiveTab() {
           :disabled="store.aiRunning.value"
           @click="void polishBundle()"
         >
-          Polish
+          Polish bundle
         </UButton>
         <UButton
           size="xs"

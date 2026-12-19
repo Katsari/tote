@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detectEditorLanguage, normalizeEditorLang } from '~/utils/cmLanguages'
+import { detectEditorLanguage, hasMarkdownSyntax, normalizeEditorLang } from '~/utils/cmLanguages'
 
 describe('normalizeEditorLang', () => {
   it('maps short and full language tags case-insensitively', () => {
@@ -55,5 +55,18 @@ describe('detectEditorLanguage', () => {
     expect(detectEditorLanguage('Just a quick note about tomorrow.')).toBe('markdown')
     expect(detectEditorLanguage('# Notes\n\n- Check the build\n\n```python\ndef x(): pass\n```')).toBe('markdown')
     expect(detectEditorLanguage('```json\n{"a": 1}\n```')).toBe('markdown')
+  })
+})
+
+describe('hasMarkdownSyntax', () => {
+  it('distinguishes explicit Markdown from plain prose', () => {
+    expect(hasMarkdownSyntax('')).toBe(false)
+    expect(hasMarkdownSyntax('Just a quick note about tomorrow.')).toBe(false)
+    expect(hasMarkdownSyntax('# Title\n\nBody text')).toBe(true)
+    expect(hasMarkdownSyntax('- First item\n- Second item')).toBe(true)
+    expect(hasMarkdownSyntax('Use **bold** or `code`.')).toBe(true)
+    expect(hasMarkdownSyntax('See [Tote](https://tote.dev).')).toBe(true)
+    expect(hasMarkdownSyntax('> Quoted line')).toBe(true)
+    expect(hasMarkdownSyntax('```ts\nconst x = 1\n```')).toBe(true)
   })
 })

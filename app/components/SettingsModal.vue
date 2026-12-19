@@ -128,10 +128,10 @@ async function save() {
           />
         </div>
 
-        <form class="flex max-h-[75vh] flex-col gap-4 overflow-y-auto px-4 py-3 text-xs" @submit.prevent="void save()">
+        <form class="flex max-h-[75vh] flex-col gap-6 overflow-y-auto px-5 py-4 text-xs" @submit.prevent="void save()">
           <!-- BYOK AI -->
           <div class="flex flex-col gap-2.5">
-            <h3 class="text-xs font-semibold text-[var(--tote-text)]">
+            <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
               Optional AI
             </h3>
 
@@ -223,9 +223,9 @@ async function save() {
           </div>
 
           <!-- Global shortcut -->
-          <div class="flex flex-col gap-2.5 border-t border-[var(--tote-border)] pt-3">
+          <div class="flex flex-col gap-2.5">
             <div class="flex items-center justify-between gap-2">
-              <h3 class="text-xs font-semibold text-[var(--tote-text)]">
+              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
                 Global shortcut
               </h3>
               <span
@@ -248,8 +248,8 @@ async function save() {
                 type="button"
                 size="xs"
                 :color="draft.globalShortcut === preset ? 'primary' : 'neutral'"
-                :variant="draft.globalShortcut === preset ? 'soft' : 'outline'"
-                class="tote-meta-mono font-mono text-[11px]"
+                :variant="draft.globalShortcut === preset ? 'soft' : 'ghost'"
+                class="tote-meta-mono rounded-md font-mono text-[11px]"
                 @click="draft.globalShortcut = preset"
               >
                 {{ preset }}
@@ -286,7 +286,7 @@ async function save() {
 
             <div
               v-if="store.health.value?.displayServer === 'wayland'"
-              class="flex min-w-0 flex-col gap-1.5 rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] p-2.5"
+              class="flex min-w-0 flex-col gap-1.5 rounded-md bg-[var(--tote-bg)] p-3"
             >
               <div class="flex min-w-0 items-start justify-between gap-2">
                 <p class="min-w-0 text-[11px] leading-snug text-[var(--tote-text-muted)] [overflow-wrap:anywhere]">
@@ -309,8 +309,8 @@ async function save() {
           </div>
 
           <!-- Clipboard & MCP -->
-          <div class="flex flex-col gap-2.5 border-t border-[var(--tote-border)] pt-3">
-            <h3 class="text-xs font-semibold text-[var(--tote-text)]">
+          <div class="flex flex-col gap-2.5">
+            <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
               Clipboard and MCP
             </h3>
 
@@ -345,7 +345,7 @@ async function save() {
               </span>
             </label>
 
-            <label class="flex cursor-pointer items-center justify-between gap-3 py-1">
+            <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
               <div class="min-w-0">
                 <p class="font-medium text-[var(--tote-text)]">
                   Start on login
@@ -357,7 +357,7 @@ async function save() {
               <USwitch v-model="draft.autostart" size="sm" class="shrink-0" />
             </label>
 
-            <label class="flex cursor-pointer items-center justify-between gap-3 py-1">
+            <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
               <div class="min-w-0">
                 <p class="font-medium text-[var(--tote-text)]">
                   Open at cursor
@@ -369,7 +369,7 @@ async function save() {
               <USwitch v-model="draft.openAtCursor" size="sm" class="shrink-0" />
             </label>
 
-            <label class="flex cursor-pointer items-center justify-between gap-3 py-1">
+            <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
               <div class="min-w-0">
                 <p class="font-medium text-[var(--tote-text)]">
                   Single-click copies clip
@@ -381,7 +381,7 @@ async function save() {
               <USwitch v-model="draft.clickToCopy" size="sm" class="shrink-0" />
             </label>
 
-            <label class="flex cursor-pointer items-center justify-between gap-3 py-1">
+            <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
               <div class="min-w-0">
                 <p class="font-medium text-[var(--tote-text)]">
                   Allow latest clip
@@ -394,7 +394,7 @@ async function save() {
             </label>
           </div>
 
-          <div class="flex items-center justify-end gap-2 border-t border-[var(--tote-border)] pt-3">
+          <div class="flex items-center justify-end gap-2 pt-1">
             <UButton
               type="button"
               size="xs"

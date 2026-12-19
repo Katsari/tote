@@ -1170,12 +1170,16 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
     v-model:open="modalOpen"
     title="Annotate image"
     description="Draw callouts, step numbers, pixelate redactions, backdrops, or crop before pasting."
+    :fullscreen="true"
     :transition="false"
-    :ui="{ content: 'max-w-none w-[calc(100vw-20px)] h-[calc(100vh-20px)] overflow-hidden p-0 bg-transparent shadow-none ring-0' }"
+    :ui="{
+      overlay: 'bg-[var(--tote-surface)]',
+      content: 'inset-0 w-screen h-screen max-w-none max-h-none overflow-hidden rounded-none border-0 p-0 bg-[var(--tote-surface)] shadow-none ring-0 translate-x-0 translate-y-0',
+    }"
   >
     <template #content>
       <div
-        class="flex h-full flex-col overflow-hidden rounded-lg border border-[var(--tote-border-strong)] bg-[var(--tote-surface)] text-[var(--tote-text)] transition-[opacity,transform] duration-150 ease-[var(--tote-ease)]"
+        class="flex h-full w-full flex-col overflow-hidden bg-[var(--tote-surface)] text-[var(--tote-text)] transition-[opacity,transform] duration-150 ease-[var(--tote-ease)]"
         :class="stageReady ? 'scale-100 opacity-100' : 'scale-[0.985] opacity-0'"
       >
         <!-- Single slim toolbar -->

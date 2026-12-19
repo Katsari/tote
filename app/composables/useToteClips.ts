@@ -175,12 +175,30 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
     }
   }
 
+  function shouldGroupPinned(): boolean {
+    return quickFilter.value === 'all' && searchQuery.value.trim().length === 0
+  }
+
+  function orderClips(list: Clip[]): Clip[] {
+    if (!shouldGroupPinned()) return list
+    const pinned: Clip[] = []
+    const recent: Clip[] = []
+    for (const c of list) {
+      if (c.pinned) pinned.push(c)
+      else recent.push(c)
+    }
+    if (pinned.length === 0 || recent.length === 0) return list
+    pinned.sort((a, b) => b.updatedAt - a.updatedAt)
+    recent.sort((a, b) => b.updatedAt - a.updatedAt)
+    return pinned.concat(recent)
+  }
+
   function replaceLocalClip(updated: Clip) {
     const idx = clipIndexById.value.get(updated.id)
     if (idx === undefined) return
     const next = clips.value.slice()
     next[idx] = updated
-    clips.value = next
+    clips.value = orderClips(next)
   }
 
   function prependOrBumpClip(clip: Clip): boolean {
@@ -202,7 +220,7 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
     }
     next.unshift(clip)
     if (next.length > 2000) next.length = 2000
-    clips.value = next
+    clips.value = orderClips(next)
     if (!selectedClipId.value) {
       selectedClipId.value = clip.id
     }
@@ -253,13 +271,14 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
       for (const c of clips.value) {
         if (!c.summary) prevById.set(c.id, c)
       }
-      clips.value = next.map((item) => {
+      const merged = next.map((item) => {
         const prev = prevById.get(item.id)
         if (prev && prev.updatedAt === item.updatedAt && prev.contentHash === item.contentHash) {
           return { ...prev, collection: item.collection, pinned: item.pinned, mcpShared: item.mcpShared }
         }
         return item
       })
+      clips.value = orderClips(merged)
       syncSelection()
       const active = selectedClip.value
       if (active?.summary) {

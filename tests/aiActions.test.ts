@@ -177,7 +177,21 @@ describe('runAiAction', () => {
       { model: screenshotMock },
     )
     expect(screenshotRes.output).toContain('## Summary')
-    expect(JSON.stringify(screenshotMock.doGenerateCalls[0]?.prompt)).not.toContain('ops@example.com')
+    const screenshotPrompt = JSON.stringify(screenshotMock.doGenerateCalls[0]?.prompt)
+    expect(screenshotPrompt).not.toContain('ops@example.com')
+    expect(screenshotPrompt).toContain('no image attached')
+
+    const ocrOnlyMock = makeMockModel('Organized notes.')
+    await runAiAction(
+      'screenshot-to-context',
+      {
+        ocrText: 'Total: $42.00',
+        imagePath: '/tmp/receipt.png',
+      },
+      enabledSettings,
+      { model: ocrOnlyMock },
+    )
+    expect(JSON.stringify(ocrOnlyMock.doGenerateCalls[0]?.prompt)).not.toContain('User note:')
 
     const polishMock = makeMockModel('# Context Bundle\n\nPolished.')
     const polishRes = await runAiAction(
@@ -191,9 +205,9 @@ describe('runAiAction', () => {
   })
 
   it.each([
-    ['summarize-clip', 'takeaway'],
-    ['format-agent-prompt', 'Goal'],
-    ['explain-error', 'root cause'],
+    ['summarize-clip', 'scratchpad'],
+    ['format-agent-prompt', 'AI agent'],
+    ['explain-error', 'real failures'],
     ['translate-clip', 'Spanish'],
   ] as const)('runs %s with local secret redaction before sending', async (actionId, expectedHint) => {
     const mock = makeMockModel(`Result for ${actionId}`)

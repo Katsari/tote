@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { formatUserError, imageClipLabel, splitShortcutKeys } from '~/utils/format'
+import type { Clip } from '~/types/tote'
+import { clipTypeIcon, formatUserError, imageClipLabel, splitShortcutKeys } from '~/utils/format'
 
 describe('formatUserError', () => {
   it('strips Tauri, JS, and Rust ToteError prefixes and appends recovery', () => {
@@ -87,5 +88,40 @@ describe('imageClipLabel', () => {
         sourceApp: null,
       }),
     ).toBe('Screenshot')
+  })
+})
+
+describe('clipTypeIcon', () => {
+  const base: Clip = {
+    id: '1',
+    kind: 'text',
+    content: 'hi',
+    preview: 'hi',
+    language: null,
+    imagePath: null,
+    width: null,
+    height: null,
+    byteSize: 2,
+    ocrText: null,
+    sourceApp: null,
+    contentHash: 'h',
+    pinned: false,
+    collection: null,
+    mcpShared: false,
+    expiresAt: null,
+    createdAt: 0,
+    updatedAt: 0,
+  }
+
+  it('maps clip kinds and code languages to bundled Lucide icons', () => {
+    expect(clipTypeIcon({ ...base, kind: 'image' })).toBe('i-lucide-image')
+    expect(clipTypeIcon({ ...base, kind: 'link' })).toBe('i-lucide-link-2')
+    expect(clipTypeIcon({ ...base, kind: 'code', language: 'SH' })).toBe('i-lucide-terminal')
+    expect(clipTypeIcon({ ...base, kind: 'code', language: 'JSON' })).toBe('i-lucide-braces')
+    expect(clipTypeIcon({ ...base, kind: 'code', language: 'SQL' })).toBe('i-lucide-database')
+    expect(clipTypeIcon({ ...base, kind: 'code', language: 'TS' })).toBe('i-lucide-file-code-2')
+    expect(clipTypeIcon({ ...base, kind: 'code', language: 'MD' })).toBe('i-lucide-file-text')
+    expect(clipTypeIcon({ ...base, expiresAt: 12345 })).toBe('i-lucide-key-round')
+    expect(clipTypeIcon({ ...base, expiresAt: 12345, pinned: true })).toBe('i-lucide-file-text')
   })
 })

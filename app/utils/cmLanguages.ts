@@ -215,6 +215,15 @@ export function detectEditorLanguage(content: string): EditorLang {
   return 'markdown'
 }
 
+const MARKDOWN_SYNTAX_RE = /(?:^#{1,6}\s+\S|^```|^~~~|^[-*+]\s+\S|^\d+\.\s+\S|^>\s+\S|^(?:---+|\*\*\*+)\s*$|\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\))/m
+
+/** Returns true when text contains explicit Markdown structure or inline formatting. */
+export function hasMarkdownSyntax(text: string): boolean {
+  const trimmed = text.trim()
+  if (!trimmed) return false
+  return MARKDOWN_SYNTAX_RE.test(trimmed)
+}
+
 export async function loadEditorLanguageExtension(lang: EditorLang): Promise<Extension> {
   switch (lang) {
     case 'json': {

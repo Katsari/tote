@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Clip, TransformId } from '~/types/tote'
 import { formatCollectionBreadcrumb } from '~/utils/collections'
-import { clipTypeLabel, formatBytes, formatRelativeAge, lineCount } from '~/utils/format'
+import { clipTypeIcon, clipTypeLabel, formatBytes, formatRelativeAge, lineCount } from '~/utils/format'
 import { looksWrappedTerminalText } from '~/utils/transforms'
 
 const props = defineProps<{
@@ -9,6 +9,8 @@ const props = defineProps<{
   nowMs?: number
   editing: boolean
   copied?: boolean
+  markdownCapable?: boolean
+  markdownPreview?: boolean
   aiConfigured: boolean
   aiRunning: boolean
 }>()
@@ -18,6 +20,7 @@ const emit = defineEmits<{
   transform: [id: TransformId]
   cleanup: []
   toggleEdit: []
+  toggleMarkdownPreview: []
   pickCollection: []
   togglePin: []
   toggleMcp: []
@@ -27,10 +30,12 @@ const isJsonClip = computed(() =>
   props.clip.kind !== 'image' && props.clip.language?.toLowerCase() === 'json',
 )
 
-const isHtmlClip = computed(() =>
-  props.clip.kind !== 'image'
-  && (props.clip.language?.toLowerCase() === 'html' || /<[a-z][\s\S]*>/i.test(props.clip.content)),
-)
+const isHtmlClip = computed(() => {
+  if (props.clip.kind === 'image') return false
+  if (props.clip.language?.toLowerCase() === 'html') return true
+  if (props.markdownCapable || props.clip.language?.toUpperCase() === 'MD') return false
+  return /<\/?(?:!doctype|a|div|span|p|br|hr|h[1-6]|ul|ol|li|table|thead|tbody|tr|th|td|section|article|header|footer|nav|main|strong|em|b|i|code|pre|blockquote|img|form|input|button|select|textarea)\b/i.test(props.clip.content)
+})
 
 const isWrappedTerminalClip = computed(() =>
   (props.clip.kind === 'text' || props.clip.kind === 'code')
@@ -41,19 +46,42 @@ const isWrappedTerminalClip = computed(() =>
 <template>
   <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tote-border)] px-3 py-2">
     <div class="flex min-w-0 flex-wrap items-center gap-2 text-[11px] font-medium text-[var(--tote-text-muted)]">
-      <span class="tote-meta-mono font-mono text-[var(--tote-text)]">{{ clipTypeLabel(props.clip) }}</span>
+      <UIcon
+        :name="clipTypeIcon(props.clip)"
+        class="size-3.5 shrink-0 text-[var(--tote-text)]"
+        :title="clipTypeLabel(props.clip)"
+      />
+      <template v-if="props.clip.kind === 'code' && props.clip.language">
+        <span class="tote-meta-mono font-mono text-[var(--tote-text)]">{{ props.clip.language }}</span>
+        <span class="h-3 w-px shrink-0 bg-[var(--tote-border-strong)]" aria-hidden="true" />
+      </template>
       <span v-if="props.clip.kind === 'image' && props.clip.width && props.clip.height" class="tote-meta-mono font-mono tabular-nums">
         {{ props.clip.width }}×{{ props.clip.height }}
       </span>
       <span v-else class="tote-meta-mono font-mono tabular-nums">
         {{ lineCount(props.clip.content) }} {{ lineCount(props.clip.content) === 1 ? 'line' : 'lines' }}
       </span>
+      <span class="h-3 w-px shrink-0 bg-[var(--tote-border-strong)]" aria-hidden="true" />
       <span class="tote-meta-mono font-mono tabular-nums">{{ formatBytes(props.clip.byteSize) }}</span>
-      <span v-if="props.clip.sourceApp" class="min-w-0 max-w-[110px] truncate">{{ props.clip.sourceApp }}</span>
-      <span class="tote-meta-mono font-mono tabular-nums">{{ formatRelativeAge(props.clip.updatedAt, props.nowMs) }}</span>
+      <template v-if="props.clip.sourceApp">
+        <span class="h-3 w-px shrink-0 bg-[var(--tote-border-strong)]" aria-hidden="true" />
+        <span class="min-w-0 max-w-[110px] truncate">{{ props.clip.sourceApp }}</span>
+      </template>
+      <span class="h-3 w-px shrink-0 bg-[var(--tote-border-strong)]" aria-hidden="true" />
+      <span class="tote-meta-mono font-mono tabular-nums">{{ formatRelativeAge(props.clip.updatedAt, props.nowMs) }} ago</span>
     </div>
 
     <div class="flex min-w-0 flex-wrap items-center gap-1">
+      <UButton
+        v-if="props.markdownCapable && !props.editing"
+        size="xs"
+        color="neutral"
+        variant="ghost"
+        :icon="props.markdownPreview ? 'i-lucide-code-2' : 'i-lucide-eye'"
+        @click="emit('toggleMarkdownPreview')"
+      >
+        {{ props.markdownPreview ? 'Raw' : 'Preview' }}
+      </UButton>
       <UButton
         size="xs"
         :color="props.copied ? 'primary' : 'neutral'"
@@ -68,7 +96,7 @@ const isWrappedTerminalClip = computed(() =>
         </template>
         {{ props.copied ? 'Copied' : 'Copy' }}
       </UButton>
-      <UTooltip v-if="isWrappedTerminalClip" text="Fix wrapped lines and copy">
+      <UTooltip v-if="isWrappedTerminalClip" text="Unwrap lines and copy">
         <UButton
           size="xs"
           color="neutral"

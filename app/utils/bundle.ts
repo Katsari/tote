@@ -23,12 +23,21 @@ export function compileContextBundle(clips: Clip[], note?: string): CompiledBund
   }
 
   clips.forEach((clip, index) => {
-    const headingParts = [`Clip ${index + 1}`, clip.kind.toUpperCase()]
-    if (clip.language && clip.kind === 'code') {
-      headingParts.push(clip.language.toUpperCase())
+    const langUpper = clip.language?.trim().toUpperCase() || ''
+    const isMarkdownClip = clip.kind === 'code' && langUpper === 'MD'
+    const headingParts = [`Clip ${index + 1}`]
+    if (isMarkdownClip) {
+      headingParts.push('MD')
     }
-    if (clip.sourceApp) {
-      headingParts.push(clip.sourceApp)
+    else {
+      headingParts.push(clip.kind.toUpperCase())
+      if (langUpper && clip.kind === 'code') {
+        headingParts.push(langUpper)
+      }
+    }
+    const sourceApp = clip.sourceApp?.trim()
+    if (sourceApp) {
+      headingParts.push(sourceApp)
     }
 
     const header = `## ${headingParts.join(' - ')}`

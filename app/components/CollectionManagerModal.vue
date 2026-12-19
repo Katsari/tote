@@ -303,16 +303,16 @@ async function handlePointerUp(event: PointerEvent) {
             No collections yet. Assign a clip to a collection to organize your shelf.
           </p>
 
-          <div v-else class="divide-y divide-[var(--tote-border)] border-y border-[var(--tote-border)]">
+          <div v-else class="flex flex-col gap-0.5">
             <template v-for="node in tree" :key="node.path">
               <div
                 v-if="dropZone?.path === node.path && dropZone.mode === 'before'"
-                class="h-0.5 bg-[var(--tote-accent)]"
+                class="h-0.5 rounded-full bg-[var(--tote-accent)]"
               />
 
               <div
                 :data-collection-path="node.path"
-                class="flex flex-col py-1.5 transition-colors"
+                class="-mx-1.5 flex flex-col rounded-md px-1.5 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]"
                 :class="[
                   draggingPath === node.path ? 'bg-[var(--tote-surface-selected)] opacity-60' : '',
                   dropZone?.path === node.path && dropZone.mode === 'inside'

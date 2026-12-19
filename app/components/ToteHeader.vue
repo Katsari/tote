@@ -20,9 +20,9 @@ const activeTab = computed<ToteTab>({
 const transformDisabled = computed(() => !store.selectedClip.value || store.selectedClip.value.kind === 'image')
 
 const navTabsUi = {
-  list: 'bg-[var(--tote-surface-subtle)] border border-[var(--tote-border)] p-0.5',
-  indicator: 'bg-[var(--tote-surface-selected)] border border-[var(--tote-border-strong)] shadow-none',
-  trigger: 'text-[var(--tote-text-muted)] data-[state=active]:text-[var(--tote-text)] hover:text-[var(--tote-text)] data-[state=inactive]:hover:bg-[var(--tote-surface-hover)]',
+  list: 'bg-[var(--tote-surface-subtle)] p-0.5 rounded-md',
+  indicator: 'bg-[var(--tote-surface-selected)] shadow-none rounded-sm',
+  trigger: 'text-[var(--tote-text-muted)] data-[state=active]:text-[var(--tote-text)] hover:text-[var(--tote-text)] data-[state=inactive]:hover:bg-[var(--tote-surface-hover)] rounded-sm',
 }
 </script>
 
@@ -79,27 +79,21 @@ const navTabsUi = {
             @click="store.paletteOpen.value = true"
           >
             <span class="hidden sm:inline">Transform</span>
-            <template #trailing>
-              <span class="hidden items-center gap-0.5 sm:inline-flex">
-                <UKbd value="meta" size="sm" />
-                <UKbd value="K" size="sm" />
-              </span>
-            </template>
           </UButton>
         </span>
       </UTooltip>
 
-      <UTooltip :text="store.docked.value ? 'Auto-hide window when you click away (Ctrl+D)' : 'Keep window open when you click away (Ctrl+D)'">
+      <UTooltip :text="store.docked.value ? 'Switch to auto-hide when you click away (Ctrl+D)' : 'Keep window open when you click away (Ctrl+D)'">
         <UButton
           size="xs"
-          :color="store.docked.value ? 'primary' : 'neutral'"
+          color="neutral"
           :variant="store.docked.value ? 'soft' : 'ghost'"
           :icon="store.docked.value ? 'i-lucide-pin' : 'i-lucide-pin-off'"
           :aria-pressed="store.docked.value"
-          :aria-label="store.docked.value ? 'Auto-hide window when you click away (Ctrl+D)' : 'Keep window open when you click away (Ctrl+D)'"
+          :aria-label="store.docked.value ? 'Switch to auto-hide when you click away (Ctrl+D)' : 'Keep window open when you click away (Ctrl+D)'"
           @click="store.toggleDocked()"
         >
-          <span class="hidden md:inline">{{ store.docked.value ? 'Docked' : 'Float' }}</span>
+          <span class="hidden md:inline">{{ store.docked.value ? 'Keep open' : 'Auto-hide' }}</span>
         </UButton>
       </UTooltip>
 

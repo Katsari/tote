@@ -393,7 +393,12 @@ const LANG_FENCE_MAP: Record<string, string> = {
 
 export function wrapInCodeFence(input: string, language?: string | null): string {
   const tag = language ? (LANG_FENCE_MAP[language.toUpperCase()] ?? language.toLowerCase()) : ''
-  const fence = input.includes('```') ? '~~~~' : '```'
+  let fence = '```'
+  if (input.includes('```')) {
+    const tildeRuns = input.match(/~+/g)
+    const maxTildes = tildeRuns ? Math.max(...tildeRuns.map(run => run.length)) : 0
+    fence = '~'.repeat(Math.max(4, maxTildes + 1))
+  }
   return `${fence}${tag}\n${input.replace(/\n$/, '')}\n${fence}`
 }
 
@@ -493,6 +498,15 @@ export const TRANSFORMS: TransformEntry[] = [
     run: stripTrackingParams,
   },
   {
+    id: 'fix-wrapped-lines',
+    label: 'Unwrap lines',
+    description: 'Join broken terminal or PDF line wraps',
+    group: 'Format',
+    icon: 'i-lucide-wrap-text',
+    keywords: ['unwrap', 'terminal', 'pdf', 'join', 'linebreak', 'wrap', 'command', 'lines'],
+    run: fixWrappedLines,
+  },
+  {
     id: 'json-pretty',
     label: 'Format JSON',
     description: 'Format with 2-space indent',
@@ -564,15 +578,6 @@ export const TRANSFORMS: TransformEntry[] = [
     icon: 'i-lucide-percent',
     keywords: ['uri', 'unescape', 'decode'],
     run: decodeUrl,
-  },
-  {
-    id: 'fix-wrapped-lines',
-    label: 'Fix wrapped lines',
-    description: 'Join terminal line wraps',
-    group: 'Text & Code',
-    icon: 'i-lucide-wrap-text',
-    keywords: ['unwrap', 'terminal', 'join', 'linebreak', 'wrap', 'command', 'lines'],
-    run: fixWrappedLines,
   },
   {
     id: 'strip-ansi',

@@ -146,6 +146,7 @@ describe('deterministic developer transforms', () => {
   it('wraps in fenced code block using language tag', () => {
     expect(wrapInCodeFence('const x = 1', 'TS')).toBe('```ts\nconst x = 1\n```')
     expect(wrapInCodeFence('```js\nx\n```')).toBe('~~~~\n```js\nx\n```\n~~~~')
+    expect(wrapInCodeFence('~~~~\n```js\nx\n```\n~~~~')).toBe('~~~~~\n~~~~\n```js\nx\n```\n~~~~\n~~~~~')
   })
 
   it('converts HTML and TSV to Markdown', async () => {
@@ -273,7 +274,7 @@ describe('TRANSFORMS registry', () => {
     expect(TRANSFORMS).toHaveLength(18)
     const labels = Object.fromEntries(TRANSFORMS.map(t => [t.id, t.label]))
     expect(labels).toEqual({
-      'fix-wrapped-lines': 'Fix wrapped lines',
+      'fix-wrapped-lines': 'Unwrap lines',
       'redact-secrets': 'Redact secrets',
       'strip-tracking': 'Clean tracking links',
       'json-pretty': 'Format JSON',

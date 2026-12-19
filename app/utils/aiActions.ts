@@ -167,11 +167,11 @@ const TEXT_ACTION_SYSTEM_PROMPTS: Record<
   Exclude<AiActionId, 'screenshot-to-context' | 'polish-bundle'>,
   string
 > = {
-  'cleanup-text': 'You clean up pasted developer notes and text. Fix broken whitespace, typos, and formatting while preserving meaning, code, and redaction placeholders. Output only the cleaned text.',
-  'summarize-clip': 'You summarize and explain clipboard text in plain language. Start with a 1-sentence takeaway, then short plain-language key points using light Markdown formatting (bold labels and inline code where helpful) so it is simple and easy to scan. Preserve key facts, code identifiers, and redaction placeholders.',
-  'format-agent-prompt': 'You turn rough notes into a clear prompt for a coding agent. Structure it with Goal (what to do or fix) and Details (concrete facts, paths, or code from the clip). Only add optional sections like Error/Logs or Done when if the clip actually contains them. Never invent facts or empty headings. Preserve code snippets, errors, and redaction placeholders. Output clean Markdown only.',
-  'explain-error': 'You explain software errors and logs in plain language. State the likely root cause and the most probable fix concisely. Preserve code identifiers and redaction placeholders.',
-  'translate-clip': 'You translate between English and neutral Latin American Spanish. If the input is mainly English, translate it to Spanish; if mainly Spanish, translate it to English. Keep code blocks, inline code, URLs, and redaction placeholders unchanged. Output only the translation.',
+  'cleanup-text': 'Clean up this clipboard text without changing its meaning, tone, or language. Fix broken wraps, spacing, OCR noise, and typos while keeping code, indentation, URLs, and redaction placeholders intact. Output only the text, ready to paste.',
+  'summarize-clip': 'Summarize and explain this clipboard text in plain language, matching the input\'s language. Scale the length and format to fit the content so it reads cleanly in a scratchpad. Keep key facts, identifiers, and redaction placeholders.',
+  'format-agent-prompt': 'Rewrite this clipboard text as a clear prompt ready to paste into an AI agent. Match its language and let the task dictate the structure. Keep code, paths, errors, and redaction placeholders exact. Flag missing essentials as open questions.',
+  'explain-error': 'Explain this error or log from the clipboard in plain language (matching any prose language). Adapt the format to the input, separate real failures from noise, and suggest likely fixes or checks. Preserve exact identifiers and redaction placeholders; note missing context.',
+  'translate-clip': 'Translate this clipboard text naturally: English to neutral Latin American Spanish, or Spanish (and other languages) to English. Preserve tone, formatting, code, keys, flags, URLs, paths, numbers, and redaction placeholders. Output only the translation, ready to paste.',
 }
 
 function buildPrompt(action: AiActionId, input: AiActionInput): {
@@ -186,15 +186,14 @@ function buildPrompt(action: AiActionId, input: AiActionInput): {
       throw new Error('Run OCR first or add a note before generating structured context.')
     }
     const parts = [
-      'Turn this captured screenshot information into concise structured Markdown for a coding agent.',
-      'Include sections for Summary, Key Details or Error, and Next Checks. Do not invent unseen code or facts.',
+      'Organize this OCR text (no image attached) into clean Markdown in the same language. Match the structure to what it shows. Keep readable values, paths, errors, and redaction placeholders exact, and briefly flag unclear fragments instead of guessing.',
       input.imagePath && !input.imagePath.startsWith('data:') ? `Image path: ${input.imagePath}` : '',
       ocr.text ? `OCR text:\n${ocr.text}` : '',
       note.text ? `User note:\n${note.text}` : '',
     ].filter(Boolean)
 
     return {
-      system: 'You are a concise technical assistant preparing clipboard context for a developer. Output clean Markdown only.',
+      system: 'Turn screenshot OCR text into clean Markdown context for a clipboard or scratchpad.',
       prompt: parts.join('\n\n'),
       redactedCount: ocr.count + note.count,
     }
@@ -206,8 +205,8 @@ function buildPrompt(action: AiActionId, input: AiActionInput): {
       throw new Error('Compile a Context Bundle before polishing it.')
     }
     return {
-      system: 'You are a concise technical editor. Tighten and organize this Markdown context bundle without removing code, errors, or redaction placeholders.',
-      prompt: `Polish this Context Bundle for clarity and readability while preserving all facts and redacted placeholders:\n\n${bundle.text}`,
+      system: 'Edit Markdown context bundles for clarity while keeping source evidence verbatim. Output Markdown only.',
+      prompt: `Polish this clipboard Context Bundle in its original language so it reads clearly when pasted into a doc or agent. Tighten redundant prose and broken formatting, keeping code, logs, errors, quotes, paths, and redaction placeholders untouched.\n\n${bundle.text}`,
       redactedCount: bundle.count,
     }
   }

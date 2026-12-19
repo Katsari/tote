@@ -9,6 +9,12 @@ export default defineAppConfig({
         base: 'cursor-pointer font-medium transition-colors duration-150',
       },
     },
+    input: {
+      slots: {
+        // Prevent WebKitGTK from transitioning outline-color from currentColor (white flash) on focus.
+        base: 'outline-transparent focus:outline-none focus-visible:outline-none',
+      },
+    },
     tabs: {
       slots: {
         trigger: 'cursor-pointer transition-colors duration-150',

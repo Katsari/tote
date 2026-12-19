@@ -43,6 +43,24 @@ export function clipTypeLabel(clip: Clip): string {
   return 'TXT'
 }
 
+export function clipTypeIcon(clip: Clip): string {
+  if (clip.kind === 'image') return 'i-lucide-image'
+  if (clip.kind === 'link') return 'i-lucide-link-2'
+  if (clip.kind === 'color') return 'i-lucide-pipette'
+  if (clip.kind === 'code') {
+    const lang = clip.language?.trim().toUpperCase() || ''
+    if (lang === 'SH' || lang === 'BASH' || lang === 'ZSH') return 'i-lucide-terminal'
+    if (lang === 'JSON') return 'i-lucide-braces'
+    if (lang === 'SQL') return 'i-lucide-database'
+    if (lang === 'HTML' || lang === 'XML') return 'i-lucide-code-xml'
+    if (lang === 'CSS') return 'i-lucide-palette'
+    if (lang === 'MD') return 'i-lucide-file-text'
+    return 'i-lucide-file-code-2'
+  }
+  if (clip.expiresAt != null && !clip.pinned) return 'i-lucide-key-round'
+  return 'i-lucide-file-text'
+}
+
 const UUID_FILENAME_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]+$/i
 
 /**

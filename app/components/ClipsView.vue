@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { TabsItem } from '@nuxt/ui'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import type { Clip, ClipQuickFilter } from '~/types/tote'
@@ -15,6 +14,7 @@ const ClipPreviewPane = defineAsyncComponent(() => import('~/components/ClipPrev
 const ImageAnnotationModal = defineAsyncComponent(() => import('~/components/ImageAnnotationModal.vue'))
 
 const ROW_HEIGHT = 36
+const HEADER_HEIGHT = 28
 const store = useToteStore()
 
 const searchInputRef = ref<{ inputRef?: HTMLInputElement | null } | null>(null)
@@ -31,12 +31,19 @@ useIntervalFn(() => {
   nowMs.value = Date.now()
 }, 10_000)
 
-const filterTabs: TabsItem[] = [
-  { label: 'All', value: 'all' },
-  { label: 'Pins', value: 'pins' },
-  { label: 'Images', value: 'images' },
-  { label: 'Code', value: 'code' },
-]
+const FILTER_LABELS: Record<ClipQuickFilter, string> = {
+  all: 'All types',
+  pins: 'Pins',
+  images: 'Images',
+  code: 'Code',
+}
+
+const FILTER_ICONS: Record<ClipQuickFilter, string> = {
+  all: 'i-lucide-layers',
+  pins: 'i-lucide-pin',
+  images: 'i-lucide-image',
+  code: 'i-lucide-file-code-2',
+}
 
 const quickFilter = computed<ClipQuickFilter>({
   get: () => store.quickFilter.value,
@@ -46,6 +53,15 @@ const quickFilter = computed<ClipQuickFilter>({
     focusSearch(false)
   },
 })
+
+const TYPE_FILTERS: readonly ClipQuickFilter[] = ['all', 'pins', 'images', 'code']
+
+const typeMenuOpen = ref(false)
+
+function selectQuickFilter(val: ClipQuickFilter) {
+  typeMenuOpen.value = false
+  quickFilter.value = val
+}
 
 const collectionsMenuOpen = ref(false)
 const reorderingCollections = ref(false)
@@ -222,10 +238,59 @@ function gridColumnCount(): number {
   return width >= 640 ? 3 : 2
 }
 
+type DisplayRow
+  = | { kind: 'header', key: string, label: string, count: number }
+    | { kind: 'clip', key: string, clip: Clip, index: number }
+
+const displayRows = computed<DisplayRow[]>(() => {
+  const list = store.clips.value
+  const showSections = quickFilter.value === 'all' && store.searchQuery.value.trim().length === 0
+  if (!showSections) {
+    return list.map((clip, index) => ({ kind: 'clip', key: clip.id, clip, index }))
+  }
+  let pinnedCount = 0
+  for (let i = 0; i < list.length; i++) {
+    if (list[i]!.pinned) pinnedCount++
+  }
+  const recentCount = list.length - pinnedCount
+  if (pinnedCount === 0 || recentCount === 0) {
+    return list.map((clip, index) => ({ kind: 'clip', key: clip.id, clip, index }))
+  }
+
+  const out: DisplayRow[] = []
+  let insertedRecentHeader = false
+  for (let i = 0; i < list.length; i++) {
+    const clip = list[i]!
+    if (i === 0 && clip.pinned) {
+      out.push({ kind: 'header', key: 'hdr-pinned', label: 'Pinned', count: pinnedCount })
+    }
+    if (!clip.pinned && !insertedRecentHeader) {
+      insertedRecentHeader = true
+      out.push({ kind: 'header', key: 'hdr-recent', label: 'Most recent', count: recentCount })
+    }
+    out.push({ kind: 'clip', key: clip.id, clip, index: i })
+  }
+  return out
+})
+
+const clipIndexToVirtualIndex = computed(() => {
+  const rows = displayRows.value
+  const map: number[] = []
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!
+    if (row.kind === 'clip') {
+      map[row.index] = i
+    }
+  }
+  return map
+})
+
 const virtualizerOptions = computed(() => ({
-  count: store.clips.value.length,
+  count: displayRows.value.length,
   getScrollElement: () => listContainerRef.value,
-  estimateSize: () => ROW_HEIGHT,
+  estimateSize: (idx: number) => displayRows.value[idx]?.kind === 'header' ? HEADER_HEIGHT : ROW_HEIGHT,
+  paddingStart: 6,
+  paddingEnd: 6,
   overscan: 8,
 }))
 
@@ -233,17 +298,20 @@ const rowVirtualizer = useVirtualizer(virtualizerOptions)
 const totalHeight = computed(() => rowVirtualizer.value.getTotalSize())
 const visibleVirtualRows = computed(() => {
   const items = rowVirtualizer.value.getVirtualItems()
-  const list = store.clips.value
-  const out: Array<{ key: number, index: number, start: number, clip: Clip }> = []
+  const rows = displayRows.value
+  const out: Array<DisplayRow & { start: number }> = []
   for (let i = 0; i < items.length; i++) {
     const vRow = items[i]!
-    const clip = list[vRow.index]
-    if (clip) {
-      out.push({ key: vRow.index, index: vRow.index, start: vRow.start, clip })
+    const entry = rows[vRow.index]
+    if (entry) {
+      out.push({ ...entry, start: vRow.start })
     }
   }
   return out
 })
+
+const hasPinnedSection = computed(() => displayRows.value[0]?.kind === 'header')
+const hidePinIconInRows = computed(() => hasPinnedSection.value || quickFilter.value === 'pins')
 
 const bundlePosById = computed(() => {
   const map = new Map<string, number>()
@@ -256,7 +324,9 @@ const bundlePosById = computed(() => {
 
 watch(() => store.selectedIndex.value, (idx) => {
   if (idx >= 0 && store.clips.value.length > 0) {
-    rowVirtualizer.value.scrollToIndex(idx, { align: 'auto' })
+    const vIdx = clipIndexToVirtualIndex.value[idx] ?? idx
+    const scrollTarget = (vIdx === 1 && displayRows.value[0]?.kind === 'header') ? 0 : vIdx
+    rowVirtualizer.value.scrollToIndex(scrollTarget, { align: 'auto' })
   }
 })
 
@@ -456,8 +526,8 @@ function closeRowContextMenu() {
 
 <template>
   <section class="flex min-h-0 flex-1 flex-col">
-    <!-- Search + filter strip -->
-    <div class="flex flex-col gap-2 border-b border-[var(--tote-border)] bg-[var(--tote-bg)] px-3 py-2">
+    <!-- Single merged search + filter bar -->
+    <div class="flex h-10 shrink-0 items-center gap-1.5 border-b border-[var(--tote-border)] bg-[var(--tote-bg)] px-2.5 transition-[border-color] duration-150 focus-within:border-[var(--tote-accent)]">
       <UInput
         ref="searchInputRef"
         v-model="store.searchQuery.value"
@@ -466,12 +536,13 @@ function closeRowContextMenu() {
         aria-controls="tote-clip-list"
         :aria-activedescendant="activeClipOptionId"
         icon="i-lucide-search"
-        placeholder="Search clips, image text, app, or collection..."
+        placeholder="Search clips, OCR text, app, or collection..."
         size="sm"
-        variant="subtle"
+        variant="none"
+        :ui="{ base: 'focus:outline-none focus-visible:outline-none' }"
         autocomplete="off"
         spellcheck="false"
-        class="w-full"
+        class="min-w-0 flex-1"
       >
         <template #trailing>
           <div class="flex items-center gap-1.5">
@@ -492,19 +563,50 @@ function closeRowContextMenu() {
         </template>
       </UInput>
 
-      <div class="flex min-w-0 items-center justify-between gap-2">
-        <UTabs
-          v-model="quickFilter"
-          :items="filterTabs"
-          size="xs"
-          variant="link"
-          color="neutral"
-          :content="false"
-          class="min-w-0"
-        />
+      <div class="flex shrink-0 items-center gap-1">
+        <UPopover
+          v-model:open="typeMenuOpen"
+          mode="hover"
+          :open-delay="60"
+          :close-delay="140"
+          :content="{ align: 'end', sideOffset: 6 }"
+          :ui="{ content: 'min-w-[164px] p-1' }"
+        >
+          <UButton
+            size="xs"
+            :color="quickFilter !== 'all' ? 'primary' : 'neutral'"
+            :variant="quickFilter !== 'all' ? 'soft' : 'ghost'"
+            :icon="FILTER_ICONS[quickFilter]"
+            trailing-icon="i-lucide-chevron-down"
+            aria-label="Filter by clip type"
+            @click="typeMenuOpen = !typeMenuOpen"
+          >
+            <span class="hidden sm:inline">{{ FILTER_LABELS[quickFilter] }}</span>
+          </UButton>
 
-        <div class="flex shrink-0 items-center gap-1.5">
-          <UPopover
+          <template #content>
+            <div class="flex flex-col space-y-0.5">
+              <button
+                v-for="value in TYPE_FILTERS"
+                :key="value"
+                type="button"
+                class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors duration-100 hover:bg-[var(--ui-bg-elevated)]"
+                :class="quickFilter === value
+                  ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent)]'
+                  : 'text-[var(--tote-text)]'"
+                @click="selectQuickFilter(value)"
+              >
+                <span class="flex items-center gap-2">
+                  <UIcon :name="FILTER_ICONS[value]" class="size-3.5 shrink-0 opacity-80" />
+                  <span>{{ FILTER_LABELS[value] }}</span>
+                </span>
+                <UIcon v-if="quickFilter === value" name="i-lucide-check" class="size-3.5 shrink-0" />
+              </button>
+            </div>
+          </template>
+        </UPopover>
+
+        <UPopover
             v-model:open="collectionsMenuOpen"
             :mode="reorderingCollections ? 'click' : 'hover'"
             :open-delay="60"
@@ -695,7 +797,6 @@ function closeRowContextMenu() {
               @click="store.previewOpen.value = !store.previewOpen.value"
             />
           </UTooltip>
-        </div>
       </div>
     </div>
 
@@ -745,15 +846,15 @@ function closeRowContextMenu() {
         class="tote-contain min-h-0 overflow-y-auto bg-[var(--tote-bg)]"
         :class="store.previewOpen.value ? 'w-full sm:w-[50%] sm:border-r sm:border-[var(--tote-border)]' : 'w-full'"
       >
-        <!-- Skeleton loading rows (fixed 36px height = 0 CLS) -->
-        <div v-if="store.loadingClips.value" class="divide-y divide-[var(--tote-border)]">
+        <!-- Skeleton loading rows (borderless rounded rhythm, fixed 36px height = 0 CLS) -->
+        <div v-if="store.loadingClips.value" class="flex flex-col gap-0.5 px-1.5 py-1.5">
           <div
             v-for="n in 8"
             :key="n"
-            class="flex h-9 items-center gap-2.5 px-3"
+            class="flex h-9 items-center gap-2.5 rounded-md px-2"
           >
             <div class="h-3 w-3 rounded-xs bg-[var(--tote-surface-subtle)]" />
-            <div class="h-3 w-8 rounded-xs bg-[var(--tote-surface-subtle)]" />
+            <div class="h-4 w-4 rounded-sm bg-[var(--tote-surface-subtle)]" />
             <div class="h-3 flex-1 rounded-xs bg-[var(--tote-surface-subtle)]" />
             <div class="h-3 w-7 rounded-xs bg-[var(--tote-surface-subtle)]" />
           </div>
@@ -823,43 +924,55 @@ function closeRowContextMenu() {
           @contextmenu="openRowContextMenu"
         />
 
-        <!-- Virtualized compact rows -->
+        <!-- Virtualized borderless rounded rows with optional Pinned / Most recent headers -->
         <div
           v-else
           class="relative w-full"
           :style="{ height: `${totalHeight}px` }"
         >
-          <ClipListRow
-            v-for="row in visibleVirtualRows"
-            :key="row.key"
-            v-memo="[
-              row.clip,
-              row.index,
-              row.start,
-              store.selectedIndex.value === row.index,
-              store.pulsedClipId.value === row.clip.id,
-              store.copiedClipId.value === row.clip.id,
-              store.previewOpen.value,
-              store.bundleClipIds.value.length > 0,
-              bundlePosById.get(row.clip.id) ?? 0,
-              nowMs,
-            ]"
-            :clip="row.clip"
-            :index="row.index"
-            :start="row.start"
-            :selected="store.selectedIndex.value === row.index"
-            :pulsed="store.pulsedClipId.value === row.clip.id"
-            :copied="store.copiedClipId.value === row.clip.id"
-            :preview-open="store.previewOpen.value"
-            :bundle-active="store.bundleClipIds.value.length > 0"
-            :bundle-pos="bundlePosById.get(row.clip.id) ?? 0"
-            :now-ms="nowMs"
-            @select="handleRowSelect"
-            @open-preview="c => { store.selectedClipId.value = c.id; store.previewOpen.value = true }"
-            @toggle-bundle="c => store.toggleBundleClip(c)"
-            @quick-copy="handleRowQuickCopy"
-            @contextmenu="openRowContextMenu"
-          />
+          <template v-for="row in visibleVirtualRows" :key="row.key">
+            <div
+              v-if="row.kind === 'header'"
+              role="presentation"
+              class="absolute left-0 right-0 top-0 flex h-7 items-center justify-between px-3.5 text-[11px] font-medium text-[var(--tote-text-muted)]"
+              :style="{ transform: `translateY(${row.start}px)` }"
+            >
+              <span>{{ row.label }}</span>
+              <span class="tote-meta-mono font-mono tabular-nums opacity-75">{{ row.count }}</span>
+            </div>
+            <ClipListRow
+              v-else
+              v-memo="[
+                row.clip,
+                row.index,
+                row.start,
+                store.selectedIndex.value === row.index,
+                store.pulsedClipId.value === row.clip.id,
+                store.copiedClipId.value === row.clip.id,
+                store.previewOpen.value,
+                store.bundleClipIds.value.length > 0,
+                bundlePosById.get(row.clip.id) ?? 0,
+                hidePinIconInRows,
+                nowMs,
+              ]"
+              :clip="row.clip"
+              :index="row.index"
+              :start="row.start"
+              :selected="store.selectedIndex.value === row.index"
+              :pulsed="store.pulsedClipId.value === row.clip.id"
+              :copied="store.copiedClipId.value === row.clip.id"
+              :preview-open="store.previewOpen.value"
+              :bundle-active="store.bundleClipIds.value.length > 0"
+              :bundle-pos="bundlePosById.get(row.clip.id) ?? 0"
+              :hide-pin-icon="hidePinIconInRows"
+              :now-ms="nowMs"
+              @select="handleRowSelect"
+              @open-preview="c => { store.selectedClipId.value = c.id; store.previewOpen.value = true }"
+              @toggle-bundle="c => store.toggleBundleClip(c)"
+              @quick-copy="handleRowQuickCopy"
+              @contextmenu="openRowContextMenu"
+            />
+          </template>
         </div>
       </div>
 
@@ -882,31 +995,38 @@ function closeRowContextMenu() {
       </Transition>
     </div>
 
-    <!-- Compact keycap footer -->
-    <footer class="flex h-8 shrink-0 items-center justify-between border-t border-[var(--tote-border)] bg-[var(--tote-surface)] px-3 text-[11px] text-[var(--tote-text-muted)]">
-      <div class="flex min-w-0 flex-1 items-center gap-3 overflow-x-auto">
+    <!-- Simplified footer shortcuts (context-aware Edit/Annotate + clickable Help) -->
+    <footer class="flex h-7 shrink-0 items-center justify-between border-t border-[var(--tote-border)] bg-[var(--tote-surface)] px-3 text-[11px] text-[var(--tote-text-muted)]">
+      <div class="flex min-w-0 items-center gap-3 overflow-x-auto">
         <span class="inline-flex items-center gap-1 whitespace-nowrap">
           <UKbd value="enter" size="sm" /> Paste
         </span>
         <span class="inline-flex items-center gap-1 whitespace-nowrap">
-          <UKbd value="1-9" size="sm" /> / <UKbd value="Alt" size="sm" /><UKbd value="1-9" size="sm" /> Quick
+          <UKbd value="1-9" size="sm" /> Quick
         </span>
         <span class="hidden items-center gap-1 whitespace-nowrap sm:inline-flex">
-          <UKbd value="Ctrl" size="sm" /><UKbd value="E" size="sm" /> Edit
+          <UKbd value="Ctrl" size="sm" /><UKbd value="B" size="sm" /> Bundle
         </span>
-        <span class="hidden items-center gap-1 whitespace-nowrap md:inline-flex">
-          <UKbd value="Ctrl" size="sm" /><UKbd value="Space" size="sm" /> Preview
-        </span>
-        <span class="hidden items-center gap-1 whitespace-nowrap lg:inline-flex">
-          <UKbd value="?" size="sm" /> / <UKbd value="Ctrl" size="sm" /><UKbd value="/" size="sm" /> Help
+        <span class="hidden items-center gap-1 whitespace-nowrap sm:inline-flex">
+          <UKbd value="Ctrl" size="sm" /><UKbd value="E" size="sm" /> {{ store.selectedClip.value?.kind === 'image' ? 'Annotate' : 'Edit' }}
         </span>
       </div>
-      <span
-        v-if="store.health.value?.displayServer === 'browser'"
-        class="tote-meta-mono whitespace-nowrap font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]"
-      >
-        Preview mode
-      </span>
+      <div class="flex shrink-0 items-center gap-2.5">
+        <span
+          v-if="store.health.value?.displayServer === 'browser'"
+          class="tote-meta-mono whitespace-nowrap font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]"
+        >
+          Preview mode
+        </span>
+        <button
+          type="button"
+          class="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-sm px-1 py-0.5 text-[11px] text-[var(--tote-text-muted)] transition-colors duration-100 hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)]"
+          @click="store.helpOpen.value = true"
+        >
+          <UKbd value="?" size="sm" />
+          <span class="hidden sm:inline">Shortcuts</span>
+        </button>
+      </div>
     </footer>
 
     <ClipContextMenu

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { UrlPreview } from '~/types/tote'
 import { resolveImageSrc, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
-import { type EditorLang, detectEditorLanguage, normalizeEditorLang } from '~/utils/cmLanguages'
+import { type EditorLang, detectEditorLanguage, hasMarkdownSyntax, normalizeEditorLang } from '~/utils/cmLanguages'
 import { type ParsedColor, getColorSurfaceContrast, parseColorFormats } from '~/utils/colors'
 import { formatUserError } from '~/utils/format'
 
 const ToteCodeEditor = defineAsyncComponent(() => import('~/components/ToteCodeEditor.vue'))
+const ToteMarkdownPreview = defineAsyncComponent(() => import('~/components/ToteMarkdownPreview.vue'))
 const ImageAnnotationModal = defineAsyncComponent(() => import('~/components/ImageAnnotationModal.vue'))
 
 const props = defineProps<{
@@ -25,6 +26,7 @@ const copiedField = ref<string | null>(null)
 const savingEdit = ref(false)
 const imageFailed = ref(false)
 const annotateOpen = ref(false)
+const markdownPreview = ref(true)
 let copiedFieldTimer: ReturnType<typeof setTimeout> | null = null
 let urlPreviewTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -65,6 +67,18 @@ const previewLanguage = computed<EditorLang>(() => {
   const mapped = normalizeEditorLang(clip.value?.language)
   if (mapped) return mapped
   return detectEditorLanguage(clip.value?.content ?? '')
+})
+
+const isMarkdownClip = computed(() => {
+  const c = clip.value
+  if (!c || c.summary) return false
+  if (c.kind === 'code' && c.language?.toUpperCase() === 'MD') return true
+  if (c.kind === 'text' && hasMarkdownSyntax(c.content)) return true
+  return false
+})
+
+watch(() => clip.value?.id, () => {
+  markdownPreview.value = true
 })
 
 const activeReceipt = computed(() => {
@@ -360,10 +374,10 @@ async function copyText(text: string, keyOrLabel: string, showToast = false) {
 
 async function runScreenshotContext() {
   if (!clip.value || clip.value.kind !== 'image' || store.aiRunning.value) return
+  if (!clip.value.ocrText?.trim()) return
   const result = await store.runAiAction('screenshot-to-context', {
-    ocrText: clip.value.ocrText ?? '',
+    ocrText: clip.value.ocrText,
     imagePath: clip.value.imagePath,
-    note: clip.value.preview,
   })
   if (result) {
     await copyText(result, 'summary', true)
@@ -390,12 +404,15 @@ async function runTextCleanup() {
       :now-ms="props.nowMs"
       :editing="store.editingClip.value"
       :copied="store.copiedClipId.value === clip.id"
+      :markdown-capable="isMarkdownClip"
+      :markdown-preview="markdownPreview"
       :ai-configured="store.aiConfigured.value"
       :ai-running="store.aiRunning.value"
       @copy="void store.pasteClip(clip, { copyOnly: true })"
       @transform="id => clip && void store.applyTransform(clip, id, 'copy')"
       @cleanup="void runTextCleanup()"
       @toggle-edit="store.editingClip.value = !store.editingClip.value"
+      @toggle-markdown-preview="markdownPreview = !markdownPreview"
       @pick-collection="store.openCollectionPicker(clip)"
       @toggle-pin="void store.togglePin(clip)"
       @toggle-mcp="void store.toggleMcpShared(clip)"
@@ -499,14 +516,14 @@ async function runTextCleanup() {
 
       <!-- Image preview -->
       <div v-else-if="clip.kind === 'image'" class="flex flex-col gap-3 p-3">
-        <div class="overflow-hidden rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] p-2">
+        <div class="overflow-hidden rounded-md bg-[var(--tote-surface-subtle)] p-2.5">
           <img
             v-if="imageSrc && !imageFailed"
             :src="imageSrc"
             :alt="clip.preview"
             :width="clip.width ?? undefined"
             :height="clip.height ?? undefined"
-            class="max-h-[220px] w-full object-contain"
+            class="max-h-[240px] w-full rounded-sm object-contain"
             @error="imageFailed = true"
           >
           <div
@@ -524,7 +541,7 @@ async function runTextCleanup() {
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-1.5">
+        <div class="flex flex-wrap items-center gap-1">
           <UButton
             size="xs"
             color="primary"
@@ -533,15 +550,6 @@ async function runTextCleanup() {
             @click="annotateOpen = true"
           >
             Annotate
-          </UButton>
-          <UButton
-            size="xs"
-            :color="store.copiedClipId.value === clip.id ? 'primary' : 'neutral'"
-            variant="soft"
-            :icon="store.copiedClipId.value === clip.id ? 'i-lucide-check' : 'i-lucide-image'"
-            @click="void store.pasteClip(clip, { copyOnly: true })"
-          >
-            {{ store.copiedClipId.value === clip.id ? 'Copied' : 'Copy image' }}
           </UButton>
           <UButton
             v-if="clip.imagePath && !clip.imagePath.startsWith('data:')"
@@ -564,47 +572,51 @@ async function runTextCleanup() {
           >
             {{ clip.ocrText ? 'Re-run OCR' : 'Run OCR' }}
           </UButton>
+          <UTooltip
+            v-if="store.aiConfigured.value"
+            :text="clip.ocrText?.trim() ? 'Organize OCR text as Markdown context' : 'Run OCR first so AI has text to read'"
+          >
+            <UButton
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              icon="i-lucide-sparkles"
+              :loading="store.aiRunning.value"
+              :disabled="store.aiRunning.value || !clip.ocrText?.trim()"
+              @click="void runScreenshotContext()"
+            >
+              Summarize for AI
+            </UButton>
+          </UTooltip>
           <span
             v-if="ocrProgressMessage"
             role="status"
             aria-live="polite"
-            class="text-xs text-[var(--tote-text-muted)]"
+            class="pl-1 text-xs text-[var(--tote-text-muted)]"
           >
             {{ ocrProgressMessage }}
           </span>
-          <UButton
-            v-if="clip.ocrText"
-            size="xs"
-            :color="copiedField === 'ocr' ? 'primary' : 'neutral'"
-            :variant="copiedField === 'ocr' ? 'soft' : 'ghost'"
-            :icon="copiedField === 'ocr' ? 'i-lucide-check' : 'i-lucide-copy'"
-            @click="void copyText(clip.ocrText, 'ocr')"
-          >
-            {{ copiedField === 'ocr' ? 'Copied' : 'Copy OCR' }}
-          </UButton>
-          <UButton
-            v-if="store.aiConfigured.value"
-            size="xs"
-            color="neutral"
-            variant="ghost"
-            icon="i-lucide-sparkles"
-            :loading="store.aiRunning.value"
-            :disabled="store.aiRunning.value"
-            @click="void runScreenshotContext()"
-          >
-            Summarize for AI
-          </UButton>
         </div>
 
-        <div class="border-t border-[var(--tote-border)] pt-2.5">
+        <div class="pt-1">
           <div class="mb-1 flex items-center justify-between gap-2">
             <p class="text-xs font-medium text-[var(--tote-text)]">
               Text in image
             </p>
+            <UButton
+              v-if="clip.ocrText"
+              size="xs"
+              :color="copiedField === 'ocr' ? 'primary' : 'neutral'"
+              :variant="copiedField === 'ocr' ? 'soft' : 'ghost'"
+              :icon="copiedField === 'ocr' ? 'i-lucide-check' : 'i-lucide-copy'"
+              @click="void copyText(clip.ocrText, 'ocr')"
+            >
+              {{ copiedField === 'ocr' ? 'Copied' : 'Copy OCR' }}
+            </UButton>
           </div>
           <pre
             v-if="clip.ocrText"
-            class="whitespace-pre-wrap break-words font-mono text-[13px] leading-[1.5] text-[var(--tote-text)] [overflow-wrap:anywhere]"
+            class="whitespace-pre-wrap break-words rounded-md bg-[var(--tote-surface-subtle)] p-2.5 font-mono text-[13px] leading-[1.5] text-[var(--tote-text)] [overflow-wrap:anywhere]"
           >{{ clip.ocrText }}</pre>
           <div v-else class="flex flex-col gap-1 text-xs text-[var(--tote-text-muted)]">
             <p v-if="store.ocrStatus.value?.status === 'model_not_installed'">
@@ -680,7 +692,7 @@ async function runTextCleanup() {
 
         <div
           v-if="colorContrast"
-          class="grid grid-cols-2 gap-3 border-b border-[var(--tote-border)] pb-2.5 text-[11px] font-medium"
+          class="grid grid-cols-2 gap-3 rounded-md bg-[var(--tote-surface-subtle)] px-3 py-2 text-[11px] font-medium"
         >
           <div class="flex min-w-0 items-center justify-between gap-2">
             <span class="truncate text-[var(--tote-text-muted)]">Dark surface</span>
@@ -696,11 +708,11 @@ async function runTextCleanup() {
           </div>
         </div>
 
-        <div v-if="colorFormats" class="divide-y divide-[var(--tote-border)] border-b border-[var(--tote-border)]">
+        <div v-if="colorFormats" class="flex flex-col gap-0.5">
           <div
             v-for="key in COLOR_FORMAT_ORDER"
             :key="key"
-            class="flex items-center justify-between gap-2 py-2 text-xs"
+            class="-mx-2 flex items-center justify-between gap-2 rounded-md px-2 py-2 text-xs transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]"
           >
             <span class="tote-meta-mono shrink-0 font-mono text-[11px] font-medium uppercase text-[var(--tote-text-muted)]">
               {{ key }}
@@ -716,6 +728,24 @@ async function runTextCleanup() {
             </button>
           </div>
         </div>
+      </div>
+
+      <!-- Rendered Markdown preview (lazy Nuxt UI UEditor, read-only) -->
+      <div v-else-if="isMarkdownClip && markdownPreview">
+        <Suspense v-if="clip.content.length <= 100_000">
+          <ToteMarkdownPreview :content="clip.content" aria-label="Markdown preview" />
+          <template #fallback>
+            <div class="flex flex-col gap-2 p-4">
+              <div class="h-4 w-2/5 rounded-xs bg-[var(--tote-surface-subtle)]" />
+              <div class="h-3.5 w-full rounded-xs bg-[var(--tote-surface-subtle)]" />
+              <div class="h-3.5 w-4/5 rounded-xs bg-[var(--tote-surface-subtle)]" />
+            </div>
+          </template>
+        </Suspense>
+        <pre
+          v-else
+          class="tote-code-fallback m-0 overflow-x-auto p-3 font-mono text-[13px] leading-[1.5] text-[var(--tote-text)]"
+        ><code>{{ clip.content }}</code></pre>
       </div>
 
       <!-- Code preview (shared read-only CodeMirror 6) -->
@@ -742,7 +772,7 @@ async function runTextCleanup() {
 
       <!-- Link preview -->
       <div v-else-if="clip.kind === 'link'" class="flex min-w-0 flex-col gap-3 p-3">
-        <div class="flex min-w-0 flex-col gap-2 rounded-md border border-[var(--tote-border)] bg-[var(--tote-surface)] p-3">
+        <div class="flex min-w-0 flex-col gap-2 rounded-md bg-[var(--tote-surface-subtle)] p-3">
           <div class="flex items-center justify-between gap-2 text-[11px] text-[var(--tote-text-muted)]">
             <span class="tote-meta-mono inline-flex min-w-0 items-center gap-1.5 font-mono">
               <UIcon name="i-lucide-globe" class="size-3.5 shrink-0 text-[var(--tote-accent)]" />
@@ -754,8 +784,8 @@ async function runTextCleanup() {
           </div>
 
           <div v-if="urlPreviewLoading" class="flex flex-col gap-1.5 py-0.5">
-            <div class="h-3.5 w-3/4 rounded-xs bg-[var(--tote-surface-subtle)]" />
-            <div class="h-3 w-full rounded-xs bg-[var(--tote-surface-subtle)]" />
+            <div class="h-3.5 w-3/4 rounded-xs bg-[var(--tote-surface-hover)]" />
+            <div class="h-3 w-full rounded-xs bg-[var(--tote-surface-hover)]" />
           </div>
           <template v-else-if="urlPreview?.title || urlPreview?.description">
             <p v-if="urlPreview.title" class="text-[13px] font-semibold leading-snug text-[var(--tote-text)]">
@@ -769,7 +799,7 @@ async function runTextCleanup() {
             {{ urlPreview.skippedReason }}
           </p>
 
-          <p dir="auto" class="tote-meta-mono min-w-0 break-all border-t border-[var(--tote-border)] pt-2 font-mono text-[11px] leading-relaxed text-[var(--tote-text-muted)]">
+          <p dir="auto" class="tote-meta-mono min-w-0 break-all pt-1 font-mono text-[11px] leading-relaxed text-[var(--tote-text-muted)]">
             {{ clip.content }}
           </p>
         </div>
