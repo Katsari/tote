@@ -155,6 +155,14 @@ pub fn paste_clip(
         };
         let safe_path = resolve_safe_image_path(&state.images_dir, img_path)?;
         state.paste_backend.copy_image(&safe_path)?;
+    } else if clip.kind == ClipKind::File && !opts.plain_text {
+        let paths: Vec<String> = clip
+            .content
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        state.paste_backend.copy_files(&paths)?;
     } else {
         let text = plain_text_payload(&clip, &state.images_dir)?;
         state.paste_backend.copy_text(&text)?;
@@ -193,8 +201,28 @@ pub fn copy_text(state: State<'_, AppState>, text: String) -> ToteResult<()> {
 
 #[tauri::command]
 pub fn delete_clip(state: State<'_, AppState>, id: String) -> ToteResult<bool> {
-    // Keep image files on disk so Undo can restore deleted image clips.
+    // Keep image files briefly on disk so Undo can restore deleted image clips;
+    // the frontend triggers `cleanup_orphaned_image` once the Undo window ends
+    // and startup runs `sweep_orphaned_images` for any remaining orphans.
     state.lock_db()?.delete_clip(&id)
+}
+
+#[tauri::command]
+pub fn cleanup_orphaned_image(state: State<'_, AppState>, image_path: String) -> ToteResult<bool> {
+    let safe_path = resolve_safe_image_path(&state.images_dir, &image_path)?;
+    let safe_str = safe_path.to_string_lossy().to_string();
+    let referenced = {
+        let db = state.lock_db()?;
+        db.is_image_path_referenced(&safe_str)? || db.is_image_path_referenced(&image_path)?
+    };
+    if referenced {
+        return Ok(false);
+    }
+    match std::fs::remove_file(&safe_path) {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err.into()),
+    }
 }
 
 #[tauri::command]
@@ -352,10 +380,30 @@ pub struct AppSettings {
     pub history_limit: usize,
     #[serde(default)]
     pub click_to_copy: bool,
+    #[serde(default = "default_clip_sort_order")]
+    pub clip_sort_order: String,
+    #[serde(default = "default_show_shortcut_bar")]
+    pub show_shortcut_bar: bool,
     #[serde(default)]
     pub autostart: bool,
     #[serde(default = "default_open_at_cursor")]
     pub open_at_cursor: bool,
+}
+
+fn default_show_shortcut_bar() -> bool {
+    true
+}
+
+fn default_clip_sort_order() -> String {
+    "pinned-first".to_string()
+}
+
+fn normalize_clip_sort_order(raw: &str) -> String {
+    if raw.trim().eq_ignore_ascii_case("recent") {
+        "recent".to_string()
+    } else {
+        "pinned-first".to_string()
+    }
 }
 
 fn resolve_mcp_binary_path() -> String {
@@ -448,6 +496,10 @@ pub fn get_app_settings(app: AppHandle, state: State<'_, AppState>) -> ToteResul
         .get_setting(setting_keys::OPEN_AT_CURSOR)?
         .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
         .unwrap_or(true);
+    let show_shortcut_bar = db
+        .get_setting(setting_keys::SHOW_SHORTCUT_BAR)?
+        .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
+        .unwrap_or(true);
     Ok(AppSettings {
         ai_provider: db
             .get_setting(setting_keys::AI_PROVIDER)?
@@ -472,6 +524,11 @@ pub fn get_app_settings(app: AppHandle, state: State<'_, AppState>) -> ToteResul
             .unwrap_or_else(default_global_shortcut),
         history_limit: db.get_history_limit(),
         click_to_copy: db.get_bool_setting(setting_keys::CLICK_TO_COPY),
+        clip_sort_order: db
+            .get_setting(setting_keys::CLIP_SORT_ORDER)?
+            .map(|v| normalize_clip_sort_order(&v))
+            .unwrap_or_else(default_clip_sort_order),
+        show_shortcut_bar,
         autostart,
         open_at_cursor,
     })
@@ -550,6 +607,16 @@ pub fn set_app_settings(
                 "false"
             },
         )?;
+        let normalized_clip_sort_order = normalize_clip_sort_order(&settings.clip_sort_order);
+        db.set_setting(setting_keys::CLIP_SORT_ORDER, &normalized_clip_sort_order)?;
+        db.set_setting(
+            setting_keys::SHOW_SHORTCUT_BAR,
+            if settings.show_shortcut_bar {
+                "true"
+            } else {
+                "false"
+            },
+        )?;
         db.set_setting(
             setting_keys::AUTOSTART,
             if settings.autostart {
@@ -603,6 +670,8 @@ pub fn set_app_settings(
         global_shortcut: normalized_shortcut,
         history_limit: settings.history_limit,
         click_to_copy: settings.click_to_copy,
+        clip_sort_order: normalize_clip_sort_order(&settings.clip_sort_order),
+        show_shortcut_bar: settings.show_shortcut_bar,
         autostart: settings.autostart,
         open_at_cursor: settings.open_at_cursor,
     })
@@ -617,6 +686,60 @@ pub fn save_active_bundle(state: State<'_, AppState>, bundle: String) -> ToteRes
         db.set_setting(setting_keys::ACTIVE_BUNDLE, &bundle)?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn create_bundle_clip(state: State<'_, AppState>, markdown: String) -> ToteResult<Clip> {
+    let trimmed = markdown.trim();
+    if trimmed.is_empty() {
+        return Err(ToteError::InvalidInput("bundle cannot be empty".to_string()));
+    }
+    let content = format!("{trimmed}\n");
+    let db = state.lock_db()?;
+    db.set_setting(setting_keys::ACTIVE_BUNDLE, &content)?;
+    insert_markdown_clip(&db, content, "Context Bundle")
+}
+
+#[tauri::command]
+pub fn create_generated_clip(
+    state: State<'_, AppState>,
+    markdown: String,
+    source_app: String,
+) -> ToteResult<Clip> {
+    let trimmed = markdown.trim();
+    if trimmed.is_empty() {
+        return Err(ToteError::InvalidInput("content cannot be empty".to_string()));
+    }
+    let label = source_app.trim();
+    let source = if label.is_empty() { "AI" } else { label };
+    let content = format!("{trimmed}\n");
+    let db = state.lock_db()?;
+    insert_markdown_clip(&db, content, source)
+}
+
+fn insert_markdown_clip(db: &crate::db::Db, content: String, source_app: &str) -> ToteResult<Clip> {
+    let preview = crate::classifier::make_preview(&content, 160);
+    let content_hash = crate::classifier::hash_bytes(content.as_bytes());
+    let byte_size = content.len() as i64;
+    let new_clip = crate::db::NewClip {
+        id: None,
+        kind: ClipKind::Code,
+        content,
+        preview,
+        language: Some("MD".to_string()),
+        image_path: None,
+        width: None,
+        height: None,
+        byte_size,
+        ocr_text: None,
+        source_app: Some(source_app.to_string()),
+        content_hash,
+        pinned: false,
+        collection: None,
+        mcp_shared: false,
+        expires_at: None,
+    };
+    db.upsert_clip(new_clip)
 }
 
 #[tauri::command]

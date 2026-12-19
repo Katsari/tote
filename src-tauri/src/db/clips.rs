@@ -477,6 +477,36 @@ impl Db {
         self.fetch_clip_or_not_found(id)
     }
 
+    /// Returns all non-empty image paths currently referenced by clips in SQLite.
+    pub fn list_referenced_image_paths(&self) -> ToteResult<std::collections::HashSet<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT image_path FROM clips WHERE image_path IS NOT NULL AND image_path != ''",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut set = std::collections::HashSet::new();
+        for row in rows {
+            set.insert(row?);
+        }
+        Ok(set)
+    }
+
+    /// Checks whether any clip row currently references `path` (matching either
+    /// full path or filename inside `images_dir`).
+    pub fn is_image_path_referenced(&self, path: &str) -> ToteResult<bool> {
+        let filename = Path::new(path)
+            .file_name()
+            .and_then(|f| f.to_str())
+            .unwrap_or(path);
+        let suffix = format!("%/{filename}");
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM clips
+             WHERE image_path = ?1 OR image_path = ?2 OR image_path LIKE ?3",
+            params![path, filename, suffix],
+            |r| r.get(0),
+        )?;
+        Ok(count > 0)
+    }
+
     /// Re-roots any image_path pointing outside `images_dir` when the matching
     /// filename exists inside `images_dir` (e.g. after moving data directories).
     pub fn repair_image_paths(&self, images_dir: &Path) -> ToteResult<usize> {
@@ -542,8 +572,8 @@ impl Db {
             ));
         }
 
-        let (kind, language) = if existing.kind == ClipKind::Image {
-            (ClipKind::Image, existing.language)
+        let (kind, language) = if existing.kind == ClipKind::Image || existing.kind == ClipKind::File {
+            (existing.kind, existing.language)
         } else {
             let class = classify_text(content);
             (class.kind, class.language)

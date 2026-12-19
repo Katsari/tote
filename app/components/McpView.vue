@@ -91,7 +91,7 @@ async function copyConfigSnippet() {
 
 <template>
   <section class="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--tote-bg)]">
-    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tote-border)] bg-[var(--tote-surface)] px-5 py-2.5 text-xs">
+    <div class="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 bg-[var(--tote-bg)] px-5 py-2 text-xs">
       <div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
         <span class="font-medium text-[var(--tote-text)]">
           {{ store.health.value?.displayServer === 'browser' ? 'Local MCP server: Preview mode' : 'Local MCP server: Configured (stdio)' }}
@@ -133,8 +133,8 @@ async function copyConfigSnippet() {
           </span>
         </div>
 
-        <p v-if="store.allAgentClips.value.length === 0" class="py-1 text-xs text-[var(--tote-text-muted)]">
-          No clips from an agent yet. Items an agent sends to Tote show up here.
+        <p v-if="store.allAgentClips.value.length === 0" class="py-1 text-xs text-[var(--tote-text-muted)]/80">
+          None yet. Items pushed by an agent appear here.
         </p>
 
         <div v-else class="flex flex-col gap-0.5">
@@ -416,7 +416,7 @@ async function copyConfigSnippet() {
             {{ copiedConfig ? 'Copied' : 'Copy config' }}
           </UButton>
         </div>
-        <pre class="tote-meta-mono max-w-full overflow-x-auto rounded-md bg-[var(--tote-surface)] px-3.5 py-3 font-mono text-[11px] leading-relaxed text-[var(--tote-text)]">{{ clientConfigSnippet }}</pre>
+        <pre class="tote-meta-mono max-w-full overflow-x-auto rounded-md border border-[var(--tote-border)] bg-[var(--tote-surface)] px-3.5 py-3 font-mono text-[11px] leading-relaxed text-[var(--tote-text)]">{{ clientConfigSnippet }}</pre>
       </section>
 
       <section>

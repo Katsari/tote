@@ -22,7 +22,7 @@ use tauri_plugin_autostart::MacosLauncher;
 #[cfg(not(debug_assertions))]
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::clipboard::{ClipboardSuppressor, spawn_watcher};
+use crate::clipboard::{ClipboardSuppressor, spawn_watcher, sweep_orphaned_images};
 use crate::commands::AppState;
 use crate::config::{DB_FILENAME, IMAGES_DIRNAME, setting_keys};
 use crate::db::Db;
@@ -89,6 +89,13 @@ pub fn run() {
                 .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
                 .unwrap_or(true);
 
+            if let Ok(referenced) = db_inner.list_referenced_image_paths() {
+                let removed = sweep_orphaned_images(&images_dir, &referenced);
+                if removed > 0 {
+                    tracing::info!(removed, "Cleaned up orphaned clipboard images");
+                }
+            }
+
             let db = Arc::new(Mutex::new(db_inner));
             let suppressor = Arc::new(ClipboardSuppressor::default());
             let window_state = Arc::new(WindowState::default());
@@ -144,6 +151,7 @@ pub fn run() {
             commands::paste_clip,
             commands::copy_text,
             commands::delete_clip,
+            commands::cleanup_orphaned_image,
             commands::restore_clip,
             commands::toggle_pin,
             commands::set_collection,
@@ -167,6 +175,8 @@ pub fn run() {
             commands::get_app_settings,
             commands::set_app_settings,
             commands::save_active_bundle,
+            commands::create_bundle_clip,
+            commands::create_generated_clip,
             commands::get_active_bundle,
             commands::run_clip_ocr,
             commands::read_clip_image_bytes,

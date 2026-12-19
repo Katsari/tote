@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useDebounceFn, useIntervalFn } from '@vueuse/core'
-import type { Clip, ClipQuickFilter } from '~/types/tote'
+import type { Clip, ClipQuickFilter, ClipSortOrder } from '~/types/tote'
 import {
   buildCollectionTree,
   formatCollectionBreadcrumb,
@@ -55,12 +55,22 @@ const quickFilter = computed<ClipQuickFilter>({
 })
 
 const TYPE_FILTERS: readonly ClipQuickFilter[] = ['all', 'pins', 'images', 'code']
+const SORT_ORDER_OPTIONS: ReadonlyArray<{ value: ClipSortOrder, label: string }> = [
+  { value: 'pinned-first', label: 'Pinned, then most recent' },
+  { value: 'recent', label: 'Most recent' },
+]
 
 const typeMenuOpen = ref(false)
 
 function selectQuickFilter(val: ClipQuickFilter) {
   typeMenuOpen.value = false
   quickFilter.value = val
+}
+
+function selectClipSortOrder(order: ClipSortOrder) {
+  typeMenuOpen.value = false
+  void store.setClipSortOrder(order)
+  focusSearch(false)
 }
 
 const collectionsMenuOpen = ref(false)
@@ -244,7 +254,9 @@ type DisplayRow
 
 const displayRows = computed<DisplayRow[]>(() => {
   const list = store.clips.value
-  const showSections = quickFilter.value === 'all' && store.searchQuery.value.trim().length === 0
+  const showSections = quickFilter.value === 'all'
+    && store.searchQuery.value.trim().length === 0
+    && store.clipSortOrder.value === 'pinned-first'
   if (!showSections) {
     return list.map((clip, index) => ({ kind: 'clip', key: clip.id, clip, index }))
   }
@@ -423,6 +435,11 @@ function handleKeydown(event: KeyboardEvent) {
     store.moveSelection(-1)
     return
   }
+  if (key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.altKey && !onControl) {
+    event.preventDefault()
+    void store.pasteSelected({ copyOnly: true })
+    return
+  }
   if (key === 'Enter' && !event.metaKey && !event.ctrlKey && !onControl) {
     event.preventDefault()
     void store.pasteSelected({ plainText: event.shiftKey, shiftPaste: event.shiftKey })
@@ -526,7 +543,7 @@ function closeRowContextMenu() {
 
 <template>
   <section class="flex min-h-0 flex-1 flex-col">
-    <div class="flex h-10 shrink-0 items-center gap-1.5 border-b border-[var(--tote-border)] bg-[var(--tote-bg)] px-2.5 transition-[border-color] duration-150 focus-within:border-[var(--tote-accent)]">
+    <div class="flex h-11 shrink-0 items-center gap-2 bg-[var(--tote-bg)] px-3.5">
       <UInput
         ref="searchInputRef"
         v-model="store.searchQuery.value"
@@ -535,10 +552,15 @@ function closeRowContextMenu() {
         aria-controls="tote-clip-list"
         :aria-activedescendant="activeClipOptionId"
         icon="i-lucide-search"
-        placeholder="Search clips, OCR text, app, or collection..."
-        size="sm"
+        placeholder="Search clips, OCR text, or collections..."
+        size="md"
         variant="none"
-        :ui="{ base: 'focus:outline-none focus-visible:outline-none' }"
+        :ui="{
+          base: 'focus:outline-none focus-visible:outline-none',
+          leadingIcon: store.searchQuery.value.trim()
+            ? 'text-[var(--tote-accent-text)] transition-colors duration-150'
+            : 'text-[var(--tote-text-muted)] transition-colors duration-150',
+        }"
         autocomplete="off"
         spellcheck="false"
         class="min-w-0 flex-1"
@@ -562,17 +584,17 @@ function closeRowContextMenu() {
         </template>
       </UInput>
 
-      <div class="flex shrink-0 items-center gap-1">
+      <div class="flex shrink-0 items-center gap-1.5">
         <UPopover
           v-model:open="typeMenuOpen"
           mode="hover"
           :open-delay="60"
           :close-delay="140"
           :content="{ align: 'end', sideOffset: 6 }"
-          :ui="{ content: 'min-w-[164px] p-1' }"
+          :ui="{ content: 'min-w-[208px] p-1' }"
         >
           <UButton
-            size="xs"
+            size="sm"
             :color="quickFilter !== 'all' ? 'primary' : 'neutral'"
             :variant="quickFilter !== 'all' ? 'soft' : 'ghost'"
             :icon="FILTER_ICONS[quickFilter]"
@@ -601,6 +623,25 @@ function closeRowContextMenu() {
                 </span>
                 <UIcon v-if="quickFilter === value" name="i-lucide-check" class="size-3.5 shrink-0" />
               </button>
+
+              <div class="mt-1 border-t border-[var(--tote-border)] pt-1">
+                <p class="px-2 py-1 text-[11px] font-medium text-[var(--tote-text-muted)]">
+                  Order by
+                </p>
+                <button
+                  v-for="opt in SORT_ORDER_OPTIONS"
+                  :key="opt.value"
+                  type="button"
+                  class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors duration-100 hover:bg-[var(--ui-bg-elevated)]"
+                  :class="store.clipSortOrder.value === opt.value
+                    ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent-text)]'
+                    : 'text-[var(--tote-text)]'"
+                  @click="selectClipSortOrder(opt.value)"
+                >
+                  <span>{{ opt.label }}</span>
+                  <UIcon v-if="store.clipSortOrder.value === opt.value" name="i-lucide-check" class="size-3.5 shrink-0" />
+                </button>
+              </div>
             </div>
           </template>
         </UPopover>
@@ -614,7 +655,7 @@ function closeRowContextMenu() {
             :ui="{ content: 'min-w-[232px] max-w-[300px] p-1' }"
           >
             <UButton
-              size="xs"
+              size="sm"
               color="neutral"
               :variant="store.selectedCollection.value ? 'soft' : 'ghost'"
               icon="i-lucide-folder"
@@ -799,41 +840,6 @@ function closeRowContextMenu() {
       </div>
     </div>
 
-    <div
-      v-if="store.bundleClipIds.value.length > 0"
-      class="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--tote-border)] bg-[var(--tote-surface)] px-3 py-1.5 text-xs"
-    >
-      <div class="flex min-w-0 items-center gap-2 text-[var(--tote-text)]">
-        <UIcon name="i-lucide-layers" class="size-3.5 shrink-0 text-[var(--tote-accent)]" />
-        <span class="tote-meta-mono font-mono text-[11px] tabular-nums">
-          {{ store.bundleClipIds.value.length }}/4 in bundle
-        </span>
-        <span v-if="store.bundleClipIds.value.length < 2" class="text-[11px] text-[var(--tote-text-muted)]">
-          Pick at least 2 clips
-        </span>
-      </div>
-      <div class="flex shrink-0 items-center gap-1.5">
-        <UButton
-          size="xs"
-          color="primary"
-          variant="solid"
-          :loading="store.compilingBundle.value"
-          :disabled="store.bundleClipIds.value.length < 2 || store.compilingBundle.value"
-          @click="void store.compileAndSaveBundle()"
-        >
-          Create bundle
-        </UButton>
-        <UButton
-          size="xs"
-          color="neutral"
-          variant="ghost"
-          @click="store.clearBundleSelection()"
-        >
-          Clear
-        </UButton>
-      </div>
-    </div>
-
     <div class="flex min-h-0 flex-1 overflow-hidden">
       <div
         id="tote-clip-list"
@@ -841,7 +847,7 @@ function closeRowContextMenu() {
         role="listbox"
         aria-label="Clipboard history"
         class="tote-contain min-h-0 overflow-y-auto bg-[var(--tote-bg)]"
-        :class="store.previewOpen.value ? 'w-full sm:w-[50%] sm:border-r sm:border-[var(--tote-border)]' : 'w-full'"
+        :class="store.previewOpen.value ? 'w-full sm:w-[50%]' : 'w-full'"
       >
         <div v-if="store.loadingClips.value" class="flex flex-col gap-0.5 px-1.5 py-1.5">
           <div
@@ -972,7 +978,7 @@ function closeRowContextMenu() {
       <Transition name="tote-preview">
         <div
           v-if="store.previewOpen.value"
-          class="tote-contain hidden min-h-0 flex-1 overflow-hidden bg-[var(--tote-surface)] sm:flex sm:flex-col"
+          class="tote-contain mb-2 mr-2 hidden min-h-0 flex-1 overflow-hidden rounded-lg bg-[var(--tote-surface)] sm:flex sm:flex-col"
         >
           <Suspense>
             <ClipPreviewPane :now-ms="nowMs" />
@@ -987,10 +993,51 @@ function closeRowContextMenu() {
       </Transition>
     </div>
 
-    <footer class="flex h-7 shrink-0 items-center justify-between border-t border-[var(--tote-border)] bg-[var(--tote-surface)] px-3 text-[11px] text-[var(--tote-text-muted)]">
-      <div class="flex min-w-0 items-center gap-3 overflow-x-auto">
+    <footer
+      v-if="store.bundleClipIds.value.length > 0"
+      class="flex h-10 shrink-0 items-center justify-between gap-2 bg-[var(--tote-surface)] px-3.5 text-xs"
+    >
+      <div class="flex min-w-0 items-center gap-2 text-[var(--tote-text)]">
+        <UIcon name="i-lucide-layers" class="size-3.5 shrink-0 text-[var(--tote-accent-text)]" />
+        <span class="tote-meta-mono font-mono text-[11px] tabular-nums">
+          {{ store.bundleClipIds.value.length }}/4 in bundle
+        </span>
+        <span v-if="store.bundleClipIds.value.length < 2" class="text-[11px] text-[var(--tote-text-muted)]">
+          Pick at least 2 clips
+        </span>
+      </div>
+      <div class="flex shrink-0 items-center gap-1.5">
+        <UButton
+          size="xs"
+          color="primary"
+          variant="solid"
+          :loading="store.compilingBundle.value"
+          :disabled="store.bundleClipIds.value.length < 2 || store.compilingBundle.value"
+          @click="void store.compileAndSaveBundle()"
+        >
+          Create bundle
+        </UButton>
+        <UButton
+          size="xs"
+          color="neutral"
+          variant="ghost"
+          @click="store.clearBundleSelection()"
+        >
+          Clear
+        </UButton>
+      </div>
+    </footer>
+
+    <footer
+      v-else-if="store.showShortcutBar.value"
+      class="group flex h-8 shrink-0 items-center justify-between bg-[var(--tote-surface)] px-3.5 text-[11px] text-[var(--tote-text-muted)]"
+    >
+      <div class="flex min-w-0 items-center gap-3.5 overflow-x-auto">
         <span class="inline-flex items-center gap-1 whitespace-nowrap">
           <UKbd value="enter" size="sm" /> Paste
+        </span>
+        <span class="inline-flex items-center gap-1 whitespace-nowrap">
+          <UKbd value="Ctrl" size="sm" /><UKbd value="enter" size="sm" /> Copy
         </span>
         <span class="inline-flex items-center gap-1 whitespace-nowrap">
           <UKbd value="1-9" size="sm" /> Quick
@@ -1002,21 +1049,23 @@ function closeRowContextMenu() {
           <UKbd value="Ctrl" size="sm" /><UKbd value="E" size="sm" /> {{ store.selectedClip.value?.kind === 'image' ? 'Annotate' : 'Edit' }}
         </span>
       </div>
-      <div class="flex shrink-0 items-center gap-2.5">
+      <div class="flex shrink-0 items-center gap-2">
         <span
           v-if="store.health.value?.displayServer === 'browser'"
           class="tote-meta-mono whitespace-nowrap font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]"
         >
           Preview mode
         </span>
-        <button
-          type="button"
-          class="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-sm px-1 py-0.5 text-[11px] text-[var(--tote-text-muted)] transition-colors duration-100 hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)]"
-          @click="store.helpOpen.value = true"
-        >
-          <UKbd value="?" size="sm" />
-          <span class="hidden sm:inline">Shortcuts</span>
-        </button>
+        <UTooltip text="Hide shortcut bar">
+          <button
+            type="button"
+            class="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-[var(--tote-text-muted)] opacity-0 transition-[opacity,color,background-color] duration-100 hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)] group-hover:opacity-100 focus-visible:opacity-100"
+            aria-label="Hide shortcut bar"
+            @click="void store.setShowShortcutBar(false)"
+          >
+            <UIcon name="i-lucide-x" class="size-3.5" />
+          </button>
+        </UTooltip>
       </div>
     </footer>
 

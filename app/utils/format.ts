@@ -36,6 +36,7 @@ export function formatExpiryRemaining(expiresAtMs: number | null, nowMs = Date.n
 
 export function clipTypeLabel(clip: Clip): string {
   if (clip.kind === 'image') return 'IMG'
+  if (clip.kind === 'file') return clip.language || 'FILE'
   if (clip.kind === 'link') return 'URL'
   if (clip.kind === 'color') return clip.language || 'HEX'
   if (clip.kind === 'code') return clip.language || 'CODE'
@@ -43,8 +44,24 @@ export function clipTypeLabel(clip: Clip): string {
   return 'TXT'
 }
 
+const FILE_CODE_EXTS = new Set([
+  'TS', 'TSX', 'JS', 'JSX', 'MJS', 'CJS', 'VUE', 'RS', 'PY', 'RB', 'GO',
+  'JAVA', 'KT', 'C', 'CPP', 'H', 'HPP', 'CS', 'PHP', 'SH', 'BASH', 'ZSH',
+  'JSON', 'YAML', 'YML', 'TOML', 'SQL', 'HTML', 'CSS', 'SCSS', 'XML',
+])
+const FILE_ARCHIVE_EXTS = new Set(['ZIP', 'TAR', 'GZ', 'TGZ', 'BZ2', 'XZ', '7Z', 'RAR', 'DEB', 'RPM', 'DMG'])
+
 export function clipTypeIcon(clip: Clip): string {
   if (clip.kind === 'image') return 'i-lucide-image'
+  if (clip.kind === 'file') {
+    const ext = clip.language?.trim().toUpperCase() || ''
+    if (ext === 'DIR') return 'i-lucide-folder'
+    if (ext === 'FILES') return 'i-lucide-files'
+    if (FILE_CODE_EXTS.has(ext)) return 'i-lucide-file-code-2'
+    if (FILE_ARCHIVE_EXTS.has(ext)) return 'i-lucide-file-archive'
+    if (ext === 'PDF' || ext === 'MD' || ext === 'TXT' || ext === 'DOC' || ext === 'DOCX') return 'i-lucide-file-text'
+    return 'i-lucide-file'
+  }
   if (clip.kind === 'link') return 'i-lucide-link-2'
   if (clip.kind === 'color') return 'i-lucide-pipette'
   if (clip.kind === 'code') {
@@ -141,4 +158,91 @@ export function splitShortcutKeys(shortcut: string | null | undefined): string[]
     .map(part => part.trim())
     .filter(Boolean)
   return parts.length > 0 ? parts : ['Super', 'Alt', 'V']
+}
+
+const MODIFIER_CODES = new Set([
+  'ControlLeft', 'ControlRight',
+  'AltLeft', 'AltRight',
+  'ShiftLeft', 'ShiftRight',
+  'MetaLeft', 'MetaRight',
+  'OSLeft', 'OSRight',
+])
+
+const CODE_TO_SHORTCUT_KEY: Record<string, string> = {
+  Space: 'Space',
+  Tab: 'Tab',
+  Enter: 'Enter',
+  Backspace: 'Backspace',
+  Delete: 'Delete',
+  Insert: 'Insert',
+  Home: 'Home',
+  End: 'End',
+  PageUp: 'PageUp',
+  PageDown: 'PageDown',
+  ArrowUp: 'Up',
+  ArrowDown: 'Down',
+  ArrowLeft: 'Left',
+  ArrowRight: 'Right',
+  Minus: 'Minus',
+  Equal: 'Equal',
+  BracketLeft: 'BracketLeft',
+  BracketRight: 'BracketRight',
+  Backslash: 'Backslash',
+  Semicolon: 'Semicolon',
+  Quote: 'Quote',
+  Comma: 'Comma',
+  Period: 'Period',
+  Slash: 'Slash',
+  Backquote: 'Backquote',
+}
+
+export interface ShortcutKeyLikeEvent {
+  code: string
+  key: string
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+  metaKey: boolean
+}
+
+export function activeModifiersFromKeyboardEvent(event: ShortcutKeyLikeEvent): string[] {
+  const mods: string[] = []
+  if (event.ctrlKey) mods.push('Ctrl')
+  if (event.altKey) mods.push('Alt')
+  if (event.shiftKey) mods.push('Shift')
+  if (event.metaKey) mods.push('Super')
+  return mods
+}
+
+/**
+ * Converts a KeyboardEvent into a canonical Tauri global-shortcut string
+ * (e.g. `Ctrl+Shift+X`, `Super+Alt+V`). Returns `null` for modifier-only presses
+ * or keys without at least one modifier.
+ */
+export function shortcutFromKeyboardEvent(event: ShortcutKeyLikeEvent): string | null {
+  if (MODIFIER_CODES.has(event.code)) return null
+  if (event.key === 'Control' || event.key === 'Alt' || event.key === 'Shift' || event.key === 'Meta') return null
+
+  const mods = activeModifiersFromKeyboardEvent(event)
+  if (mods.length === 0) return null
+
+  let mainKey: string | null = null
+  if (/^Key[A-Z]$/.test(event.code)) {
+    mainKey = event.code.slice(3)
+  }
+  else if (/^Digit[0-9]$/.test(event.code)) {
+    mainKey = event.code.slice(5)
+  }
+  else if (/^F([1-9]|1[0-2])$/.test(event.code)) {
+    mainKey = event.code
+  }
+  else if (CODE_TO_SHORTCUT_KEY[event.code]) {
+    mainKey = CODE_TO_SHORTCUT_KEY[event.code]!
+  }
+  else if (event.key && event.key.length === 1 && /^[a-z0-9]$/i.test(event.key)) {
+    mainKey = event.key.toUpperCase()
+  }
+
+  if (!mainKey) return null
+  return [...mods, mainKey].join('+')
 }

@@ -3,6 +3,7 @@ import type {
   AiActionId,
   AppSettings,
   Clip,
+  ClipSortOrder,
   HealthStatus,
   McpAuditEntry,
   McpClient,
@@ -21,6 +22,7 @@ export interface UseToteSettingsDeps {
   docked: Ref<boolean>
   health: Ref<HealthStatus | null>
   onHistoryLimitChanged?: () => void
+  onClipSortOrderChanged?: () => void
 }
 
 export function useToteSettings({
@@ -29,6 +31,7 @@ export function useToteSettings({
   docked,
   health,
   onHistoryLimitChanged,
+  onClipSortOrderChanged,
 }: UseToteSettingsDeps) {
   const allMcpSharedClips = ref<Clip[]>([])
   const allAgentClips = ref<Clip[]>([])
@@ -49,6 +52,8 @@ export function useToteSettings({
 
   const aiConfigured = computed(() => isAiConfigured(appSettings.value))
   const historyLimit = computed(() => appSettings.value.historyLimit)
+  const clipSortOrder = computed<ClipSortOrder>(() => appSettings.value.clipSortOrder)
+  const showShortcutBar = computed(() => appSettings.value.showShortcutBar)
 
   async function refreshMcpData() {
     try {
@@ -140,9 +145,10 @@ export function useToteSettings({
     }
   }
 
-  async function saveAppSettings(next: AppSettings): Promise<boolean> {
+  async function saveAppSettings(next: AppSettings, opts?: { silent?: boolean }): Promise<boolean> {
     settingsError.value = null
     const prevHistoryLimit = appSettings.value.historyLimit
+    const prevSortOrder = appSettings.value.clipSortOrder
     try {
       const saved = await bridge.setAppSettings(next)
       appSettings.value = saved
@@ -153,9 +159,14 @@ export function useToteSettings({
       if (saved.historyLimit > 0 && (prevHistoryLimit === 0 || saved.historyLimit < prevHistoryLimit)) {
         onHistoryLimitChanged?.()
       }
+      if (saved.clipSortOrder !== prevSortOrder) {
+        onClipSortOrderChanged?.()
+      }
       const nextHealth = await bridge.getHealth().catch(() => null)
       if (nextHealth) health.value = nextHealth
-      toast.add({ title: 'Settings saved' })
+      if (!opts?.silent) {
+        toast.add({ title: 'Settings saved' })
+      }
       return true
     }
     catch (err) {
@@ -165,6 +176,52 @@ export function useToteSettings({
       if (nextHealth) health.value = nextHealth
       toast.add({ title: 'Could not save settings', description: msg, color: 'error' })
       return false
+    }
+  }
+
+  async function setClipSortOrder(order: ClipSortOrder): Promise<void> {
+    if (appSettings.value.clipSortOrder === order) return
+    const prev = appSettings.value
+    const next: AppSettings = { ...prev, clipSortOrder: order }
+    appSettings.value = next
+    onClipSortOrderChanged?.()
+    try {
+      const saved = await bridge.setAppSettings(next)
+      appSettings.value = saved
+    }
+    catch (err) {
+      appSettings.value = prev
+      onClipSortOrderChanged?.()
+      toast.add({
+        title: 'Could not update clip order',
+        description: formatUserError(err, 'Try again in a moment.'),
+        color: 'error',
+      })
+    }
+  }
+
+  async function setShowShortcutBar(visible: boolean): Promise<void> {
+    if (appSettings.value.showShortcutBar === visible) return
+    const prev = appSettings.value
+    const next: AppSettings = { ...prev, showShortcutBar: visible }
+    appSettings.value = next
+    try {
+      const saved = await bridge.setAppSettings(next)
+      appSettings.value = saved
+      if (!visible) {
+        toast.add({
+          title: 'Shortcut bar hidden',
+          description: 'Re-enable anytime in Settings.',
+        })
+      }
+    }
+    catch (err) {
+      appSettings.value = prev
+      toast.add({
+        title: 'Could not update shortcut bar',
+        description: formatUserError(err, 'Try again in a moment.'),
+        color: 'error',
+      })
     }
   }
 
@@ -202,6 +259,8 @@ export function useToteSettings({
     mcpSettings,
     appSettings,
     historyLimit,
+    clipSortOrder,
+    showShortcutBar,
     settingsOpen,
     helpOpen,
     settingsError,
@@ -211,6 +270,8 @@ export function useToteSettings({
     setMcpClientApproved,
     setMcpAllowReadLatest,
     saveAppSettings,
+    setClipSortOrder,
+    setShowShortcutBar,
     toggleDocked,
     hideWindow,
     runAiAction,

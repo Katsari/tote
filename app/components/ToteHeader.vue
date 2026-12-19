@@ -22,16 +22,16 @@ const transformDisabled = computed(() => !store.selectedClip.value || store.sele
 const navTabsUi = {
   list: 'bg-[var(--tote-surface-subtle)] p-0.5 rounded-md',
   indicator: 'bg-[var(--tote-surface-selected)] shadow-none rounded-sm',
-  trigger: 'text-[var(--tote-text-muted)] data-[state=active]:text-[var(--tote-text)] hover:text-[var(--tote-text)] data-[state=inactive]:hover:bg-[var(--tote-surface-hover)] rounded-sm',
+  trigger: 'px-2.5 text-[13px] text-[var(--tote-text-muted)] data-[state=active]:text-[var(--tote-text)] hover:text-[var(--tote-text)] data-[state=inactive]:hover:bg-[var(--tote-surface-hover)] rounded-sm',
 }
 </script>
 
 <template>
   <header
     data-tauri-drag-region
-    class="flex h-11 shrink-0 select-none items-center justify-between border-b border-[var(--tote-border)] bg-[var(--tote-surface)] px-3"
+    class="flex h-12 shrink-0 select-none items-center justify-between bg-[var(--tote-surface)] px-3.5"
   >
-    <div data-tauri-drag-region class="flex min-w-0 items-center gap-3">
+    <div data-tauri-drag-region class="flex min-w-0 items-center gap-3.5">
       <span
         data-tauri-drag-region
         title="Tote"
@@ -55,7 +55,7 @@ const navTabsUi = {
       <UTabs
         v-model="activeTab"
         :items="navItems"
-        size="xs"
+        size="sm"
         variant="pill"
         color="neutral"
         :content="false"
@@ -63,14 +63,14 @@ const navTabsUi = {
       />
     </div>
 
-    <div class="flex shrink-0 items-center gap-1">
+    <div class="flex shrink-0 items-center gap-1.5">
       <UTooltip
         v-if="store.activeTab.value === 'clips'"
         :text="transformDisabled ? 'Select a text or code clip to transform' : 'Transform clip (Ctrl+K)'"
       >
         <span class="inline-flex">
           <UButton
-            size="xs"
+            size="sm"
             color="neutral"
             variant="ghost"
             icon="i-lucide-wand-sparkles"
@@ -85,7 +85,7 @@ const navTabsUi = {
 
       <UTooltip :text="store.docked.value ? 'Switch to auto-hide when you click away (Ctrl+D)' : 'Keep window open when you click away (Ctrl+D)'">
         <UButton
-          size="xs"
+          size="sm"
           color="neutral"
           :variant="store.docked.value ? 'soft' : 'ghost'"
           :icon="store.docked.value ? 'i-lucide-pin' : 'i-lucide-pin-off'"
@@ -99,7 +99,7 @@ const navTabsUi = {
 
       <UTooltip text="Help and shortcuts (? or Ctrl+/)">
         <UButton
-          size="xs"
+          size="sm"
           color="neutral"
           variant="ghost"
           icon="i-lucide-circle-help"
@@ -110,7 +110,7 @@ const navTabsUi = {
 
       <UTooltip text="Settings (Ctrl+,)">
         <UButton
-          size="xs"
+          size="sm"
           color="neutral"
           variant="ghost"
           icon="i-lucide-settings"
@@ -121,7 +121,7 @@ const navTabsUi = {
 
       <UTooltip text="Toggle color theme (Ctrl+Shift+T)">
         <UColorModeButton
-          size="xs"
+          size="sm"
           color="neutral"
           variant="ghost"
           aria-label="Toggle color theme (Ctrl+Shift+T)"

@@ -95,6 +95,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   globalShortcut: DEFAULT_GLOBAL_SHORTCUT,
   historyLimit: DEFAULT_HISTORY_LIMIT,
   clickToCopy: false,
+  clipSortOrder: 'pinned-first',
+  showShortcutBar: true,
   autostart: true,
   openAtCursor: true,
 }

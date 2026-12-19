@@ -41,6 +41,7 @@ pub struct PasteResult {
 pub trait PasteBackend: Send + Sync {
     fn copy_text(&self, text: &str) -> ToteResult<()>;
     fn copy_image(&self, image_path: &Path) -> ToteResult<()>;
+    fn copy_files(&self, paths: &[String]) -> ToteResult<()>;
     fn trigger_paste(&self, opts: &PasteOptions) -> PasteResult;
 }
 
@@ -72,6 +73,19 @@ impl PasteBackend for SystemPasteBackend {
         let ctx = ClipboardContext::new().map_err(|e| ToteError::Clipboard(e.to_string()))?;
         self.suppressor.suppress_for_ms(SUPPRESS_PASTE_MS);
         ctx.set_image(image)
+            .map_err(|e| ToteError::Clipboard(e.to_string()))?;
+        Ok(())
+    }
+
+    fn copy_files(&self, paths: &[String]) -> ToteResult<()> {
+        if paths.is_empty() {
+            return Err(ToteError::InvalidInput(
+                "file clip has no file paths".to_string(),
+            ));
+        }
+        let ctx = ClipboardContext::new().map_err(|e| ToteError::Clipboard(e.to_string()))?;
+        self.suppressor.suppress_for_ms(SUPPRESS_PASTE_MS);
+        ctx.set_files(paths.to_vec())
             .map_err(|e| ToteError::Clipboard(e.to_string()))?;
         Ok(())
     }

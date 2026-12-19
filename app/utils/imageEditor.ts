@@ -123,8 +123,8 @@ export const BACKDROP_GRADIENTS: readonly BackdropGradientPreset[] = [
 
 export const DEFAULT_BACKDROP: BackdropConfig = {
   kind: 'none',
-  gradientId: 'pine',
-  solidColor: '#293d37',
+  gradientId: 'slate',
+  solidColor: '#282d33',
   padding: 64,
   radius: 12,
   shadow: 'soft',

@@ -1,7 +1,7 @@
 import { createSharedComposable } from '@vueuse/core'
 import type { Clip, HealthStatus, ToteTab } from '~/types/tote'
 import { logClientEvent } from '~/utils/logger'
-import { preloadImageResolver, useToteBridge } from '~/composables/useToteBridge'
+import { preloadImageResolver, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
 import { useToteClips } from '~/composables/useToteClips'
 import { useToteScratchpad } from '~/composables/useToteScratchpad'
 import { useToteSettings } from '~/composables/useToteSettings'
@@ -61,11 +61,13 @@ export const useToteStore = createSharedComposable(() => {
     docked,
     health,
     onHistoryLimitChanged: () => void clipsStore.refreshClips(),
+    onClipSortOrderChanged: () => clipsStore.reorderClips(),
   })
   const clipsStore = useToteClips({
     bridge,
     toast,
     previewOpen,
+    clipSortOrder: settingsStore.clipSortOrder,
     announce,
     onBundleRemove: clipId => scratchpadStore.removeBundleClip(clipId),
     onMcpChanged: () => void settingsStore.refreshMcpData(),
@@ -75,6 +77,12 @@ export const useToteStore = createSharedComposable(() => {
     toast,
     getClipById: clipsStore.getClipById,
     activeTab,
+    onBundleClipCreated: (clip) => {
+      clipsStore.prependOrBumpClip(clip)
+      clipsStore.selectedClipId.value = clip.id
+      previewOpen.value = true
+      activeTab.value = 'clips'
+    },
   })
 
   let initialized = false
@@ -106,6 +114,7 @@ export const useToteStore = createSharedComposable(() => {
     }
     if (settings) {
       settingsStore.appSettings.value = settings
+      clipsStore.reorderClips()
     }
     scratchpadStore.activeBundle.value = savedBundle
     if (ocr) {
@@ -157,6 +166,31 @@ export const useToteStore = createSharedComposable(() => {
     initialized = false
   }
 
+  async function saveGeneratedClip(markdown: string, sourceApp: string, toastTitle: string): Promise<Clip | null> {
+    try {
+      const created = await bridge.createGeneratedClip(markdown, sourceApp)
+      clipsStore.prependOrBumpClip(created)
+      clipsStore.selectedClipId.value = created.id
+      previewOpen.value = true
+      activeTab.value = 'clips'
+      let copied = false
+      try {
+        await writeSystemClipboard(created.content)
+        clipsStore.triggerClipPulse(created.id)
+        clipsStore.triggerClipCopied(created.id)
+        copied = true
+      }
+      catch {
+        copied = false
+      }
+      toast.add({ title: copied ? `${toastTitle} and copied` : toastTitle })
+      return created
+    }
+    catch {
+      return null
+    }
+  }
+
   const { dispose: _disposeClips, ...clipsApi } = clipsStore
   const { removeBundleClip: _removeBundleClip, ...scratchpadApi } = scratchpadStore
 
@@ -171,6 +205,7 @@ export const useToteStore = createSharedComposable(() => {
     openCollectionPicker: (clip: Clip) => {
       collectionPickerClip.value = clip
     },
+    saveGeneratedClip,
     openClipInPreview: async (clip: Clip) => {
       clipsStore.searchQuery.value = ''
       clipsStore.quickFilter.value = 'all'

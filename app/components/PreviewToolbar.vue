@@ -41,10 +41,12 @@ const isWrappedTerminalClip = computed(() =>
   (props.clip.kind === 'text' || props.clip.kind === 'code')
   && looksWrappedTerminalText(props.clip.content),
 )
+
+const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
 </script>
 
 <template>
-  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tote-border)] px-3 py-2">
+  <div class="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--tote-border)] px-4 py-2.5">
     <div class="flex min-w-0 flex-wrap items-center gap-2 text-[11px] font-medium text-[var(--tote-text-muted)]">
       <UIcon
         :name="clipTypeIcon(props.clip)"
@@ -57,6 +59,9 @@ const isWrappedTerminalClip = computed(() =>
       </template>
       <span v-if="props.clip.kind === 'image' && props.clip.width && props.clip.height" class="tote-meta-mono font-mono tabular-nums">
         {{ props.clip.width }}×{{ props.clip.height }}
+      </span>
+      <span v-else-if="props.clip.kind === 'file'" class="tote-meta-mono font-mono tabular-nums">
+        {{ props.clip.language || 'FILE' }}
       </span>
       <span v-else class="tote-meta-mono font-mono tabular-nums">
         {{ lineCount(props.clip.content) }} {{ lineCount(props.clip.content) === 1 ? 'line' : 'lines' }}
@@ -71,10 +76,10 @@ const isWrappedTerminalClip = computed(() =>
       <span class="tote-meta-mono font-mono tabular-nums">{{ formatRelativeAge(props.clip.updatedAt, props.nowMs) }} ago</span>
     </div>
 
-    <div class="flex min-w-0 flex-wrap items-center gap-1">
+    <div class="-ml-2 flex min-w-0 flex-wrap items-center gap-1">
       <UButton
         v-if="props.markdownCapable && !props.editing"
-        size="xs"
+        size="sm"
         color="neutral"
         variant="ghost"
         :icon="props.markdownPreview ? 'i-lucide-code-2' : 'i-lucide-eye'"
@@ -82,23 +87,9 @@ const isWrappedTerminalClip = computed(() =>
       >
         {{ props.markdownPreview ? 'Raw' : 'Preview' }}
       </UButton>
-      <UButton
-        size="xs"
-        :color="props.copied ? 'primary' : 'neutral'"
-        :variant="props.copied ? 'soft' : 'ghost'"
-        @click="emit('copy')"
-      >
-        <template #leading>
-          <Transition name="tote-icon-swap" mode="out-in">
-            <UIcon v-if="props.copied" key="check" name="i-lucide-check" class="size-3.5" />
-            <UIcon v-else key="copy" name="i-lucide-copy" class="size-3.5" />
-          </Transition>
-        </template>
-        {{ props.copied ? 'Copied' : 'Copy' }}
-      </UButton>
       <UTooltip v-if="isWrappedTerminalClip" text="Unwrap lines and copy">
         <UButton
-          size="xs"
+          size="sm"
           color="neutral"
           variant="ghost"
           icon="i-lucide-wrap-text"
@@ -109,7 +100,7 @@ const isWrappedTerminalClip = computed(() =>
       </UTooltip>
       <UButton
         v-if="isJsonClip"
-        size="xs"
+        size="sm"
         color="neutral"
         variant="ghost"
         icon="i-lucide-braces"
@@ -119,7 +110,7 @@ const isWrappedTerminalClip = computed(() =>
       </UButton>
       <UButton
         v-if="isHtmlClip"
-        size="xs"
+        size="sm"
         color="neutral"
         variant="ghost"
         icon="i-lucide-file-text"
@@ -128,8 +119,8 @@ const isWrappedTerminalClip = computed(() =>
         To Markdown
       </UButton>
       <UButton
-        v-if="props.clip.kind !== 'image'"
-        size="xs"
+        v-if="props.clip.kind !== 'image' && props.clip.kind !== 'file'"
+        size="sm"
         color="neutral"
         variant="ghost"
         icon="i-lucide-shield-check"
@@ -138,8 +129,8 @@ const isWrappedTerminalClip = computed(() =>
         Redact
       </UButton>
       <UButton
-        v-if="props.clip.kind !== 'image' && props.aiConfigured"
-        size="xs"
+        v-if="props.clip.kind !== 'image' && props.clip.kind !== 'file' && props.aiConfigured"
+        size="sm"
         color="neutral"
         variant="ghost"
         icon="i-lucide-sparkles"
@@ -147,10 +138,24 @@ const isWrappedTerminalClip = computed(() =>
         :disabled="props.aiRunning"
         @click="emit('cleanup')"
       >
-        Clean up
+        {{ isBundleClip ? 'Polish bundle' : 'Clean up' }}
       </UButton>
+      <UTooltip :text="props.copied ? 'Copied' : 'Copy clip (Ctrl+Enter)'">
+        <UButton
+          size="xs"
+          :color="props.copied ? 'primary' : 'neutral'"
+          :variant="props.copied ? 'soft' : 'ghost'"
+          :aria-label="props.copied ? 'Copied' : 'Copy clip (Ctrl+Enter)'"
+          @click="emit('copy')"
+        >
+          <Transition name="tote-icon-swap" mode="out-in">
+            <UIcon v-if="props.copied" key="check" name="i-lucide-check" class="size-3.5" />
+            <UIcon v-else key="copy" name="i-lucide-copy" class="size-3.5" />
+          </Transition>
+        </UButton>
+      </UTooltip>
       <UTooltip
-        v-if="props.clip.kind !== 'image'"
+        v-if="props.clip.kind !== 'image' && props.clip.kind !== 'file'"
         :text="props.editing ? 'Exit edit mode (Ctrl+E)' : 'Edit clip inline (Ctrl+E)'"
       >
         <UButton

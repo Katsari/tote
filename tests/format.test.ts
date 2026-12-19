@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { Clip } from '~/types/tote'
-import { clipTypeIcon, formatUserError, imageClipLabel, splitShortcutKeys } from '~/utils/format'
+import {
+  activeModifiersFromKeyboardEvent,
+  clipTypeIcon,
+  formatUserError,
+  imageClipLabel,
+  shortcutFromKeyboardEvent,
+  splitShortcutKeys,
+} from '~/utils/format'
 
 describe('formatUserError', () => {
   it('strips Tauri, JS, and Rust ToteError prefixes and appends recovery', () => {
@@ -123,5 +130,65 @@ describe('clipTypeIcon', () => {
     expect(clipTypeIcon({ ...base, kind: 'code', language: 'MD' })).toBe('i-lucide-file-text')
     expect(clipTypeIcon({ ...base, expiresAt: 12345 })).toBe('i-lucide-key-round')
     expect(clipTypeIcon({ ...base, expiresAt: 12345, pinned: true })).toBe('i-lucide-file-text')
+  })
+})
+
+describe('shortcutFromKeyboardEvent', () => {
+  it('captures canonical modifier + physical key combinations', () => {
+    expect(shortcutFromKeyboardEvent({
+      code: 'KeyX',
+      key: 'X',
+      ctrlKey: true,
+      altKey: false,
+      shiftKey: true,
+      metaKey: false,
+    })).toBe('Ctrl+Shift+X')
+
+    expect(shortcutFromKeyboardEvent({
+      code: 'KeyV',
+      key: '√',
+      ctrlKey: false,
+      altKey: true,
+      shiftKey: false,
+      metaKey: true,
+    })).toBe('Alt+Super+V')
+
+    expect(shortcutFromKeyboardEvent({
+      code: 'Space',
+      key: ' ',
+      ctrlKey: true,
+      altKey: true,
+      shiftKey: false,
+      metaKey: false,
+    })).toBe('Ctrl+Alt+Space')
+  })
+
+  it('ignores bare keys and modifier-only presses', () => {
+    expect(shortcutFromKeyboardEvent({
+      code: 'KeyV',
+      key: 'v',
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+    })).toBeNull()
+
+    expect(shortcutFromKeyboardEvent({
+      code: 'ControlLeft',
+      key: 'Control',
+      ctrlKey: true,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+    })).toBeNull()
+
+    expect(activeModifiersFromKeyboardEvent({
+      code: 'ShiftLeft',
+      key: 'Shift',
+      ctrlKey: true,
+      altKey: false,
+      shiftKey: true,
+      metaKey: false,
+    })).toEqual(['Ctrl', 'Shift'])
   })
 })

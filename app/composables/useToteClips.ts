@@ -3,6 +3,7 @@ import type {
   Clip,
   ClipFilter,
   ClipQuickFilter,
+  ClipSortOrder,
   OcrStatus,
   PasteOptions,
   TransformId,
@@ -19,24 +20,25 @@ import { elapsedMs, logClientError, logClientEvent, nowMs } from '~/utils/logger
 import type { ToteBridge } from '~/composables/useToteBridge'
 import { writeSystemClipboard } from '~/composables/useToteBridge'
 
-export interface RedactionReceipt {
+export interface TransformReceipt {
   clipId: string
-  count: number
-  categories: string[]
-  mode: 'copy' | 'replace'
-  previousContent: string
+  label: string
+  icon: string
+  steps: number
+  canUndo: boolean
 }
 
 export interface UseToteClipsDeps {
   bridge: ToteBridge
   toast: ReturnType<typeof useToast>
   previewOpen: Ref<boolean>
+  clipSortOrder: Ref<ClipSortOrder>
   announce?: (message: string) => void
   onBundleRemove: (clipId: string) => void
   onMcpChanged: () => void
 }
 
-export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRemove, onMcpChanged }: UseToteClipsDeps) {
+export function useToteClips({ bridge, toast, previewOpen, clipSortOrder, announce, onBundleRemove, onMcpChanged }: UseToteClipsDeps) {
   const clips = shallowRef<Clip[]>([])
   const loadingClips = ref(true)
   const searchQuery = ref('')
@@ -49,14 +51,16 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
   const ocrRunningId = ref<string | null>(null)
   const pulsedClipId = ref<string | null>(null)
   const copiedClipId = ref<string | null>(null)
-  const redactionReceipt = ref<RedactionReceipt | null>(null)
+  const transformReceipt = ref<TransformReceipt | null>(null)
 
   let pulseTimer: ReturnType<typeof setTimeout> | null = null
   let copiedTimer: ReturnType<typeof setTimeout> | null = null
   let pulseRafId: number | null = null
+  const pendingImageCleanups = new Map<string, ReturnType<typeof setTimeout>>()
+  const clipUndoStacks = new Map<string, string[]>()
   const inFlightDeletes = new Set<string>()
   const hydratingIds = new Set<string>()
-  let undoingRedaction = false
+  let undoingTransform = false
   let refreshSeq = 0
 
   function triggerClipPulse(clipId: string) {
@@ -110,15 +114,38 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
       cancelAnimationFrame(pulseRafId)
       pulseRafId = null
     }
+    for (const timer of pendingImageCleanups.values()) {
+      clearTimeout(timer)
+    }
+    pendingImageCleanups.clear()
+    clipUndoStacks.clear()
   }
 
-  function clearRedactionReceipt() {
-    redactionReceipt.value = null
+  function cancelPendingImageCleanup(clipId: string) {
+    const timer = pendingImageCleanups.get(clipId)
+    if (timer) {
+      clearTimeout(timer)
+      pendingImageCleanups.delete(clipId)
+    }
+  }
+
+  function scheduleImageCleanup(clipId: string, imagePath: string | null) {
+    if (!imagePath?.trim()) return
+    cancelPendingImageCleanup(clipId)
+    const timer = setTimeout(() => {
+      pendingImageCleanups.delete(clipId)
+      void bridge.cleanupOrphanedImage(imagePath).catch(() => {})
+    }, 10_000)
+    pendingImageCleanups.set(clipId, timer)
+  }
+
+  function clearTransformReceipt() {
+    transformReceipt.value = null
   }
 
   watch(selectedClipId, (nextId) => {
-    if (redactionReceipt.value && redactionReceipt.value.clipId !== nextId) {
-      redactionReceipt.value = null
+    if (transformReceipt.value && transformReceipt.value.clipId !== nextId) {
+      transformReceipt.value = null
     }
   })
 
@@ -176,21 +203,33 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
   }
 
   function shouldGroupPinned(): boolean {
-    return quickFilter.value === 'all' && searchQuery.value.trim().length === 0
+    return quickFilter.value === 'all'
+      && searchQuery.value.trim().length === 0
+      && clipSortOrder.value === 'pinned-first'
   }
 
   function orderClips(list: Clip[]): Clip[] {
-    if (!shouldGroupPinned()) return list
+    if (searchQuery.value.trim().length > 0) return list
+    if (!shouldGroupPinned()) {
+      return list.slice().sort((a, b) => b.updatedAt - a.updatedAt)
+    }
     const pinned: Clip[] = []
     const recent: Clip[] = []
     for (const c of list) {
       if (c.pinned) pinned.push(c)
       else recent.push(c)
     }
-    if (pinned.length === 0 || recent.length === 0) return list
+    if (pinned.length === 0 || recent.length === 0) {
+      return list.slice().sort((a, b) => b.updatedAt - a.updatedAt)
+    }
     pinned.sort((a, b) => b.updatedAt - a.updatedAt)
     recent.sort((a, b) => b.updatedAt - a.updatedAt)
     return pinned.concat(recent)
+  }
+
+  function reorderClips() {
+    clips.value = orderClips(clips.value)
+    syncSelection()
   }
 
   function replaceLocalClip(updated: Clip) {
@@ -477,6 +516,9 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
           selectedClipId.value = next[nextIdx]?.id ?? null
         }
         let undone = false
+        if (snapshot.kind === 'image' && snapshot.imagePath) {
+          scheduleImageCleanup(snapshot.id, snapshot.imagePath)
+        }
         toast.add({
           title: 'Clip deleted',
           actions: [
@@ -487,6 +529,7 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
               onClick: () => {
                 if (undone) return
                 undone = true
+                cancelPendingImageCleanup(snapshot.id)
                 void restoreClip(snapshot)
               },
             },
@@ -590,30 +633,124 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
     }
   }
 
-  async function undoRedaction() {
-    const receipt = redactionReceipt.value
-    if (!receipt || undoingRedaction) return
-    undoingRedaction = true
-    try {
-      if (receipt.mode === 'replace') {
-        const updated = await bridge.updateClipContent(receipt.clipId, receipt.previousContent)
-        replaceLocalClip(updated)
+  async function replaceClipWithUndo(
+    clip: Clip,
+    nextContent: string,
+    opts: { label: string, icon?: string, copy?: boolean, toastTitle?: string },
+  ): Promise<boolean> {
+    const icon = opts.icon ?? 'i-lucide-wand-sparkles'
+    const shouldCopy = opts.copy !== false
+    if (nextContent === clip.content) {
+      if (shouldCopy) {
+        await writeSystemClipboard(nextContent)
+        triggerClipPulse(clip.id)
+        triggerClipCopied(clip.id)
+      }
+      const existingSteps = clipUndoStacks.get(clip.id)?.length ?? 0
+      transformReceipt.value = {
+        clipId: clip.id,
+        label: opts.label,
+        icon,
+        steps: existingSteps,
+        canUndo: existingSteps > 0,
+      }
+      if (!previewOpen.value) {
+        toast.add({ title: opts.toastTitle ?? opts.label })
       }
       else {
-        await writeSystemClipboard(receipt.previousContent)
+        announce?.(opts.label)
       }
-      redactionReceipt.value = null
-      toast.add({ title: 'Redaction undone' })
+      return true
+    }
+
+    const previous = clip.content
+    const ok = await updateClipContent(clip, nextContent, { silent: true })
+    if (!ok) return false
+
+    const stack = clipUndoStacks.get(clip.id) ?? []
+    stack.push(previous)
+    if (stack.length > 15) stack.shift()
+    clipUndoStacks.set(clip.id, stack)
+
+    if (shouldCopy) {
+      await writeSystemClipboard(nextContent)
+      triggerClipPulse(clip.id)
+      triggerClipCopied(clip.id)
+    }
+
+    transformReceipt.value = {
+      clipId: clip.id,
+      label: opts.label,
+      icon,
+      steps: stack.length,
+      canUndo: true,
+    }
+
+    if (!previewOpen.value) {
+      toast.add({
+        title: opts.toastTitle ?? opts.label,
+        actions: [
+          {
+            label: 'Undo',
+            color: 'neutral',
+            variant: 'soft',
+            onClick: () => {
+              void undoLastTransform(clip.id)
+            },
+          },
+        ],
+      })
+    }
+    else {
+      announce?.(opts.label)
+    }
+    return true
+  }
+
+  async function undoLastTransform(clipId?: string) {
+    const targetId = clipId ?? transformReceipt.value?.clipId ?? selectedClipId.value
+    if (!targetId || undoingTransform) return
+    const stack = clipUndoStacks.get(targetId)
+    if (!stack || stack.length === 0) return
+
+    undoingTransform = true
+    const previous = stack.pop()!
+    try {
+      const updated = await bridge.updateClipContent(targetId, previous)
+      replaceLocalClip(updated)
+      await writeSystemClipboard(previous).catch(() => {})
+      if (stack.length === 0) {
+        clipUndoStacks.delete(targetId)
+        if (transformReceipt.value?.clipId === targetId) {
+          transformReceipt.value = null
+        }
+      }
+      else {
+        transformReceipt.value = {
+          clipId: targetId,
+          label: 'Reverted previous step',
+          icon: 'i-lucide-undo-2',
+          steps: stack.length,
+          canUndo: true,
+        }
+      }
+      if (!previewOpen.value) {
+        toast.add({ title: 'Transform undone' })
+      }
+      else {
+        announce?.('Transform undone')
+      }
     }
     catch (err) {
+      stack.push(previous)
       toast.add({
-        title: 'Could not undo redaction',
-        description: formatUserError(err, 'Copy the original clip again.'),
+        title: 'Could not undo transform',
+        description: formatUserError(err, 'Try again in a moment.'),
         color: 'error',
       })
     }
     finally {
-      undoingRedaction = false
+      undoingTransform = false
     }
   }
 
@@ -626,7 +763,15 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
       : `Masked ${count} ${noun}`
   }
 
-  async function applyTransform(clip: Clip, transformId: TransformId, mode: 'copy' | 'replace' = 'copy') {
+  const TRANSFORM_LABELS: Partial<Record<TransformId, string>> = {
+    'fix-wrapped-lines': 'Unwrapped and copied',
+    'json-pretty': 'Formatted JSON and copied',
+    'json-minify': 'Minified JSON and copied',
+    'html-to-markdown': 'Converted to Markdown and copied',
+    'strip-ansi': 'Stripped ANSI codes and copied',
+  }
+
+  async function applyTransform(clip: Clip, transformId: TransformId, mode: 'copy' | 'replace' = 'replace') {
     const startedAt = nowMs()
     const targetClip = (clip.summary ? await ensureClipLoaded(clip) : clip) ?? clip
     try {
@@ -647,43 +792,32 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
       if (transformId === 'redact-secrets') {
         const summary = formatRedactionSummary(redactedCount ?? 0, redactedCategories ?? [])
         if (mode === 'replace') {
-          const ok = await updateClipContent(targetClip, output, { silent: previewOpen.value })
-          if (!ok) return
+          await replaceClipWithUndo(targetClip, output, {
+            label: (redactedCount ?? 0) > 0 ? `${summary}, copied` : summary,
+            icon: 'i-lucide-shield-check',
+            copy: true,
+            toastTitle: (redactedCount ?? 0) > 0 ? 'Redacted and copied' : 'No secrets found',
+          })
         }
         else {
           await writeSystemClipboard(output)
           triggerClipPulse(targetClip.id)
           triggerClipCopied(targetClip.id)
-        }
-        redactionReceipt.value = {
-          clipId: targetClip.id,
-          count: redactedCount ?? 0,
-          categories: Array.from(new Set(redactedCategories ?? [])),
-          mode,
-          previousContent: targetClip.content,
-        }
-        if (!previewOpen.value) {
-          toast.add({
-            title: mode === 'replace' ? 'Clip redacted' : 'Redacted and copied',
-            description: summary,
-          })
-        }
-        else {
-          announce?.(mode === 'replace' ? 'Redacted' : 'Redacted and copied')
+          toast.add({ title: 'Redacted and copied', description: summary })
         }
       }
       else if (mode === 'replace') {
-        const ok = await updateClipContent(targetClip, output)
-        if (ok && transformId === 'fix-wrapped-lines') {
-          announce?.('Unwrapped')
-        }
+        const label = TRANSFORM_LABELS[transformId] ?? 'Transformed and copied'
+        await replaceClipWithUndo(targetClip, output, {
+          label,
+          icon: 'i-lucide-wand-sparkles',
+          copy: true,
+        })
       }
       else {
         await writeSystemClipboard(output)
         triggerClipPulse(targetClip.id)
-        if (transformId === 'fix-wrapped-lines') {
-          announce?.('Unwrapped and copied')
-        }
+        triggerClipCopied(targetClip.id)
         toast.add({ title: 'Transformed and copied' })
       }
 
@@ -766,11 +900,12 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
     ocrRunningId,
     pulsedClipId,
     copiedClipId,
-    redactionReceipt,
+    transformReceipt,
     triggerClipPulse,
     triggerClipCopied,
-    clearRedactionReceipt,
-    undoRedaction,
+    clearTransformReceipt,
+    replaceClipWithUndo,
+    undoLastTransform,
     refreshClips,
     refreshCollections,
     refreshCollectionOrder,
@@ -780,6 +915,7 @@ export function useToteClips({ bridge, toast, previewOpen, announce, onBundleRem
     ensureClipLoaded,
     getClipById,
     replaceClip: replaceLocalClip,
+    reorderClips,
     prependOrBumpClip,
     selectIndex,
     moveSelection,

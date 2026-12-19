@@ -28,23 +28,17 @@ const renamingPadId = ref<string | null>(null)
 const renameDraft = ref('')
 const saveState = ref<'idle' | 'saving' | 'saved'>('idle')
 const copiedTab = ref(false)
-const copiedBundle = ref(false)
 const addingTab = ref(false)
 const deletingTab = ref(false)
 const previewingMarkdown = ref(false)
 let renameCancelled = false
 let renaming = false
 let copiedTabTimer: ReturnType<typeof setTimeout> | null = null
-let copiedBundleTimer: ReturnType<typeof setTimeout> | null = null
 
 onBeforeUnmount(() => {
   if (copiedTabTimer) {
     clearTimeout(copiedTabTimer)
     copiedTabTimer = null
-  }
-  if (copiedBundleTimer) {
-    clearTimeout(copiedBundleTimer)
-    copiedBundleTimer = null
   }
 })
 
@@ -346,46 +340,6 @@ function replaceEditorContent(next: string) {
   void debouncedSave(activePadId.value, next)
 }
 
-async function copyBundle() {
-  const bundle = store.activeBundle.value
-  if (!bundle) return
-  try {
-    await writeSystemClipboard(bundle)
-    copiedBundle.value = true
-    store.announce('Copied')
-    if (copiedBundleTimer) clearTimeout(copiedBundleTimer)
-    copiedBundleTimer = setTimeout(() => {
-      copiedBundle.value = false
-      copiedBundleTimer = null
-    }, 1200)
-  }
-  catch (err) {
-    toast.add({
-      title: 'Copy failed',
-      description: formatUserError(err, 'Try copying it again.'),
-      color: 'error',
-    })
-  }
-}
-
-async function sendBundleToScratchpad() {
-  const bundle = store.activeBundle.value
-  if (!bundle) return
-  const current = editorContent.value
-  const next = current.trim() ? `${current.trimEnd()}\n\n${bundle}` : bundle
-  replaceEditorContent(next)
-  toast.add({ title: 'Added bundle to tab' })
-}
-
-async function polishBundle() {
-  const bundle = store.activeBundle.value
-  if (!bundle || store.aiRunning.value) return
-  const polished = await store.runAiAction('polish-bundle', { bundleMarkdown: bundle })
-  if (!polished) return
-  await store.saveActiveBundle(`${polished.trimEnd()}\n`)
-  toast.add({ title: 'Bundle updated' })
-}
-
 async function cleanupActiveTab() {
   const text = editorContent.value
   if (!text.trim() || store.aiRunning.value) return
@@ -398,19 +352,19 @@ async function cleanupActiveTab() {
 
 <template>
   <section class="flex min-h-0 flex-1 flex-col bg-[var(--tote-bg)]">
-    <div class="flex items-center justify-between gap-2 border-b border-[var(--tote-border)] bg-[var(--tote-surface)] px-3 py-1">
+    <div class="flex h-11 shrink-0 items-center justify-between gap-2 bg-[var(--tote-bg)] px-3.5">
       <div
         role="tablist"
         aria-label="Scratchpad tabs"
-        class="flex min-w-0 items-center gap-1 overflow-x-auto"
+        class="flex min-w-0 items-center gap-1.5 overflow-x-auto"
       >
         <div
           v-for="pad in store.scratchpads.value"
           :key="pad.id"
-          class="group flex h-7 shrink-0 items-center gap-1 rounded-md px-2.5 text-xs transition-colors duration-100"
+          class="group flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-[13px] transition-colors duration-100"
           :class="
             activePadId === pad.id
-              ? 'bg-[var(--tote-surface-selected)] text-[var(--tote-text)]'
+              ? 'bg-[var(--tote-surface)] text-[var(--tote-text)]'
               : 'bg-transparent text-[var(--tote-text-muted)] hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)]'
           "
         >
@@ -448,8 +402,8 @@ async function cleanupActiveTab() {
             <button
               v-if="activePadId === pad.id"
               type="button"
-              class="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-[var(--tote-text-muted)] transition-colors duration-100 hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)]"
-              title="Rename tab"
+              class="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-[var(--tote-text-muted)] opacity-0 transition-[opacity,color,background-color] duration-100 hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)] group-hover:opacity-100 focus-visible:opacity-100"
+              title="Rename tab (double-click)"
               aria-label="Rename tab"
               @click.stop="startRename(pad.id)"
             >
@@ -492,7 +446,7 @@ async function cleanupActiveTab() {
 
         <UButton
           v-if="activePad && canPreviewMarkdown"
-          size="xs"
+          size="sm"
           color="neutral"
           variant="ghost"
           :icon="previewingMarkdown ? 'i-lucide-code-2' : 'i-lucide-eye'"
@@ -503,7 +457,7 @@ async function cleanupActiveTab() {
 
         <UDropdownMenu v-if="activePad" :items="languageMenuItems">
           <UButton
-            size="xs"
+            size="sm"
             color="neutral"
             variant="ghost"
             trailing-icon="i-lucide-chevron-down"
@@ -515,9 +469,9 @@ async function cleanupActiveTab() {
 
         <UButton
           v-if="activePad"
-          size="xs"
-          color="neutral"
-          variant="soft"
+          size="sm"
+          :color="copiedTab ? 'primary' : 'neutral'"
+          :variant="copiedTab ? 'soft' : 'ghost'"
           :icon="copiedTab ? 'i-lucide-check' : 'i-lucide-copy'"
           :disabled="!editorContent"
           @click="void copyActiveTab()"
@@ -527,7 +481,7 @@ async function cleanupActiveTab() {
 
         <UButton
           v-if="activePad && store.aiConfigured.value"
-          size="xs"
+          size="sm"
           color="neutral"
           variant="ghost"
           icon="i-lucide-sparkles"
@@ -571,66 +525,5 @@ async function cleanupActiveTab() {
         </template>
       </Suspense>
     </div>
-
-    <footer
-      v-if="store.activeBundle.value"
-      class="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--tote-border)] bg-[var(--tote-surface)] px-3 py-2 text-xs"
-    >
-      <div class="flex min-w-0 items-center gap-2 text-[var(--tote-text-muted)]">
-        <UIcon
-          name="i-lucide-layers"
-          class="size-3.5 shrink-0 text-[var(--tote-accent)]"
-        />
-        <span class="truncate text-[var(--tote-text)]">
-          Bundle ready
-          <span class="tote-meta-mono font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
-            ({{ store.activeBundle.value.length }} chars, secrets hidden)
-          </span>
-        </span>
-      </div>
-
-      <div class="flex shrink-0 items-center gap-1.5">
-        <UButton
-          size="xs"
-          color="primary"
-          variant="soft"
-          :icon="copiedBundle ? 'i-lucide-check' : 'i-lucide-copy'"
-          @click="void copyBundle()"
-        >
-          {{ copiedBundle ? 'Copied' : 'Copy bundle' }}
-        </UButton>
-        <UButton
-          size="xs"
-          color="neutral"
-          variant="ghost"
-          icon="i-lucide-file-plus"
-          @click="void sendBundleToScratchpad()"
-        >
-          Add to tab
-        </UButton>
-        <UButton
-          v-if="store.aiConfigured.value"
-          size="xs"
-          color="neutral"
-          variant="ghost"
-          icon="i-lucide-sparkles"
-          :loading="store.aiRunning.value"
-          :disabled="store.aiRunning.value"
-          @click="void polishBundle()"
-        >
-          Polish bundle
-        </UButton>
-        <UButton
-          size="xs"
-          color="neutral"
-          variant="ghost"
-          icon="i-lucide-trash-2"
-          aria-label="Clear bundle"
-          @click="void store.clearActiveBundle()"
-        >
-          Clear
-        </UButton>
-      </div>
-    </footer>
   </section>
 </template>

@@ -11,6 +11,7 @@ pub enum ClipKind {
     Image,
     Link,
     Color,
+    File,
 }
 
 impl ClipKind {
@@ -21,6 +22,7 @@ impl ClipKind {
             Self::Image => "image",
             Self::Link => "link",
             Self::Color => "color",
+            Self::File => "file",
         }
     }
 
@@ -30,6 +32,7 @@ impl ClipKind {
             "image" => Self::Image,
             "link" => Self::Link,
             "color" => Self::Color,
+            "file" => Self::File,
             _ => Self::Text,
         }
     }

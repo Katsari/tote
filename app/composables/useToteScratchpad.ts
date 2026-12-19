@@ -5,15 +5,17 @@ import { recordMcpAudit } from '~/utils/audit'
 import { formatUserError } from '~/utils/format'
 import { logClientEvent } from '~/utils/logger'
 import type { ToteBridge } from '~/composables/useToteBridge'
+import { writeSystemClipboard } from '~/composables/useToteBridge'
 
 export interface UseToteScratchpadDeps {
   bridge: ToteBridge
   toast: ReturnType<typeof useToast>
   getClipById: (id: string) => Clip | undefined
   activeTab: Ref<ToteTab>
+  onBundleClipCreated: (clip: Clip) => void
 }
 
-export function useToteScratchpad({ bridge, toast, getClipById, activeTab }: UseToteScratchpadDeps) {
+export function useToteScratchpad({ bridge, toast, getClipById, activeTab, onBundleClipCreated }: UseToteScratchpadDeps) {
   const scratchpads = ref<Scratchpad[]>([])
   const bundleClipIds = ref<string[]>([])
   const activeBundle = ref<string | null>(null)
@@ -110,26 +112,37 @@ export function useToteScratchpad({ bridge, toast, getClipById, activeTab }: Use
         return null
       }
       const compiled = compileContextBundle(selected, note)
-      await saveActiveBundle(compiled.markdown)
+      const created = await bridge.createBundleClip(compiled.markdown)
+      activeBundle.value = created.content
+      bundleClipIds.value = []
+      let copied = false
+      try {
+        await writeSystemClipboard(created.content)
+        copied = true
+      }
+      catch {
+        copied = false
+      }
       logClientEvent('bundle.compile', {
         clipCount: compiled.clipCount,
         redactedCount: compiled.redactedCount,
-        byteSize: compiled.markdown.length,
+        byteSize: created.content.length,
+        copied,
       })
       recordMcpAudit({
         action: 'mcp.bundle.export',
         actor: { id: 'local-user', type: 'user' },
-        target: { type: 'bundle', id: 'active_bundle' },
+        target: { type: 'bundle', id: created.id },
         outcome: 'success',
       }, { clipCount: compiled.clipCount, redactedCount: compiled.redactedCount })
+      onBundleClipCreated(created)
       toast.add({
-        title: 'Bundle ready',
+        title: copied ? 'Bundle created and copied' : 'Bundle created',
         description: compiled.redactedCount > 0
           ? `${compiled.clipCount} clips, ${compiled.redactedCount} secrets hidden.`
           : `${compiled.clipCount} clips.`,
       })
-      activeTab.value = 'scratchpad'
-      return compiled.markdown
+      return created.content
     }
     finally {
       compilingBundle.value = false

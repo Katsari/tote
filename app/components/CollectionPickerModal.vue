@@ -8,6 +8,8 @@ import {
   normalizeCollectionPath,
 } from '~/utils/collections'
 
+import { clipTypeIcon, imageClipLabel } from '~/utils/format'
+
 const store = useToteStore()
 
 const open = computed({
@@ -29,7 +31,7 @@ const allCollectionNodes = computed(() =>
 )
 
 const parentOptions = computed(() => [
-  { label: 'Top level (no parent)', value: '__none__' },
+  { label: 'None', value: '__none__' },
   ...allCollectionNodes.value.map(node => ({
     label: formatCollectionMenuLabel(node),
     value: node.path,
@@ -99,14 +101,24 @@ function submitNew() {
           />
         </div>
 
-        <div class="flex max-h-[75vh] flex-col gap-4 overflow-y-auto px-4 py-3.5 text-xs">
-          <div class="rounded-md bg-[var(--tote-bg)] px-3 py-2">
-            <p class="truncate text-xs text-[var(--tote-text-muted)]">
-              {{ clip?.preview || 'Selected clip' }}
-            </p>
-            <p v-if="clip?.collection" class="mt-1 text-[11px] font-medium text-[var(--tote-accent)]">
-              Current: {{ formatCollectionBreadcrumb(clip.collection) }}
-            </p>
+        <div class="flex max-h-[75vh] flex-col gap-4 overflow-y-auto px-5 py-4 text-xs">
+          <div class="flex items-center justify-between gap-2.5 border-b border-[var(--tote-border)] pb-3">
+            <div class="flex min-w-0 items-center gap-2">
+              <UIcon
+                v-if="clip"
+                :name="clipTypeIcon(clip)"
+                class="size-3.5 shrink-0 text-[var(--tote-text-muted)]"
+              />
+              <p class="truncate text-xs font-medium text-[var(--tote-text)]">
+                {{ clip ? (clip.kind === 'image' ? imageClipLabel(clip) : clip.preview) : 'Selected clip' }}
+              </p>
+            </div>
+            <span
+              v-if="clip?.collection"
+              class="shrink-0 text-[11px] font-medium text-[var(--tote-accent-text)]"
+            >
+              {{ formatCollectionBreadcrumb(clip.collection) }}
+            </span>
           </div>
 
           <form class="space-y-2.5" @submit.prevent="submitNew">
@@ -127,7 +139,7 @@ function submitNew() {
                 <UInput
                   v-model="newName"
                   size="sm"
-                  placeholder="e.g. Client A or Work/SQL"
+                  placeholder="Name or Parent/Name"
                   autofocus
                   class="w-full"
                 />

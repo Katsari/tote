@@ -256,6 +256,11 @@ export function useToteBridge() {
     return true
   }
 
+  async function cleanupOrphanedImage(imagePath: string): Promise<boolean> {
+    if (isTauri()) return tauriInvoke<boolean>('cleanup_orphaned_image', { imagePath })
+    return false
+  }
+
   async function restoreClip(clip: Clip): Promise<Clip> {
     if (isTauri()) return tauriInvoke<Clip>('restore_clip', { clip })
     const { clips } = ensureMocks()
@@ -493,6 +498,67 @@ export function useToteBridge() {
     mockActiveBundle = bundle.trim() ? bundle : null
   }
 
+  async function createBundleClip(markdown: string): Promise<Clip> {
+    if (isTauri()) return tauriInvoke<Clip>('create_bundle_clip', { markdown })
+    const content = `${markdown.trim()}\n`
+    mockActiveBundle = content
+    const now = Date.now()
+    const created: Clip = {
+      id: `bundle-${now}`,
+      kind: 'code',
+      content,
+      preview: content.split('\n').find(l => l.trim())?.trim().slice(0, 140) || 'Context Bundle',
+      language: 'MD',
+      imagePath: null,
+      width: null,
+      height: null,
+      byteSize: content.length,
+      ocrText: null,
+      sourceApp: 'Context Bundle',
+      contentHash: `bundle-${now}`,
+      pinned: false,
+      collection: null,
+      mcpShared: false,
+      expiresAt: null,
+      createdAt: now,
+      updatedAt: now,
+    }
+    const { clips } = ensureMocks()
+    clips.unshift(created)
+    mockSearchHaystack.set(created.id, buildSearchHaystack(created))
+    return { ...created }
+  }
+
+  async function createGeneratedClip(markdown: string, sourceApp: string): Promise<Clip> {
+    if (isTauri()) return tauriInvoke<Clip>('create_generated_clip', { markdown, sourceApp })
+    const content = `${markdown.trim()}\n`
+    const now = Date.now()
+    const created: Clip = {
+      id: `ai-${now}`,
+      kind: 'code',
+      content,
+      preview: content.split('\n').find(l => l.trim())?.trim().slice(0, 140) || sourceApp,
+      language: 'MD',
+      imagePath: null,
+      width: null,
+      height: null,
+      byteSize: content.length,
+      ocrText: null,
+      sourceApp,
+      contentHash: `ai-${now}`,
+      pinned: false,
+      collection: null,
+      mcpShared: false,
+      expiresAt: null,
+      createdAt: now,
+      updatedAt: now,
+    }
+    const { clips } = ensureMocks()
+    clips.unshift(created)
+    mockSearchHaystack.set(created.id, buildSearchHaystack(created))
+    return { ...created }
+  }
+
   async function getActiveBundle(): Promise<string | null> {
     if (isTauri()) return tauriInvoke<string | null>('get_active_bundle')
     return mockActiveBundle
@@ -643,6 +709,7 @@ export function useToteBridge() {
     getClip,
     pasteClip,
     deleteClip,
+    cleanupOrphanedImage,
     restoreClip,
     togglePin,
     setCollection,
@@ -666,6 +733,8 @@ export function useToteBridge() {
     getAppSettings,
     setAppSettings,
     saveActiveBundle,
+    createBundleClip,
+    createGeneratedClip,
     getActiveBundle,
     runClipOcr,
     readClipImageBytes,

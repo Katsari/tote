@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import type { CommandPaletteGroup } from '@nuxt/ui'
 import type { TransformGroup } from '~/types/tote'
-import { writeSystemClipboard } from '~/composables/useToteBridge'
 import { AI_CLIP_TRANSFORMS } from '~/utils/aiConfig'
-import { formatUserError } from '~/utils/format'
 import { TRANSFORMS } from '~/utils/transforms'
 
 const store = useToteStore()
 const toast = useToast()
-const replaceInPlace = ref(false)
+const NEW_CLIP_AI_ACTIONS: Record<string, { sourceApp: string, toastTitle: string }> = {
+  'explain-error': { sourceApp: 'AI Explanation', toastTitle: 'Explanation saved' },
+  'summarize-clip': { sourceApp: 'AI Summary', toastTitle: 'Summary saved' },
+}
 
 const open = computed({
   get: () => store.paletteOpen.value,
@@ -31,9 +32,9 @@ const groups = computed<CommandPaletteGroup[]>(() => {
       kbds: t.shortcut,
       onSelect: async () => {
         const clip = store.selectedClip.value
-        if (!clip || clip.kind === 'image') return
+        if (!clip || clip.kind === 'image' || clip.kind === 'file') return
         open.value = false
-        await store.applyTransform(clip, t.id, replaceInPlace.value ? 'replace' : 'copy')
+        await store.applyTransform(clip, t.id, 'replace')
       },
     })),
   }))
@@ -56,27 +57,20 @@ const groups = computed<CommandPaletteGroup[]>(() => {
           return
         }
         const clip = store.selectedClip.value
-        if (!clip || clip.kind === 'image') return
+        if (!clip || clip.kind === 'image' || clip.kind === 'file') return
         open.value = false
         const output = await store.runAiAction(action.id, { text: clip.content })
         if (!output) return
-        if (replaceInPlace.value) {
-          await store.updateClipContent(clip, output)
+        const generatedMeta = NEW_CLIP_AI_ACTIONS[action.id]
+        if (generatedMeta) {
+          await store.saveGeneratedClip(output, generatedMeta.sourceApp, generatedMeta.toastTitle)
         }
         else {
-          try {
-            await writeSystemClipboard(output)
-            store.triggerClipPulse(clip.id)
-            store.triggerClipCopied(clip.id)
-            toast.add({ title: 'Copied', description: action.label })
-          }
-          catch (err) {
-            toast.add({
-              title: 'Copy failed',
-              description: formatUserError(err, 'Try copying it again.'),
-              color: 'error',
-            })
-          }
+          await store.replaceClipWithUndo(clip, output, {
+            label: `${action.label} and copied`,
+            icon: action.icon,
+            copy: true,
+          })
         }
       },
     })),
@@ -105,10 +99,6 @@ const groups = computed<CommandPaletteGroup[]>(() => {
           <span dir="auto" class="min-w-0 truncate">
             {{ store.selectedClip.value ? Array.from(store.selectedClip.value.preview).slice(0, 80).join('') : 'No clip selected' }}
           </span>
-          <label class="inline-flex shrink-0 cursor-pointer items-center gap-2">
-            <span>Replace clip</span>
-            <USwitch v-model="replaceInPlace" size="xs" />
-          </label>
         </div>
       </div>
     </template>

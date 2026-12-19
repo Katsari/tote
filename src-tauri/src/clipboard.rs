@@ -186,6 +186,100 @@ pub fn remove_orphaned_images(paths: &[String]) {
     }
 }
 
+/// Removes unreferenced image files in `images_dir` that are older than 60 seconds.
+pub fn sweep_orphaned_images(
+    images_dir: &std::path::Path,
+    referenced_paths: &std::collections::HashSet<String>,
+) -> usize {
+    let Ok(entries) = std::fs::read_dir(images_dir) else {
+        return 0;
+    };
+    let referenced_names: std::collections::HashSet<std::ffi::OsString> = referenced_paths
+        .iter()
+        .filter_map(|p| std::path::Path::new(p).file_name().map(|n| n.to_os_string()))
+        .collect();
+
+    let now = std::time::SystemTime::now();
+    let min_age = std::time::Duration::from_secs(60);
+    let mut removed = 0usize;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase());
+        if !matches!(
+            ext.as_deref(),
+            Some("png" | "jpg" | "jpeg" | "webp" | "gif")
+        ) {
+            continue;
+        }
+        let Some(name) = path.file_name() else {
+            continue;
+        };
+        if referenced_names.contains(name) {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if let Ok(modified) = meta.modified() {
+                if now.duration_since(modified).unwrap_or_default() < min_age {
+                    continue;
+                }
+            }
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+fn percent_decode_path(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((hi << 4) | lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+pub fn normalize_clipboard_file_uri(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let without_scheme = if let Some(rest) = trimmed.strip_prefix("file://localhost") {
+        rest
+    } else if let Some(rest) = trimmed.strip_prefix("file://") {
+        rest
+    } else {
+        trimmed
+    };
+    let decoded = percent_decode_path(without_scheme);
+    let clean = decoded.trim();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean.to_string())
+    }
+}
+
 struct ToteClipboardHandler {
     app: AppHandle,
     db: Arc<Mutex<Db>>,
@@ -213,7 +307,18 @@ impl ToteClipboardHandler {
         }
 
         let ts = now_ms();
-        let maybe_clip = if self.ctx.has(ContentFormat::Image) {
+        let maybe_clip = if self.ctx.has(ContentFormat::Files) {
+            self.capture_files(source_app.clone())
+                .or_else(|| {
+                    if self.ctx.has(ContentFormat::Image) {
+                        self.capture_image(source_app.clone())
+                    } else if self.ctx.has(ContentFormat::Text) {
+                        self.capture_text(source_app.clone(), ts)
+                    } else {
+                        None
+                    }
+                })
+        } else if self.ctx.has(ContentFormat::Image) {
             self.capture_image(source_app.clone())
         } else if self.ctx.has(ContentFormat::Text) {
             self.capture_text(source_app, ts)
@@ -269,6 +374,77 @@ impl ToteClipboardHandler {
             return None;
         }
         Some(NewClip::from_text(text, source_app, ts))
+    }
+
+    fn capture_files(&self, source_app: Option<String>) -> Option<NewClip> {
+        let raw_files = self.ctx.get_files().ok()?;
+        let mut paths = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for raw in raw_files {
+            if let Some(clean) = normalize_clipboard_file_uri(&raw) {
+                if seen.insert(clean.clone()) {
+                    paths.push(clean);
+                }
+            }
+        }
+        if paths.is_empty() {
+            return None;
+        }
+
+        let first = std::path::Path::new(&paths[0]);
+        let first_name = first
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .unwrap_or(&paths[0]);
+        let preview = if paths.len() == 1 {
+            first_name.to_string()
+        } else {
+            format!("{first_name} (+{} more)", paths.len() - 1)
+        };
+
+        let language = if paths.len() > 1 {
+            Some("FILES".to_string())
+        } else if first.is_dir() {
+            Some("DIR".to_string())
+        } else {
+            first
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.trim().to_ascii_uppercase())
+                .filter(|e| !e.is_empty() && e.len() <= 8)
+                .or_else(|| Some("FILE".to_string()))
+        };
+
+        let mut total_bytes: u64 = 0;
+        for p in &paths {
+            if let Ok(meta) = std::fs::metadata(p) {
+                if meta.is_file() {
+                    total_bytes = total_bytes.saturating_add(meta.len());
+                }
+            }
+        }
+
+        let content = paths.join("\n");
+        let content_hash = hash_bytes(format!("file:{content}").as_bytes());
+        Some(NewClip {
+            id: None,
+            kind: ClipKind::File,
+            content,
+            preview,
+            language,
+            image_path: None,
+            width: None,
+            height: None,
+            byte_size: total_bytes as i64,
+            ocr_text: None,
+            source_app,
+            content_hash,
+            pinned: false,
+            collection: None,
+            mcp_shared: false,
+            expires_at: None,
+        })
     }
 
     fn capture_image(&self, source_app: Option<String>) -> Option<NewClip> {

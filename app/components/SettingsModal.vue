@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import type { AiProvider, AppSettings } from '~/types/tote'
+import type { AiProvider, AppSettings, ClipSortOrder } from '~/types/tote'
 import { writeSystemClipboard } from '~/composables/useToteBridge'
-import { formatUserError } from '~/utils/format'
+import {
+  activeModifiersFromKeyboardEvent,
+  formatUserError,
+  shortcutFromKeyboardEvent,
+  splitShortcutKeys,
+} from '~/utils/format'
 import {
   AI_PROVIDER_DEFAULTS,
   DEFAULT_AI_EFFORT_COMPLEX,
   DEFAULT_AI_EFFORT_QUICK,
   DEFAULT_APP_SETTINGS,
+  DEFAULT_GLOBAL_SHORTCUT,
   GLOBAL_SHORTCUT_PRESETS,
   resolveProviderBaseUrl,
   resolveProviderChange,
@@ -21,8 +27,82 @@ const HYPRLAND_CONFIG_SNIPPET = [
 
 const store = useToteStore()
 const toast = useToast()
-const saving = ref(false)
+const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
 const draft = ref<AppSettings>({ ...DEFAULT_APP_SETTINGS })
+const recordingShortcut = ref(false)
+const liveShortcutModifiers = ref<string[]>([])
+const shortcutRecorderRef = ref<HTMLElement | null>(null)
+let hydratingDraft = false
+let lastSavedSnapshot = ''
+let debounceTimer: ReturnType<typeof setTimeout> | null = null
+let savedBadgeTimer: ReturnType<typeof setTimeout> | null = null
+let saveQueue: Promise<void> = Promise.resolve()
+
+function clearTimers() {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer)
+    debounceTimer = null
+  }
+  if (savedBadgeTimer) {
+    clearTimeout(savedBadgeTimer)
+    savedBadgeTimer = null
+  }
+}
+
+onBeforeUnmount(clearTimers)
+
+const recordedShortcutKeys = computed(() => splitShortcutKeys(draft.value.globalShortcut))
+
+function startShortcutRecording() {
+  recordingShortcut.value = true
+  liveShortcutModifiers.value = []
+  nextTick(() => {
+    shortcutRecorderRef.value?.focus()
+  })
+}
+
+function stopShortcutRecording() {
+  recordingShortcut.value = false
+  liveShortcutModifiers.value = []
+}
+
+function handleShortcutKeyDown(event: KeyboardEvent) {
+  if (!recordingShortcut.value) {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      startShortcutRecording()
+    }
+    return
+  }
+
+  event.preventDefault()
+  event.stopPropagation()
+
+  if (event.key === 'Escape') {
+    stopShortcutRecording()
+    return
+  }
+
+  if (event.key === 'Backspace' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+    draft.value.globalShortcut = DEFAULT_GLOBAL_SHORTCUT
+    stopShortcutRecording()
+    return
+  }
+
+  const captured = shortcutFromKeyboardEvent(event)
+  if (captured) {
+    draft.value.globalShortcut = captured
+    stopShortcutRecording()
+    return
+  }
+
+  liveShortcutModifiers.value = activeModifiersFromKeyboardEvent(event)
+}
+
+function handleShortcutKeyUp(event: KeyboardEvent) {
+  if (!recordingShortcut.value) return
+  liveShortcutModifiers.value = activeModifiersFromKeyboardEvent(event)
+}
 
 const open = computed({
   get: () => store.settingsOpen.value,
@@ -47,16 +127,114 @@ const historyLimitOptions: Array<{ label: string, value: number }> = [
   { label: 'Unlimited', value: 0 },
 ]
 
+const clipSortOrderOptions: Array<{ label: string, value: ClipSortOrder }> = [
+  { label: 'Pinned, then most recent', value: 'pinned-first' },
+  { label: 'Most recent', value: 'recent' },
+]
+
 watch(open, (isOpen) => {
   if (isOpen) {
+    clearTimers()
     store.settingsError.value = null
+    saveState.value = 'idle'
+    stopShortcutRecording()
     const next = { ...store.appSettings.value }
     if (next.aiProvider !== 'disabled' && next.aiBaseUrl.trim()) {
       next.aiBaseUrl = resolveProviderBaseUrl(next.aiProvider, next.aiBaseUrl)
     }
+    hydratingDraft = true
     draft.value = next
+    lastSavedSnapshot = JSON.stringify(next)
+    nextTick(() => {
+      hydratingDraft = false
+    })
+  }
+  else {
+    stopShortcutRecording()
+    if (debounceTimer) {
+      clearTimeout(debounceTimer)
+      debounceTimer = null
+      void persistDraft()
+    }
   }
 }, { immediate: true })
+
+function persistDraft(): Promise<void> {
+  const snapshot = { ...draft.value }
+  const encoded = JSON.stringify(snapshot)
+  if (encoded === lastSavedSnapshot) return saveQueue
+
+  saveQueue = saveQueue.then(async () => {
+    const latest = { ...draft.value }
+    const latestEncoded = JSON.stringify(latest)
+    if (latestEncoded === lastSavedSnapshot) return
+    saveState.value = 'saving'
+    if (savedBadgeTimer) {
+      clearTimeout(savedBadgeTimer)
+      savedBadgeTimer = null
+    }
+    const ok = await store.saveAppSettings(latest, { silent: true })
+    if (ok) {
+      lastSavedSnapshot = latestEncoded
+      saveState.value = 'saved'
+      savedBadgeTimer = setTimeout(() => {
+        if (saveState.value === 'saved') saveState.value = 'idle'
+        savedBadgeTimer = null
+      }, 1500)
+    }
+    else {
+      saveState.value = 'error'
+    }
+  })
+  return saveQueue
+}
+
+function scheduleDebouncedSave() {
+  if (hydratingDraft || !open.value) return
+  if (debounceTimer) clearTimeout(debounceTimer)
+  debounceTimer = setTimeout(() => {
+    debounceTimer = null
+    void persistDraft()
+  }, 450)
+}
+
+// Instant auto-save for toggles, selects, and recorded global shortcuts.
+watch(
+  () => [
+    draft.value.aiProvider,
+    draft.value.aiEffortQuick,
+    draft.value.aiEffortComplex,
+    draft.value.globalShortcut,
+    draft.value.historyLimit,
+    draft.value.clipSortOrder,
+    draft.value.autostart,
+    draft.value.openAtCursor,
+    draft.value.showShortcutBar,
+    draft.value.clickToCopy,
+    draft.value.mcpAllowReadLatest,
+  ],
+  () => {
+    if (hydratingDraft || !open.value) return
+    if (debounceTimer) {
+      clearTimeout(debounceTimer)
+      debounceTimer = null
+    }
+    void persistDraft()
+  },
+)
+
+// Debounced auto-save for free-text inputs (flushed on blur or modal close).
+watch(
+  () => [
+    draft.value.aiApiKey,
+    draft.value.aiBaseUrl,
+    draft.value.aiModel,
+    draft.value.ignoredApps,
+  ],
+  () => {
+    scheduleDebouncedSave()
+  },
+)
 
 const activeDefaults = computed(() => {
   if (draft.value.aiProvider === 'disabled') return null
@@ -83,20 +261,6 @@ async function copyHyprlandConfig() {
     })
   }
 }
-
-async function save() {
-  if (saving.value) return
-  saving.value = true
-  try {
-    const ok = await store.saveAppSettings({ ...draft.value })
-    if (ok) {
-      open.value = false
-    }
-  }
-  finally {
-    saving.value = false
-  }
-}
 </script>
 
 <template>
@@ -108,27 +272,38 @@ async function save() {
   >
     <template #content>
       <div class="flex flex-col bg-[var(--tote-surface)] text-[var(--tote-text)]">
-        <div class="flex items-center justify-between gap-3 border-b border-[var(--tote-border)] px-4 py-3">
+        <div class="flex items-center justify-between gap-3 border-b border-[var(--tote-border)] px-5 py-3.5">
           <div class="min-w-0">
             <h2 class="text-sm font-semibold tracking-[-0.01em] text-balance">
               Settings
             </h2>
-            <p class="text-xs text-[var(--tote-text-muted)]">
-              Everything stays on this device. Secrets are hidden before sending text to AI.
+            <p class="mt-0.5 text-xs text-[var(--tote-text-muted)]">
+              Everything stays on this device.
             </p>
           </div>
-          <UButton
-            size="xs"
-            color="neutral"
-            variant="ghost"
-            icon="i-lucide-x"
-            class="shrink-0"
-            aria-label="Close settings"
-            @click="open = false"
-          />
+          <div class="flex shrink-0 items-center gap-2">
+            <span
+              v-if="saveState !== 'idle'"
+              role="status"
+              aria-live="polite"
+              class="tote-meta-mono font-mono text-[11px]"
+              :class="saveState === 'error' ? 'text-[var(--tote-danger)]' : 'text-[var(--tote-text-muted)]'"
+            >
+              {{ saveState === 'saving' ? 'Saving...' : saveState === 'saved' ? 'Saved' : 'Error' }}
+            </span>
+            <UButton
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              icon="i-lucide-x"
+              class="shrink-0"
+              aria-label="Close settings"
+              @click="open = false"
+            />
+          </div>
         </div>
 
-        <form class="flex max-h-[75vh] flex-col gap-6 overflow-y-auto px-5 py-4 text-xs" @submit.prevent="void save()">
+        <form class="flex max-h-[75vh] flex-col gap-6 overflow-y-auto px-5 py-4 text-xs" @submit.prevent="void persistDraft()">
           <div class="flex flex-col gap-2.5">
             <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
               Optional AI
@@ -221,7 +396,7 @@ async function save() {
             </template>
           </div>
 
-          <div class="flex flex-col gap-2.5">
+          <div class="flex flex-col gap-2.5 border-t border-[var(--tote-border)] pt-5">
             <div class="flex items-center justify-between gap-2">
               <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
                 Global shortcut
@@ -239,34 +414,57 @@ async function save() {
               </span>
             </div>
 
-            <div class="flex flex-wrap gap-1.5">
-              <UButton
-                v-for="preset in GLOBAL_SHORTCUT_PRESETS"
-                :key="preset"
-                type="button"
-                size="xs"
-                :color="draft.globalShortcut === preset ? 'primary' : 'neutral'"
-                :variant="draft.globalShortcut === preset ? 'soft' : 'ghost'"
-                class="tote-meta-mono rounded-md font-mono text-[11px]"
-                @click="draft.globalShortcut = preset"
+            <div class="flex flex-col gap-1.5">
+              <div
+                ref="shortcutRecorderRef"
+                role="button"
+                tabindex="0"
+                :aria-label="recordingShortcut ? 'Listening for shortcut. Press Escape to cancel.' : `Global shortcut ${draft.globalShortcut}. Press Enter or click to record a new shortcut.`"
+                class="flex min-h-9 cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 transition-colors duration-150 focus:outline-none"
+                :class="recordingShortcut
+                  ? 'border-[var(--tote-accent)] bg-[var(--tote-accent-soft)]/50'
+                  : 'border-[var(--tote-border)] bg-[var(--tote-bg)] hover:border-[var(--tote-border-strong)]'"
+                @click="recordingShortcut ? stopShortcutRecording() : startShortcutRecording()"
+                @keydown="handleShortcutKeyDown"
+                @keyup="handleShortcutKeyUp"
+                @blur="stopShortcutRecording"
               >
-                {{ preset }}
-              </UButton>
-            </div>
+                <div class="flex min-w-0 flex-wrap items-center gap-1">
+                  <template v-if="recordingShortcut">
+                    <template v-if="liveShortcutModifiers.length > 0">
+                      <UKbd v-for="mod in liveShortcutModifiers" :key="mod" :value="mod" size="sm" />
+                      <span class="ml-1 text-[11px] text-[var(--tote-accent-text)]">+ key...</span>
+                    </template>
+                    <span v-else class="text-xs font-medium text-[var(--tote-accent-text)]">
+                      Press shortcut...
+                    </span>
+                  </template>
+                  <template v-else>
+                    <UKbd v-for="keyCap in recordedShortcutKeys" :key="keyCap" :value="keyCap" size="sm" />
+                  </template>
+                </div>
+                <span class="shrink-0 text-[11px] text-[var(--tote-text-muted)]">
+                  {{ recordingShortcut ? 'Esc to cancel' : 'Record' }}
+                </span>
+              </div>
 
-            <label class="flex flex-col gap-1">
-              <span class="font-medium text-[var(--tote-text)]">Custom shortcut</span>
-              <UInput
-                v-model="draft.globalShortcut"
-                size="sm"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="Super+Alt+V"
-                class="w-full font-mono"
-              />
+              <div class="grid grid-cols-2 gap-1.5">
+                <button
+                  v-for="preset in GLOBAL_SHORTCUT_PRESETS"
+                  :key="preset"
+                  type="button"
+                  class="tote-meta-mono flex cursor-pointer items-center justify-center rounded-md border px-2 py-1 font-mono text-[11px] transition-colors duration-150"
+                  :class="draft.globalShortcut === preset
+                    ? 'border-[var(--tote-accent)]/60 bg-[var(--tote-accent-soft)] text-[var(--tote-accent-text)]'
+                    : 'border-[var(--tote-border)] bg-[var(--tote-bg)] text-[var(--tote-text-muted)] hover:border-[var(--tote-border-strong)] hover:text-[var(--tote-text)]'"
+                  @click="() => { draft.globalShortcut = preset; stopShortcutRecording() }"
+                >
+                  {{ preset }}
+                </button>
+              </div>
+
               <span class="text-[11px] text-[var(--tote-text-muted)]">
-                Updates right away when you save. You can also set
-                <span class="font-mono">TOTE_SHORTCUT</span> before launch.
+                Applies right away. Overridden if <span class="font-mono">TOTE_SHORTCUT</span> is set.
               </span>
               <span
                 v-if="store.health.value?.shortcutOverriddenByEnv"
@@ -280,7 +478,7 @@ async function save() {
               >
                 {{ store.settingsError.value || store.health.value?.shortcutError }}
               </span>
-            </label>
+            </div>
 
             <div
               v-if="store.health.value?.displayServer === 'wayland'"
@@ -306,7 +504,7 @@ async function save() {
             </div>
           </div>
 
-          <div class="flex flex-col gap-2.5">
+          <div class="flex flex-col gap-2.5 border-t border-[var(--tote-border)] pt-5">
             <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
               Clipboard and MCP
             </h3>
@@ -328,6 +526,22 @@ async function save() {
             </label>
 
             <label class="flex flex-col gap-1">
+              <span class="font-medium text-[var(--tote-text)]">All types order</span>
+              <USelect
+                :model-value="draft.clipSortOrder"
+                :items="clipSortOrderOptions"
+                value-key="value"
+                label-key="label"
+                size="sm"
+                class="w-full"
+                @update:model-value="(v) => { draft.clipSortOrder = v as ClipSortOrder }"
+              />
+              <span class="text-[11px] text-[var(--tote-text-muted)]">
+                Choose whether pinned clips stay at the top or appear in chronological order.
+              </span>
+            </label>
+
+            <label class="flex flex-col gap-1">
               <span class="font-medium text-[var(--tote-text)]">Extra ignored apps</span>
               <UInput
                 v-model="draft.ignoredApps"
@@ -338,7 +552,7 @@ async function save() {
                 class="w-full font-mono"
               />
               <span class="text-[11px] text-[var(--tote-text-muted)]">
-                Password managers and system keyrings (1Password, Bitwarden, KeePassXC, GNOME Secrets, Seahorse, KWallet, Proton Pass, and others) are ignored by default. Add extra app names separated by commas.
+                Password managers and system keyrings are ignored automatically. Comma-separate extra app names.
               </span>
             </label>
 
@@ -369,6 +583,18 @@ async function save() {
             <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
               <div class="min-w-0">
                 <p class="font-medium text-[var(--tote-text)]">
+                  Show shortcut bar
+                </p>
+                <p class="text-[11px] text-[var(--tote-text-muted)]">
+                  Show keyboard hints at the bottom of the Clips list.
+                </p>
+              </div>
+              <USwitch v-model="draft.showShortcutBar" size="sm" class="shrink-0" />
+            </label>
+
+            <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
+              <div class="min-w-0">
+                <p class="font-medium text-[var(--tote-text)]">
                   Single-click copies clip
                 </p>
                 <p class="text-[11px] text-[var(--tote-text-muted)]">
@@ -389,28 +615,6 @@ async function save() {
               </div>
               <USwitch v-model="draft.mcpAllowReadLatest" size="sm" class="shrink-0" />
             </label>
-          </div>
-
-          <div class="flex items-center justify-end gap-2 pt-1">
-            <UButton
-              type="button"
-              size="xs"
-              color="neutral"
-              variant="ghost"
-              @click="open = false"
-            >
-              Cancel
-            </UButton>
-            <UButton
-              type="submit"
-              size="xs"
-              color="primary"
-              variant="solid"
-              :loading="saving"
-              :disabled="saving"
-            >
-              Save settings
-            </UButton>
           </div>
         </form>
       </div>

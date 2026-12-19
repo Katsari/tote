@@ -25,6 +25,7 @@ const shortcuts = computed<ShortcutItem[]>(() => [
     keys: splitShortcutKeys(store.health.value?.globalShortcut || store.appSettings.value.globalShortcut),
   },
   { label: 'Paste selected', keys: ['Enter'] },
+  { label: 'Copy selected', keys: ['Ctrl', 'Enter'] },
   { label: 'Paste plain text', keys: ['Shift', 'Enter'] },
   { label: 'Quick paste top 9', keys: ['1', '9'], range: true, note: 'or Alt+1-9 while searching' },
   { label: 'Toggle preview', keys: ['Ctrl', 'Space'], note: 'or Right arrow, double-click' },
@@ -49,12 +50,12 @@ const shortcuts = computed<ShortcutItem[]>(() => [
   >
     <template #content>
       <div class="flex flex-col bg-[var(--tote-surface)] text-[var(--tote-text)]">
-        <div class="flex items-center justify-between border-b border-[var(--tote-border)] px-4 py-3">
+        <div class="flex items-center justify-between border-b border-[var(--tote-border)] px-5 py-3.5">
           <div>
             <h2 class="text-sm font-semibold tracking-[-0.01em]">
               Help and shortcuts
             </h2>
-            <p class="text-xs text-[var(--tote-text-muted)]">
+            <p class="mt-0.5 text-xs text-[var(--tote-text-muted)]">
               Keyboard shortcuts and quick workflows. Press Esc to close.
             </p>
           </div>
@@ -119,7 +120,7 @@ const shortcuts = computed<ShortcutItem[]>(() => [
               </li>
               <li class="text-pretty">
                 <strong class="font-medium text-[var(--tote-text)]">Send context to an agent:</strong>
-                Mark 2 to 4 clips with <UKbd value="Ctrl" size="sm" /> <UKbd value="B" size="sm" /> and click Create bundle to build one redacted Markdown bundle for <span class="tote-meta-mono font-mono text-[11px] text-[var(--tote-text)]">tote_bundle</span>.
+                Mark 2 to 4 clips with <UKbd value="Ctrl" size="sm" /> <UKbd value="B" size="sm" /> and click Create bundle to build one redacted Markdown bundle, then paste it or tell your agent "read my Tote bundle".
               </li>
               <li class="text-pretty">
                 <strong class="font-medium text-[var(--tote-text)]">Two-way MCP:</strong>

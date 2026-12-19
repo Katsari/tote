@@ -133,6 +133,12 @@ watch(imageSrc, () => {
         {{ props.clip.width }}×{{ props.clip.height }}
       </span>
       <span
+        v-else-if="props.clip.kind === 'file' && props.clip.language"
+        class="tote-meta-mono hidden font-mono text-[11px] opacity-75 sm:inline"
+      >
+        {{ props.clip.language }}
+      </span>
+      <span
         v-else-if="props.clip.collection && !props.previewOpen"
         class="hidden max-w-[90px] truncate md:inline"
       >

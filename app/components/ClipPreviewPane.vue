@@ -3,7 +3,7 @@ import type { UrlPreview } from '~/types/tote'
 import { resolveImageSrc, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
 import { type EditorLang, hasMarkdownSyntax, normalizeEditorLang } from '~/utils/cmLanguages'
 import { type ParsedColor, getColorSurfaceContrast, parseColorFormats } from '~/utils/colors'
-import { formatUserError } from '~/utils/format'
+import { clipTypeIcon, formatBytes, formatUserError } from '~/utils/format'
 
 const ToteCodeEditor = defineAsyncComponent(() => import('~/components/ToteCodeEditor.vue'))
 const ToteMarkdownPreview = defineAsyncComponent(() => import('~/components/ToteMarkdownPreview.vue'))
@@ -78,19 +78,9 @@ watch(() => clip.value?.id, () => {
 })
 
 const activeReceipt = computed(() => {
-  const receipt = store.redactionReceipt.value
+  const receipt = store.transformReceipt.value
   if (!receipt || !clip.value || receipt.clipId !== clip.value.id) return null
   return receipt
-})
-
-const receiptText = computed(() => {
-  const receipt = activeReceipt.value
-  if (!receipt) return ''
-  if (receipt.count === 0) return 'No secrets found'
-  const noun = receipt.count === 1 ? 'item' : 'items'
-  return receipt.categories.length > 0
-    ? `Masked ${receipt.count} ${noun}: ${receipt.categories.join(', ')}`
-    : `Masked ${receipt.count} ${noun}`
 })
 
 watch(() => clip.value?.id, () => {
@@ -376,15 +366,34 @@ async function runScreenshotContext() {
     imagePath: clip.value.imagePath,
   })
   if (result) {
-    await copyText(result, 'summary', true)
+    await store.saveGeneratedClip(result, 'AI Summary', 'Summary saved')
   }
 }
 
 async function runTextCleanup() {
-  if (!clip.value || clip.value.kind === 'image' || store.aiRunning.value) return
-  const result = await store.runAiAction('cleanup-text', { text: clip.value.content })
+  if (!clip.value || clip.value.kind === 'image' || clip.value.kind === 'file' || store.aiRunning.value) return
+  const targetClip = clip.value
+  if (targetClip.sourceApp === 'Context Bundle') {
+    const polished = await store.runAiAction('polish-bundle', { bundleMarkdown: targetClip.content })
+    if (!polished) return
+    const nextBundle = `${polished.trimEnd()}\n`
+    const ok = await store.replaceClipWithUndo(targetClip, nextBundle, {
+      label: 'Bundle polished and copied',
+      icon: 'i-lucide-sparkles',
+      copy: true,
+    })
+    if (ok) {
+      await store.saveActiveBundle(nextBundle)
+    }
+    return
+  }
+  const result = await store.runAiAction('cleanup-text', { text: targetClip.content })
   if (result) {
-    await copyText(result, 'cleaned text', true)
+    await store.replaceClipWithUndo(targetClip, result, {
+      label: 'Cleaned up and copied',
+      icon: 'i-lucide-sparkles',
+      copy: true,
+    })
   }
 }
 </script>
@@ -405,7 +414,7 @@ async function runTextCleanup() {
       :ai-configured="store.aiConfigured.value"
       :ai-running="store.aiRunning.value"
       @copy="void store.pasteClip(clip, { copyOnly: true })"
-      @transform="id => clip && void store.applyTransform(clip, id, 'copy')"
+      @transform="id => clip && void store.applyTransform(clip, id, 'replace')"
       @cleanup="void runTextCleanup()"
       @toggle-edit="store.editingClip.value = !store.editingClip.value"
       @toggle-markdown-preview="markdownPreview = !markdownPreview"
@@ -419,19 +428,25 @@ async function runTextCleanup() {
         v-if="activeReceipt"
         role="status"
         aria-live="polite"
-        class="flex items-center justify-between gap-2 border-b border-[var(--tote-border)] bg-[var(--tote-surface-subtle)] px-3 py-1.5 text-xs"
+        class="flex items-center justify-between gap-2 border-b border-[var(--tote-border)] bg-[var(--tote-surface-subtle)] px-4 py-1.5 text-xs"
       >
-        <div class="flex min-w-0 items-center gap-1.5 text-[var(--tote-text)]">
-          <UIcon name="i-lucide-shield-check" class="size-3.5 shrink-0 text-[var(--tote-accent)]" />
-          <span class="truncate tabular-nums">{{ receiptText }}</span>
+        <div class="flex min-w-0 items-center gap-2 text-[var(--tote-text)]">
+          <UIcon :name="activeReceipt.icon" class="size-3.5 shrink-0 text-[var(--tote-accent-text)]" />
+          <span class="truncate">{{ activeReceipt.label }}</span>
+          <span
+            v-if="activeReceipt.steps > 1"
+            class="tote-meta-mono shrink-0 font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]"
+          >
+            ({{ activeReceipt.steps }} steps)
+          </span>
         </div>
         <div class="flex shrink-0 items-center gap-1">
           <UButton
-            v-if="activeReceipt.count > 0"
+            v-if="activeReceipt.canUndo"
             size="xs"
             color="neutral"
             variant="soft"
-            @click="void store.undoRedaction()"
+            @click="void store.undoLastTransform(activeReceipt.clipId)"
           >
             Undo
           </UButton>
@@ -440,8 +455,8 @@ async function runTextCleanup() {
             color="neutral"
             variant="ghost"
             icon="i-lucide-x"
-            aria-label="Dismiss redaction notice"
-            @click="store.clearRedactionReceipt()"
+            aria-label="Dismiss transform notice"
+            @click="store.clearTransformReceipt()"
           />
         </div>
       </div>
@@ -617,6 +632,62 @@ async function runTextCleanup() {
               No text read yet. Click Run OCR to read text from this image on your device.
             </p>
           </div>
+        </div>
+      </div>
+
+      <div v-else-if="clip.kind === 'file'" class="flex flex-col gap-3 p-4">
+        <div class="flex items-center gap-3 rounded-md bg-[var(--tote-bg)] p-3">
+          <span class="flex size-10 shrink-0 items-center justify-center rounded-md bg-[var(--tote-surface-subtle)] text-[var(--tote-accent-text)]">
+            <UIcon :name="clipTypeIcon(clip)" class="size-5" />
+          </span>
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-sm font-medium text-[var(--tote-text)]">
+              {{ clip.preview }}
+            </p>
+            <p class="tote-meta-mono mt-0.5 flex items-center gap-2 font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
+              <span>{{ clip.language || 'FILE' }}</span>
+              <template v-if="clip.byteSize > 0">
+                <span class="h-3 w-px bg-[var(--tote-border-strong)]" aria-hidden="true" />
+                <span>{{ formatBytes(clip.byteSize) }}</span>
+              </template>
+            </p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5">
+          <UButton
+            size="sm"
+            color="primary"
+            variant="soft"
+            icon="i-lucide-copy"
+            @click="void store.pasteClip(clip, { copyOnly: true })"
+          >
+            Copy file
+          </UButton>
+          <UButton
+            size="sm"
+            :color="copiedField === 'path' ? 'primary' : 'neutral'"
+            :variant="copiedField === 'path' ? 'soft' : 'ghost'"
+            :icon="copiedField === 'path' ? 'i-lucide-check' : 'i-lucide-folder-symlink'"
+            @click="void copyText(clip.content, 'path')"
+          >
+            {{ copiedField === 'path' ? 'Copied' : 'Copy path' }}
+          </UButton>
+        </div>
+
+        <div class="flex flex-col gap-1">
+          <p class="text-xs font-medium text-[var(--tote-text-muted)]">
+            File location
+          </p>
+          <ul class="flex flex-col gap-1">
+            <li
+              v-for="filePath in clip.content.split('\n').filter(Boolean)"
+              :key="filePath"
+              class="tote-meta-mono break-all rounded-md bg-[var(--tote-bg)] px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-[var(--tote-text)]"
+            >
+              {{ filePath }}
+            </li>
+          </ul>
         </div>
       </div>
 

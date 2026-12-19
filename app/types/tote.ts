@@ -1,4 +1,4 @@
-export type ClipKind = 'text' | 'code' | 'image' | 'link' | 'color'
+export type ClipKind = 'text' | 'code' | 'image' | 'link' | 'color' | 'file'
 
 export interface Clip {
   id: string
@@ -88,6 +88,8 @@ export type AiActionId =
   | 'explain-error'
   | 'translate-clip'
 
+export type ClipSortOrder = 'pinned-first' | 'recent'
+
 export interface AppSettings {
   aiProvider: AiProvider
   aiApiKey: string
@@ -100,6 +102,8 @@ export interface AppSettings {
   globalShortcut: string
   historyLimit: number
   clickToCopy: boolean
+  clipSortOrder: ClipSortOrder
+  showShortcutBar: boolean
   autostart: boolean
   openAtCursor: boolean
 }
