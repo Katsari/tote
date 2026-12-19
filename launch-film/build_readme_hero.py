@@ -121,8 +121,8 @@ def build_hero() -> None:
 def build_video_poster() -> None:
     """Create a clean, restrained 1280x720 clickable video poster card for README.md."""
     pw, ph = 1280, 720
-    # Use the real annotated checkout plate as a compelling visual preview of Tote in action
-    src_cap = ROOT / 'captures' / '15_annotate_step3.png'
+    # Use the Tote split-preview plate with the screenshot + OCR open
+    src_cap = ROOT / 'captures' / '16_preview_ocr_dark.png'
     if not src_cap.exists():
         src_cap = CAP_DARK
 
