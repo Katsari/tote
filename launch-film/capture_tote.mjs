@@ -3,7 +3,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import os from 'node:os'
-
 import { fileURLToPath } from 'node:url'
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
@@ -15,7 +14,13 @@ const LUCIDE_JSON_PATH = path.join(SCRIPT_DIR, 'assets', 'lucide-icons.json')
 const OUT_DIR = path.join(SCRIPT_DIR, 'captures')
 fs.mkdirSync(OUT_DIR, { recursive: true })
 
-// Load authentic official @iconify-json/lucide@1.2.89 icon bodies!
+const HERO_ONLY = process.argv.includes('--hero-only')
+if (!HERO_ONLY) {
+  for (const f of fs.readdirSync(OUT_DIR)) {
+    if (f.endsWith('.png')) fs.unlinkSync(path.join(OUT_DIR, f))
+  }
+}
+
 const LUCIDE_COLLECTION = JSON.parse(fs.readFileSync(LUCIDE_JSON_PATH, 'utf8'))
 const LUCIDE = Object.fromEntries(Object.entries(LUCIDE_COLLECTION.icons).map(([k, v]) => [k, v.body]))
 
@@ -56,26 +61,24 @@ const server = http.createServer((req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 const port = server.address().port
 const BASE_URL = `http://127.0.0.1:${port}`
-console.log('Serving Tote SPA at', BASE_URL, `with ${Object.keys(LUCIDE).length} official Lucide icons`)
+console.log('Serving Tote v0.4.0 SPA at', BASE_URL, `with ${Object.keys(LUCIDE).length} official Lucide icons`)
 
 function dataUri(filename) {
   return 'data:image/png;base64,' + fs.readFileSync(path.join(SHOTS_DIR, filename)).toString('base64')
 }
 const SHOT_URIS = {
-  tokens: dataUri('design-tokens-sheet.png'),
-  wave: dataUri('shader-wave-study.png'),
-  checkout: dataUri('checkout-audit-shot.png'),
-  terminal: dataUri('terminal-bench-shot.png'),
+  checkout: dataUri('loom-checkout-shot.png'),
+  palette: dataUri('loom-brand-palette.png'),
+  terminal: dataUri('loom-inventory-terminal.png'),
+  storefront: dataUri('loom-storefront-card.png'),
 }
 
 const TAURI_MOCK_SCRIPT = `
 (() => {
-  // Inject authentic official Lucide icons cleanly WITHOUT overriding Tailwind display rules (dark:hidden / hidden dark:inline-block)!
   const LUCIDE = ${JSON.stringify(LUCIDE)};
   function svgUrl(name) {
     const body = LUCIDE[name];
     if (!body) return null;
-    // Iconify lucide bodies already include stroke="currentColor" stroke-width="2" — normalize to black alpha mask!
     const maskBody = body.replace(/currentColor/g, 'black');
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">' + maskBody + '</svg>';
     return 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")';
@@ -84,7 +87,6 @@ const TAURI_MOCK_SCRIPT = `
     if (document.getElementById('tote-film-lucide')) return;
     const style = document.createElement('style');
     style.id = 'tote-film-lucide';
-    // Explicitly enforce sun/moon mutual exclusion matching .dark class!
     let css = '';
     for (const name of Object.keys(LUCIDE)) {
       const u = svgUrl(name);
@@ -102,7 +104,6 @@ const TAURI_MOCK_SCRIPT = `
   setTimeout(injectIconCss, 450);
   window.__toteInjectIcons = injectIconCss;
 
-  // Serve the authentic official Lucide collection to @nuxt/icon fetch() too!
   const FULL_COLLECTION = ${JSON.stringify(LUCIDE_COLLECTION)};
   const origFetch = window.fetch.bind(window);
   window.fetch = async (input, init) => {
@@ -119,129 +120,156 @@ const TAURI_MOCK_SCRIPT = `
   const mins = (n) => NOW - n * 60000;
   const SHOT_URIS = ${JSON.stringify(SHOT_URIS)};
 
+  const IMAGE_BASE = '/home/elena/.local/share/dev.tote.desktop/images/';
+  const SHOT_PATHS = {
+    checkout: IMAGE_BASE + 'loom-checkout-shot.png',
+    palette: IMAGE_BASE + 'loom-brand-palette.png',
+    terminal: IMAGE_BASE + 'loom-inventory-terminal.png',
+    storefront: IMAGE_BASE + 'loom-storefront-card.png',
+  };
+
   const state = {
     docked: false,
-    clips: [
+    clips: ${JSON.stringify([
       {
-        id: 'clip-spring', kind: 'code', language: 'TS',
-        content: \`export const panelSpring = {\\n  type: 'spring',\\n  stiffness: 320,\\n  damping: 28,\\n  mass: 0.85,\\n  // Matches 140ms desktop reveal feel\\n  visualDuration: 0.16,\\n} as const\`,
-        preview: "export const panelSpring = { type: 'spring', stiffness: 320, damping: 28, mass: 0.85 }",
-        imagePath: null, width: null, height: null, byteSize: 168, ocrText: null,
-        sourceApp: 'Cursor', contentHash: 'hash-spring',
-        pinned: true, collection: 'Design/Motion', mcpShared: true,
-        expiresAt: null, createdAt: mins(1), updatedAt: mins(1),
+        id: 'clip-notes', kind: 'code', language: 'MD',
+        content: '# Weekly Notes\n\nQuick reminders before Friday afternoon.\n\n- [x] Send updated invoice to Maya\n- [x] Book train tickets to Portland\n- [ ] Pick up coffee beans and olive oil\n- [ ] Share checkout screenshots with the team',
+        preview: '# Weekly Notes: Quick reminders before Friday afternoon.',
+        imagePath: null, width: null, height: null, byteSize: 214, ocrText: null,
+        sourceApp: 'Notes', contentHash: 'hash-notes',
+        pinned: true, collection: 'Personal', mcpShared: false,
+        expiresAt: null, createdAt: -1, updatedAt: -1,
       },
       {
-        id: 'clip-color-pine', kind: 'color', language: 'HEX', content: '#4C9A7C', preview: '#4C9A7C',
+        id: 'clip-shipping', kind: 'code', language: 'TS',
+        content: "const FREE_SHIPPING_THRESHOLD_CENTS = 40_00\nconst STANDARD_RATE_CENTS = 5_00\nconst HEAVY_PARCEL_SURCHARGE_CENTS = 4_50\n\nexport function calculateShipping(input: ShippingQuoteInput): ShippingQuote {\n  const { subtotalCents, totalWeightGrams, zone } = input\n  if (subtotalCents < 0 || totalWeightGrams < 0) {\n    throw new RangeError('Cart values must be non-negative')\n  }\n  if (zone === 'domestic' && subtotalCents >= FREE_SHIPPING_THRESHOLD_CENTS) {\n    return { currency: 'USD', amountCents: 0, tier: 'free' }\n  }\n  const surcharge = totalWeightGrams > 1500 ? HEAVY_PARCEL_SURCHARGE_CENTS : 0\n  return { currency: 'USD', amountCents: STANDARD_RATE_CENTS + surcharge, tier: 'standard' }\n}",
+        preview: 'export function calculateShipping(input: ShippingQuoteInput): ShippingQuote { ... }',
+        imagePath: null, width: null, height: null, byteSize: 542, ocrText: null,
+        sourceApp: 'Cursor', contentHash: 'hash-shipping',
+        pinned: true, collection: 'Loom/Checkout', mcpShared: true,
+        expiresAt: null, createdAt: -2, updatedAt: -2,
+      },
+      {
+        id: 'clip-color-terracotta', kind: 'color', language: 'HEX', content: '#1B4332', preview: '#1B4332',
         imagePath: null, width: null, height: null, byteSize: 7, ocrText: null,
-        sourceApp: 'Figma', contentHash: 'hash-color-pine',
-        pinned: true, collection: 'Design/Palette', mcpShared: false,
-        expiresAt: null, createdAt: mins(2), updatedAt: mins(2),
+        sourceApp: 'Figma', contentHash: 'hash-color-forest',
+        pinned: true, collection: 'Loom/Brand', mcpShared: false,
+        expiresAt: null, createdAt: -3, updatedAt: -3,
+      },
+      {
+        id: 'clip-file-spec', kind: 'file', language: 'PDF',
+        content: '/Users/elena/loom-carry/specs/canvas-tote-spec.pdf',
+        preview: 'canvas-tote-spec.pdf',
+        imagePath: null, width: null, height: null, byteSize: 284160, ocrText: null,
+        sourceApp: 'Files', contentHash: 'hash-file-spec',
+        pinned: false, collection: 'Loom/Specs', mcpShared: false,
+        expiresAt: null, createdAt: -4, updatedAt: -4,
       },
       {
         id: 'clip-json', kind: 'code', language: 'JSON',
-        content: '{\\n  "service": "studio-preview",\\n  "env": "staging",\\n  "email": "maya@studio.dev",\\n  "apiKey": "sk-proj-demo9a8f2c71b4e055a8d1",\\n  "host": "10.24.8.19"\\n}',
-        preview: '{ "service": "studio-preview", "email": "maya@studio.dev", "apiKey": "sk-proj-demo9a8f...", "host": "10.24.8.19" }',
-        imagePath: null, width: null, height: null, byteSize: 145, ocrText: null,
+        content: '{\n  "store": "loomcarry.shop",\n  "event": "order.checkout_failed",\n  "sku": "LC-TOTE-14",\n  "email": "orders@loomcarry.shop",\n  "apiKey": "sk-live-94f2a8c1e7b03d6e529c",\n  "ip": "203.0.113.42"\n}',
+        preview: '{ "store": "loomcarry.shop", "sku": "LC-TOTE-14", "apiKey": "sk-live-94f2a8c1...", "ip": "203.0.113.42" }',
+        imagePath: null, width: null, height: null, byteSize: 186, ocrText: null,
         sourceApp: 'Ghostty', contentHash: 'hash-json',
-        pinned: false, collection: 'Engineering', mcpShared: false,
-        expiresAt: null, createdAt: mins(4), updatedAt: mins(4),
+        pinned: false, collection: 'Loom/Checkout', mcpShared: false,
+        expiresAt: null, createdAt: -5, updatedAt: -5,
       },
       {
         id: 'clip-img-checkout', kind: 'image', language: 'IMG',
-        content: 'webhook-guide.png', preview: 'Acme Cloud — Webhook endpoint (1280x800)',
-        imagePath: SHOT_URIS.checkout, width: 1280, height: 800, byteSize: 138400,
-        ocrText: 'Acme Cloud — Webhook endpoint\\nEndpoint URL: https://api.studio.dev/webhooks/releases\\nSigning secret: whsec_live_94f2a8c1e7b03d6e529c\\nSubscribed events: release.published, deploy.succeeded, build.failed',
-        sourceApp: 'Arc', contentHash: 'hash-img-checkout',
-        pinned: false, collection: 'Design/Guides', mcpShared: true,
-        expiresAt: null, createdAt: mins(6), updatedAt: mins(6),
+        content: 'loom-checkout-shot.png', preview: 'Loom & Carry Order Checkout (1280x800)',
+        imagePath: '__SHOT_CHECKOUT__', width: 1280, height: 800, byteSize: 142800,
+        ocrText: 'Loom & Carry Checkout, Order #LC-4092\nMarket Tote 14 oz, Natural Ecru\nSKU LC-TOTE-14, Qty 2, $44.00\nPromo code: CARRY15 (Invalid code)\nStandard shipping (free over $40): $5.00\nTotal: $49.00',
+        sourceApp: 'Firefox', contentHash: 'hash-img-checkout',
+        pinned: false, collection: 'Loom/Checkout', mcpShared: true,
+        expiresAt: null, createdAt: -7, updatedAt: -7,
+      },
+      {
+        id: 'clip-md-policy', kind: 'code', language: 'MD',
+        content: '# Shipping and Returns\n\nDomestic orders over **$40 USD** ship free.\n\n- **Market Tote (14 oz):** ships in 1 to 2 business days\n- **Studio Carry (16 oz):** waxed canvas, hand-finished\n- [x] Free domestic shipping threshold verified\n- [ ] Fix promo code `CARRY15` on 14 oz totes',
+        preview: '# Shipping and Returns: Domestic orders over $40 USD ship free.',
+        imagePath: null, width: null, height: null, byteSize: 248, ocrText: null,
+        sourceApp: 'Obsidian', contentHash: 'hash-md-policy',
+        pinned: false, collection: 'Loom/Docs', mcpShared: true,
+        expiresAt: null, createdAt: -9, updatedAt: -9,
       },
       {
         id: 'clip-img-terminal', kind: 'image', language: 'IMG',
-        content: 'terminal-bench-shot.png', preview: 'Contrast audit output (1280x800)',
-        imagePath: SHOT_URIS.terminal, width: 1280, height: 800, byteSize: 128400,
-        ocrText: 'PASS button/primary #FFFFFF on #2563EB 5.2:1\\nERROR: Contrast ratio 3.8:1 below WCAG AA threshold\\nTOKEN: --label-muted (#94A3B8 on #F5EFE6)\\nHINT: darken --label-muted to #6B6154 (5.1:1)\\nChecks run: 42  Passed: 41  Failed: 1',
+        content: 'loom-inventory-terminal.png', preview: 'Vitest shipping failure (1280x800)',
+        imagePath: '__SHOT_TERMINAL__', width: 1280, height: 800, byteSize: 118400,
+        ocrText: 'FAIL src/lib/shipping.test.ts > waives domestic shipping at $40.00 subtotal\nSKU: LC-TOTE-14 (Market Tote 14 oz x 2, subtotalCents: 4400)\nExpected: 0  Received: 500\nat calculateShipping (src/lib/shipping.ts:24:12)',
         sourceApp: 'Ghostty', contentHash: 'hash-img-terminal',
-        pinned: false, collection: 'Engineering', mcpShared: true,
-        expiresAt: null, createdAt: mins(9), updatedAt: mins(9),
+        pinned: false, collection: 'Loom/Checkout', mcpShared: true,
+        expiresAt: null, createdAt: -11, updatedAt: -11,
       },
       {
-        id: 'clip-shader', kind: 'code', language: 'GLSL',
-        content: \`float contour(vec2 uv, float t) {\\n  float env = sin(uv.x * 3.14159);\\n  float w1 = sin(uv.x * 10.5 + t) * 0.42;\\n  float w2 = cos(uv.x * 5.2 - t * 0.6) * 0.14;\\n  return (w1 + w2) * env;\\n}\`,
-        preview: 'float contour(vec2 uv, float t) { float env = sin(uv.x * 3.14159); return (w1 + w2) * env; }',
-        imagePath: null, width: null, height: null, byteSize: 184, ocrText: null,
-        sourceApp: 'MCP Agent', contentHash: 'hash-shader',
-        pinned: true, collection: 'Design/Shaders', mcpShared: true,
-        expiresAt: null, createdAt: mins(12), updatedAt: mins(12),
+        id: 'clip-img-palette', kind: 'image', language: 'IMG',
+        content: 'loom-brand-palette.png', preview: 'Loom & Carry colorways spec (1280x800)',
+        imagePath: '__SHOT_PALETTE__', width: 1280, height: 800, byteSize: 158900,
+        ocrText: 'Loom & Carry colorways and fabric spec\nForest Canvas #1B4332\nSlate Webbing #3F4752\nMarket Tote LC-TOTE-14 14 oz duck',
+        sourceApp: 'Figma', contentHash: 'hash-img-palette',
+        pinned: false, collection: 'Loom/Brand', mcpShared: false,
+        expiresAt: null, createdAt: -14, updatedAt: -14,
       },
       {
-        id: 'clip-link', kind: 'link', language: null,
-        content: 'https://motion.dev/docs/react-transitions?utm_source=digest&utm_medium=email',
-        preview: 'https://motion.dev/docs/react-transitions',
-        imagePath: null, width: null, height: null, byteSize: 78, ocrText: null,
-        sourceApp: 'Arc', contentHash: 'hash-link',
-        pinned: false, collection: 'Design/Motion', mcpShared: false,
-        expiresAt: null, createdAt: mins(16), updatedAt: mins(16),
+        id: 'clip-img-storefront', kind: 'image', language: 'IMG',
+        content: 'loom-storefront-card.png', preview: 'Loom & Carry storefront (1280x800)',
+        imagePath: '__SHOT_STOREFRONT__', width: 1280, height: 800, byteSize: 168200,
+        ocrText: 'Loom & Carry Heavyweight canvas, built for daily carry\nMarket Tote 14 oz LC-TOTE-14 $22\nStudio Carry 16 oz LC-TOTE-16 $32\nEveryday Carry 12 oz LC-TOTE-12 $18',
+        sourceApp: 'Figma', contentHash: 'hash-img-storefront',
+        pinned: false, collection: 'Loom/Brand', mcpShared: false,
+        expiresAt: null, createdAt: -18, updatedAt: -18,
       },
       {
-        id: 'clip-otp', kind: 'text', language: null, content: '482910', preview: '482910',
+        id: 'clip-color-mauve', kind: 'color', language: 'HEX', content: '#A985E6', preview: '#A985E6',
+        imagePath: null, width: null, height: null, byteSize: 7, ocrText: null,
+        sourceApp: 'Figma', contentHash: 'hash-color-mauve',
+        pinned: false, collection: 'Loom/Brand', mcpShared: false,
+        expiresAt: null, createdAt: -21, updatedAt: -21,
+      },
+      {
+        id: 'clip-sql', kind: 'code', language: 'SQL',
+        content: "SELECT sku, title, stock_qty\nFROM inventory_items\nWHERE category = 'canvas-tote'\n  AND stock_qty < 25\nORDER BY stock_qty ASC;",
+        preview: "SELECT sku, title, stock_qty FROM inventory_items WHERE category = 'canvas-tote'",
+        imagePath: null, width: null, height: null, byteSize: 118, ocrText: null,
+        sourceApp: 'MCP Agent', contentHash: 'hash-sql',
+        pinned: false, collection: 'Loom/Checkout', mcpShared: false,
+        expiresAt: null, createdAt: -24, updatedAt: -24,
+      },
+      {
+        id: 'clip-otp', kind: 'text', language: null, content: '619482', preview: '619482',
         imagePath: null, width: null, height: null, byteSize: 6, ocrText: null,
         sourceApp: 'Firefox', contentHash: 'hash-otp',
         pinned: false, collection: null, mcpShared: false,
-        expiresAt: NOW + 102000, createdAt: NOW - 18000, updatedAt: mins(18),
+        expiresAt: 104000, createdAt: -26, updatedAt: -26,
       },
+    ])}.map((c) => ({
+      ...c,
+      imagePath: c.imagePath === '__SHOT_CHECKOUT__' ? SHOT_PATHS.checkout
+        : c.imagePath === '__SHOT_TERMINAL__' ? SHOT_PATHS.terminal
+        : c.imagePath === '__SHOT_PALETTE__' ? SHOT_PATHS.palette
+        : c.imagePath === '__SHOT_STOREFRONT__' ? SHOT_PATHS.storefront
+        : c.imagePath,
+      createdAt: mins(Math.abs(c.createdAt)),
+      updatedAt: mins(Math.abs(c.updatedAt)),
+      expiresAt: c.expiresAt ? NOW + c.expiresAt : null,
+    })),
+    scratchpads: ${JSON.stringify([
       {
-        id: 'clip-color-coral', kind: 'color', language: 'HEX', content: '#D97757', preview: '#D97757',
-        imagePath: null, width: null, height: null, byteSize: 7, ocrText: null,
-        sourceApp: 'Figma', contentHash: 'hash-color-coral',
-        pinned: false, collection: 'Design/Palette', mcpShared: false,
-        expiresAt: null, createdAt: mins(21), updatedAt: mins(21),
+        id: 'pad-1', title: 'Checkout Fix',
+        content: "# Context Bundle: Checkout Shipping Fix\n\nTwo bugs spotted on `LC-TOTE-14` ($96.00 subtotal):\n\n```ts\nif (zone === 'domestic' && subtotalCents >= FREE_SHIPPING_THRESHOLD_CENTS) {\n  return { currency: 'USD', amountCents: 0, tier: 'free' }\n}\n```\n\n- [x] Redacted `API_KEY`, `EMAIL`, and `IP` from webhook log\n- [x] Pixelated customer address on `loom-checkout-shot.png`\n- [ ] Allow `CARRY15` on 14 oz Market Tote\n",
+        pinned: true, createdAt: -80, updatedAt: -4,
       },
-      {
-        id: 'clip-img-tokens', kind: 'image', language: 'IMG',
-        content: 'design-tokens-sheet.png', preview: 'Studio System token sheet (1280x800)',
-        imagePath: SHOT_URIS.tokens, width: 1280, height: 800, byteSize: 164200,
-        ocrText: 'Studio System Color & Motion Tokens v2.4\\nCobalt #2563EB 5.2:1\\nMarigold #E09F3E\\nVermilion #D64933',
-        sourceApp: 'Figma', contentHash: 'hash-img-tokens',
-        pinned: false, collection: 'Design/Palette', mcpShared: true,
-        expiresAt: null, createdAt: mins(27), updatedAt: mins(27),
-      },
-      {
-        id: 'clip-img-wave', kind: 'image', language: 'IMG',
-        content: 'shader-wave-study.png', preview: 'Topographic wave study (1280x800)',
-        imagePath: SHOT_URIS.wave, width: 1280, height: 800, byteSize: 215600,
-        ocrText: 'wave_field.frag 60 fps\\nFrequency 10.5 Amplitude 0.42 Phase drift 0.36',
-        sourceApp: 'Zed', contentHash: 'hash-img-wave',
-        pinned: false, collection: 'Design/Shaders', mcpShared: false,
-        expiresAt: null, createdAt: mins(34), updatedAt: mins(34),
-      },
-      {
-        id: 'clip-css', kind: 'code', language: 'CSS',
-        content: ':root {\\n  --ease-desk: cubic-bezier(0.16, 1, 0.3, 1);\\n  --surface-hairline: 1px solid #28312d;\\n  --pine-accent: #4c9a7c;\\n}',
-        preview: ':root { --ease-desk: cubic-bezier(0.16, 1, 0.3, 1); --pine-accent: #4c9a7c; }',
-        imagePath: null, width: null, height: null, byteSize: 121, ocrText: null,
-        sourceApp: 'MCP Agent', contentHash: 'hash-css',
-        pinned: false, collection: 'Design/Motion', mcpShared: false,
-        expiresAt: null, createdAt: mins(48), updatedAt: mins(48),
-      },
-    ],
-    scratchpads: [
-      {
-        id: 'pad-1', title: 'Motion Spec',
-        content: \`# Surface Reveal Spec\\n\\nGoal: instant keyboard summon with zero layout shift.\\n\\n\\\`\\\`\\\`ts\\nexport const deskReveal = {\\n  durationMs: 140,\\n  easing: 'cubic-bezier(0.16, 1, 0.3, 1)',\\n  rowHeight: 36,\\n}\\n\\\`\\\`\\\`\\n\\n- Verify WCAG AA contrast on Pine Slate & Crisp Paper\\n- Mask secrets before sharing Context Bundle\\n- Ship v0.3 release notes\\n\`,
-        pinned: true, createdAt: mins(90), updatedAt: mins(5),
-      },
-      { id: 'pad-2', title: 'Shaders', content: '// wave_field.frag scratch\\nuniform float u_time;\\n', pinned: false, createdAt: mins(75), updatedAt: mins(28) },
-      { id: 'pad-3', title: 'Draft', content: '', pinned: false, createdAt: mins(45), updatedAt: mins(45) },
-    ],
+      { id: 'pad-2', title: 'Release', content: '## v0.4.0 Storefront Checklist\n- Update shipping threshold\n- Verify Stripe webhook signature\n', pinned: false, createdAt: -65, updatedAt: -25 },
+      { id: 'pad-3', title: 'Scratch', content: '', pinned: false, createdAt: -40, updatedAt: -40 },
+    ])}.map((p) => ({ ...p, createdAt: mins(Math.abs(p.createdAt)), updatedAt: mins(Math.abs(p.updatedAt)) })),
     mcpClients: [
       { id: 'mcp-1', name: 'Claude Code', approved: true, createdAt: NOW - 86400000 * 5 },
       { id: 'mcp-2', name: 'Cursor Agent', approved: true, createdAt: NOW - 86400000 * 2 },
     ],
     mcpAuditLog: [
-      { id: 'audit-3', timestamp: mins(2), clientName: 'Claude Code', toolName: 'tote_get_pinned', outcome: 'success', clipCount: 3, reason: null, prevHash: 'a94f3c81e2d0b4f18e76c29d12ab4409', entryHash: 'f12c9e047b55a882d390e66b1c84fa12' },
-      { id: 'audit-2', timestamp: mins(7), clientName: 'Cursor Agent', toolName: 'tote_search', outcome: 'success', clipCount: 2, reason: 'redacted 0 items', prevHash: '38bc11d7fa049e526b3a172844c09ef1', entryHash: 'a94f3c81e2d0b4f18e76c29d12ab4409' },
-      { id: 'audit-1', timestamp: mins(15), clientName: 'Claude Code', toolName: 'tote_read_latest', outcome: 'denied', clipCount: 0, reason: 'tote_read_latest is disabled by default', prevHash: '0'.repeat(64), entryHash: '38bc11d7fa049e526b3a172844c09ef1' },
+      { id: 'audit-3', timestamp: mins(1), clientName: 'Claude Code', toolName: 'tote_bundle', outcome: 'success', clipCount: 3, reason: 'redacted 3 secrets', prevHash: 'a94f3c81e2d0b4f18e76c29d12ab4409', entryHash: 'f12c9e047b55a882d390e66b1c84fa12' },
+      { id: 'audit-2', timestamp: mins(6), clientName: 'Cursor Agent', toolName: 'tote_search', outcome: 'success', clipCount: 2, reason: 'query: LC-TOTE-14', prevHash: '38bc11d7fa049e526b3a172844c09ef1', entryHash: 'a94f3c81e2d0b4f18e76c29d12ab4409' },
+      { id: 'audit-1', timestamp: mins(14), clientName: 'Claude Code', toolName: 'tote_read_latest', outcome: 'denied', clipCount: 0, reason: 'tote_read_latest is disabled by default', prevHash: '0'.repeat(64), entryHash: '38bc11d7fa049e526b3a172844c09ef1' },
     ],
     appSettings: {
       globalShortcut: 'Super+Alt+V', openAtCursor: true, launchAtLogin: true,
@@ -249,14 +277,14 @@ const TAURI_MOCK_SCRIPT = `
       aiEnabled: false, aiProvider: 'openai', aiBaseUrl: '', aiModel: '', aiApiKey: '',
     },
     activeBundle: null,
-    collectionOrder: ['Design', 'Design/Motion', 'Design/Palette', 'Design/Guides', 'Design/Shaders', 'Engineering'],
+    collectionOrder: ['Loom', 'Loom/Checkout', 'Loom/Brand', 'Loom/Specs', 'Loom/Docs'],
   };
   window.__toteState = state;
 
   function toSummary(clip) {
     return {
       ...clip,
-      content: clip.kind === 'color' ? clip.content : '',
+      content: clip.kind === 'color' || clip.kind === 'file' ? clip.content : '',
       ocrText: clip.kind === 'image' && clip.ocrText ? clip.ocrText.slice(0, 120) : null,
       summary: true,
     };
@@ -274,7 +302,7 @@ const TAURI_MOCK_SCRIPT = `
     if (query && query.trim()) {
       const terms = query.toLowerCase().trim().split(/\\s+/);
       list = list.filter((c) => {
-        const hay = [c.content, c.ocrText, c.sourceApp, c.collection, c.language].filter(Boolean).join(' ').toLowerCase();
+        const hay = [c.content, c.preview, c.ocrText, c.sourceApp, c.collection, c.language].filter(Boolean).join(' ').toLowerCase();
         return terms.every(t => hay.includes(t));
       });
     }
@@ -284,13 +312,18 @@ const TAURI_MOCK_SCRIPT = `
   let nextCbId = 1;
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
-    convertFileSrc: (p) => p,
+    convertFileSrc: (p) => {
+      if (typeof p === 'string' && p.startsWith(IMAGE_BASE)) {
+        return ${JSON.stringify(BASE_URL)} + '/shots/' + p.slice(IMAGE_BASE.length);
+      }
+      return p;
+    },
     transformCallback: () => nextCbId++,
     unregisterCallback: () => {},
     invoke: async (cmd, args = {}) => {
       switch (cmd) {
         case 'get_health':
-          return { app: 'tote', version: '0.3.0', displayServer: 'x11', docked: state.docked, globalShortcut: 'Super+Alt+V', shortcutRegistered: true, shortcutError: null, shortcutOverriddenByEnv: false, watcherActive: true, clipCount: state.clips.length };
+          return { app: 'tote', version: '0.4.0', displayServer: 'x11', docked: state.docked, globalShortcut: 'Super+Alt+V', shortcutRegistered: true, shortcutError: null, shortcutOverriddenByEnv: false, watcherActive: true, clipCount: state.clips.length };
         case 'list_clips': return filterClips(args.filter, '');
         case 'search_clips': return filterClips(args.filter, args.query);
         case 'list_clip_summaries': return filterClips(args.filter, '').map(toSummary);
@@ -315,8 +348,35 @@ const TAURI_MOCK_SCRIPT = `
         case 'set_app_settings': state.appSettings = { ...args.settings }; return { ...state.appSettings };
         case 'get_active_bundle': return state.activeBundle;
         case 'save_active_bundle': state.activeBundle = args.bundle || null; return null;
+        case 'create_bundle_clip': {
+          const content = (args.markdown || '').trim() + '\\n';
+          state.activeBundle = content;
+          const now = Date.now();
+          const created = {
+            id: 'clip-bundle-' + now,
+            kind: 'code',
+            language: 'MD',
+            content,
+            preview: '# Context Bundle',
+            imagePath: null,
+            width: null,
+            height: null,
+            byteSize: content.length,
+            ocrText: null,
+            sourceApp: 'Tote',
+            contentHash: 'hash-bundle-' + now,
+            pinned: false,
+            collection: 'Bundles',
+            mcpShared: true,
+            expiresAt: null,
+            createdAt: now,
+            updatedAt: now,
+          };
+          state.clips.unshift(created);
+          return { ...created };
+        }
         case 'get_ocr_status': return { available: true, status: 'ready', engine: 'pp-ocrv5', modelDir: '~/.local/share/tote/models/pp-ocrv5', onnxModelsPresent: true, tesseractAvailable: false, hint: null };
-        case 'fetch_url_preview': return { url: args.url, domain: 'motion.dev', siteName: 'Motion Docs', title: 'Spring transitions & easing curves', description: 'Configure stiffness, damping, and visualDuration for calm, responsive interface motion on the web.', skippedReason: null };
+        case 'fetch_url_preview': return { url: args.url, domain: 'loomcarry.shop', siteName: 'Loom & Carry', title: 'Natural Canvas Tote — 14 oz', description: 'Heavyweight 14 oz cotton duck canvas tote with reinforced box-X handles.', skippedReason: null };
         case 'read_clip_image_bytes': return null;
         case 'set_window_mode': state.docked = !!args.docked; return state.docked;
         case 'set_editor_expanded': return null;
@@ -325,6 +385,7 @@ const TAURI_MOCK_SCRIPT = `
         case 'log_client_event': return null;
         case 'copy_text': return null;
         case 'paste_clip': return { pasted: true, copied: true, reason: null };
+        case 'detect_language': return 'MD';
         case 'plugin:event|listen': return 1;
         case 'plugin:event|unlisten': return null;
         default: return null;
@@ -449,7 +510,7 @@ class CDP {
   close() { this.ws?.close() }
 }
 
-const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'tote-cap3-'))
+const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'tote-cap4-'))
 const chrome = spawn(CHROME, [
   '--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu', '--disable-gpu-sandbox',
   '--disable-dev-shm-usage', '--disable-crash-reporter', '--disable-background-networking',
@@ -480,51 +541,78 @@ await page.eval('document.fonts.ready.then(() => true)')
 await page.setTheme('dark')
 await page.wait(400)
 
-// 1. Compact View (Dark)
-await page.snap('01_clips_dark_compact.png')
-
-// 2. Live search steps
-await page.setSearch('s'); await page.snap('02a_search_s.png')
-await page.setSearch('sp'); await page.snap('02b_search_sp.png')
-await page.setSearch('spr'); await page.snap('02c_search_spr.png')
-await page.setSearch('spring'); await page.snap('02d_search_spring.png')
-
-// 3. Split Preview TS (Dark + Light twin)
-await page.keyCombo(' ', 'Space', 32, 2)
-await page.wait(500)
-await page.snap('03_preview_ts_dark.png')
-await page.setTheme('light'); await page.wait(300)
-await page.snap('22_preview_ts_light.png')
-await page.setTheme('dark'); await page.wait(250)
-
-await page.setSearch(''); await page.wait(280)
+const dismissToasts = async () => {
+  await page.eval(`(() => {
+    document.querySelectorAll('[data-slot="close"], button[aria-label="Close"], [role="status"] button').forEach(b => b.click());
+  })()`)
+  await page.wait(200)
+}
 const selectClip = async (id) => {
   await page.clickEl(`#tote-clip-${id}`)
   await page.wait(350)
 }
 
-// 4-7. GLSL, Link, Color Pine, Color Coral
-await selectClip('clip-shader'); await page.snap('04_preview_glsl_dark.png')
-await selectClip('clip-link'); await page.wait(300); await page.snap('05_preview_link_dark.png')
-await selectClip('clip-color-pine'); await page.snap('06_preview_color_pine.png')
-await selectClip('clip-color-coral'); await page.snap('07_preview_color_coral.png')
+// 0. README Hero plates: Weekly Notes rendered Markdown (pixel-locked Dark + Light twins!)
+await page.keyCombo(' ', 'Space', 32, 2)
+await page.wait(500)
+await selectClip('clip-notes')
+await page.wait(450)
+await page.snap('00_readme_hero_notes.png')
+await page.setTheme('light')
+await page.wait(380)
+await page.snap('00_readme_hero_notes_light.png')
+if (HERO_ONLY) {
+  page.close(); cdp.close(); chrome.kill(); server.close()
+  fs.rmSync(tmpProfile, { recursive: true, force: true })
+  console.log('DONE hero-only dark+light captures!')
+  process.exit(0)
+}
+await page.setTheme('dark')
+await page.wait(300)
 
-// 8. Raw JSON deploy log
-await selectClip('clip-json'); await page.wait(300)
+// Close preview for Compact View (Dark)
+await page.keyCombo(' ', 'Space', 32, 2)
+await page.wait(280)
+await page.snap('01_clips_dark_compact.png')
+
+// 2. Split Preview on calculateShipping (TS)
+await page.keyCombo(' ', 'Space', 32, 2)
+await page.wait(500)
+await selectClip('clip-shipping')
+await page.snap('03_preview_ts_dark.png')
+
+// 3. File Clip Preview (v0.4.0!)
+await selectClip('clip-file-spec')
+await page.snap('04_preview_file_dark.png')
+
+// 4. Rendered Markdown Preview (v0.3.0!)
+await selectClip('clip-md-policy')
+await page.wait(450)
+await page.snap('05_preview_md_dark.png')
+
+// 5. Color Picker (Terracotta -> Mauve)
+await selectClip('clip-color-terracotta')
+await page.snap('06_preview_color_terracotta.png')
+await selectClip('clip-color-mauve')
+await page.snap('07_preview_color_mauve.png')
+
+// 6. Raw Webhook JSON + Ctrl+R Secret Redaction (Carbon Graphite + Mauve receipt!)
+await selectClip('clip-json')
+await page.wait(300)
 await page.snap('08_preview_raw_json.png')
 
-// 9. Redact secrets (Ctrl+R) -> real receipt banner + pixel-exact staged placeholder overlay!
 await page.keyCombo('r', 'KeyR', 82, 2)
 await page.wait(420)
 await page.eval(`(() => {
   const cm = document.querySelector('.cm-content');
   if (!cm) return false;
   const map = [
-    ['"maya@studio.dev"', '"[EMAIL redacted]"', ','],
-    ['"sk-proj-demo9a8f2c71b4e055a8d1"', '"[API_KEY redacted]"', ','],
-    ['"10.24.8.19"', '"[IP redacted]"', ''],
+    ['"orders@loomcarry.shop"', '"[EMAIL redacted]"', ','],
+    ['"sk-live-94f2a8c1e7b03d6e529c"', '"[API_KEY redacted]"', ','],
+    ['"203.0.113.42"', '"[IP redacted]"', ''],
   ];
   const cmStyle = getComputedStyle(cm);
+  const bg = '#17191c';
   for (const line of cm.querySelectorAll('.cm-line')) {
     const txt = line.textContent || '';
     for (const [from, to, comma] of map) {
@@ -535,22 +623,23 @@ await page.eval(`(() => {
           const ov = document.createElement('div');
           const strSpan = document.createElement('span');
           strSpan.textContent = to;
-          strSpan.style.color = 'var(--tote-accent-text, #7cc9ab)';
+          strSpan.style.color = 'var(--tote-accent-text, #cbb0f7)';
           ov.appendChild(strSpan);
           if (comma) {
             const pSpan = document.createElement('span');
             pSpan.textContent = comma;
-            pSpan.style.color = 'var(--tote-text, #eef1ef)';
+            pSpan.style.color = 'var(--tote-text, #f0f1f2)';
             ov.appendChild(pSpan);
           }
           ov.style.cssText = [
             'position:fixed',
-            'left:' + r.left + 'px',
-            'top:' + r.top + 'px',
-            'min-width:' + (r.width + 10) + 'px',
-            'height:' + r.height + 'px',
-            'line-height:' + r.height + 'px',
-            'background:rgb(25, 30, 28)',
+            'left:' + (r.left - 2) + 'px',
+            'top:' + (r.top - 1) + 'px',
+            'min-width:' + (r.width + 28) + 'px',
+            'height:' + (r.height + 2) + 'px',
+            'line-height:' + (r.height + 2) + 'px',
+            'padding-left:2px',
+            'background:' + bg,
             'font-family:' + cmStyle.fontFamily,
             'font-size:' + cmStyle.fontSize,
             'z-index:20',
@@ -566,17 +655,17 @@ await page.eval(`(() => {
 })()`)
 await page.wait(150)
 await page.snap('09_preview_redacted.png')
-// Remove staged overlays before capturing the Transform Palette modal so nothing floats above the dialog!
 await page.eval(`document.querySelectorAll('[data-tote-redact-stage]').forEach(el => el.remove())`)
+await dismissToasts()
 
-// 10. Transform Palette (Ctrl+K)
+// 7. Transform Palette (Ctrl+K)
 await page.keyCombo('k', 'KeyK', 75, 2)
 await page.wait(380)
 await page.snap('10_transform_palette.png')
 await page.keyCombo('Escape', 'Escape', 27, 0)
 await page.wait(250)
 
-// 11. Images Gallery (via merged type filter popover — all 4 distinct vibrant palettes!)
+// 8. Images Gallery (borderless 4-shot Loom & Carry gallery!)
 await page.keyCombo(' ', 'Space', 32, 2)
 await page.wait(250)
 await page.clickAria('Filter by clip type')
@@ -585,7 +674,7 @@ await page.clickEl('[role="dialog"] button, [data-reka-popper-content-wrapper] b
 await page.wait(450)
 await page.snap('11_images_gallery.png')
 
-// 12-15. Checkout audit screenshot (BRIGHT CREAM & COBALT!) -> Image Annotation Modal with L (BIGGEST) stroke & step badges!
+// 9. Edge-to-Edge Annotator on loom-checkout-shot.png (3-step bug report!)
 await page.clickAria('Filter by clip type')
 await page.wait(220)
 await page.clickEl('[role="dialog"] button, [data-reka-popper-content-wrapper] button, button', 'All types', true)
@@ -596,7 +685,6 @@ await selectClip('clip-img-checkout')
 await page.wait(350)
 await page.clickEl('button', 'Annotate')
 await page.wait(600)
-// Select L (LARGEST stroke size = 11!) BEFORE drawing any annotations!
 await page.clickEl('button', 'L', true)
 await page.wait(150)
 await page.snap('12_annotate_empty.png')
@@ -613,31 +701,30 @@ if (stage) {
   const px = (fx) => stage.x + stage.w * fx
   const py = (fy) => stage.y + stage.h * fy
 
-  // Step 1 (User Guide): L red rectangle framing Endpoint URL + Step badge 1
+  // Step 1: Rectangle around CARRY15 Promo code input + Step badge 1
   await page.clickAria('Rectangle (R)'); await page.wait(100)
   await page.clickEl('button', 'L', true); await page.wait(80)
-  await page.drag(px(0.270), py(0.276), px(0.924), py(0.345), 10)
+  await page.drag(px(0.045), py(0.224), px(0.458), py(0.295), 10)
   await page.clickAria('Step number (N)'); await page.wait(100)
   await page.clickEl('button', 'L', true); await page.wait(80)
-  await page.clickAt(px(0.244), py(0.310))
+  await page.clickAt(px(0.024), py(0.260))
   await page.snap('13_annotate_step1.png')
 
-  // Step 2 (User Guide): Pixelate Signing secret value + Step badge 2
+  // Step 2: Pixelate customer email & street address + Step badge 2
   await page.clickAria('Pixelate'); await page.wait(100)
-  await page.drag(px(0.281), py(0.440), px(0.545), py(0.494), 10)
+  await page.drag(px(0.056), py(0.354), px(0.365), py(0.422), 10)
   await page.clickAria('Step number (N)'); await page.wait(100)
   await page.clickEl('button', 'L', true); await page.wait(80)
-  await page.clickAt(px(0.244), py(0.467))
+  await page.clickAt(px(0.024), py(0.388))
   await page.snap('14_annotate_step2.png')
 
-  // Step 3 (User Guide): Bold L red arrow pointing straight at "Save endpoint" + Step badge 3
+  // Step 3: Bold Arrow pointing straight at Standard shipping $9.50 + Step badge 3
   await page.clickAria('Arrow (A)'); await page.wait(100)
   await page.clickEl('button', 'L', true); await page.wait(80)
-  await page.drag(px(0.755), py(0.900), px(0.840), py(0.818), 10)
+  await page.drag(px(0.785), py(0.575), px(0.925), py(0.376), 10)
   await page.clickAria('Step number (N)'); await page.wait(100)
   await page.clickEl('button', 'L', true); await page.wait(80)
-  await page.clickAt(px(0.730), py(0.916))
-  // Hide selection ring around step 3 before snapping
+  await page.clickAt(px(0.760), py(0.598))
   await page.eval(`(() => {
     const s = document.createElement('style');
     s.id = 'tote-hide-sel';
@@ -652,39 +739,45 @@ if (stage) {
 await page.keyCombo('Escape', 'Escape', 27, 0)
 await page.wait(300)
 
-// 16. Local OCR Preview on Catppuccin terminal-bench-shot.png
-await page.setSearch('contrast')
-await page.wait(300)
-const isPreviewVisible = await page.eval(`Boolean(document.body.innerText.includes('Text in image') || document.body.innerText.includes('Copy OCR'))`)
-if (!isPreviewVisible) {
-  await page.keyCombo(' ', 'Space', 32, 2)
-  await page.wait(400)
-}
-await page.clickEl('#tote-clip-clip-img-terminal')
+// 10. Local Offline OCR search for SKU "LC-TOTE-14"
+await page.setSearch('LC-TOTE-14')
+await page.wait(350)
+await selectClip('clip-img-checkout')
 await page.wait(400)
 await page.snap('16_preview_ocr_dark.png')
+await page.setSearch(''); await page.wait(250)
 
-await page.setSearch(''); await page.wait(220)
+// 11. Context Bundle Multi-Select (Ctrl+B on 3 clips) -> REALLY click "Create bundle"!
+await selectClip('clip-shipping'); await page.keyCombo('b', 'KeyB', 66, 2); await page.wait(160)
+await selectClip('clip-json'); await page.keyCombo('b', 'KeyB', 66, 2); await page.wait(160)
+await selectClip('clip-img-checkout'); await page.keyCombo('b', 'KeyB', 66, 2); await page.wait(250)
+await dismissToasts()
+await page.snap('17a_bundle_select.png')
 
-// 17. Scratchpad (Dark editor + Light Markdown preview!)
+// Click Tote's REAL "Create bundle" button so compileContextBundle() produces the authentic output!
+await page.clickEl('button', 'Create bundle', true)
+await page.wait(650)
+await page.snap('17b_bundle_created_preview.png')
+// Scroll the preview slightly to show Clip 2 (redacted JSON) + Clip 3 (Image path & OCR)
+await page.eval(`(() => {
+  const sc = Array.from(document.querySelectorAll('div.overflow-y-auto, section.overflow-y-auto')).find(el => el.scrollHeight > el.clientHeight + 40 && el.getBoundingClientRect().left > 350);
+  if (sc) sc.scrollTop = sc.scrollHeight;
+})()`)
+await page.wait(300)
+await dismissToasts()
+await page.snap('17c_bundle_created_lower.png')
+
+// 12. Scratchpad (Dark Edit + Rendered Markdown Preview!)
 await page.clickEl('header [role="tab"]', 'Scratchpad')
 await page.wait(700)
 await page.snap('17_scratchpad_dark.png')
-await page.setTheme('light'); await page.wait(350)
 await page.clickEl('button', 'Preview', true)
 await page.wait(550)
-await page.snap('21_scratchpad_light.png')
+await page.snap('17b_scratchpad_preview_dark.png')
 await page.clickEl('button', 'Edit', true)
 await page.wait(200)
-await page.setTheme('dark'); await page.wait(250)
 
-// 18. MCP Tab (Docked ON, ZERO overlapping toast — clean top + lower scroll showing Clients, Setup, & Audit log!)
-const dismissToasts = async () => {
-  await page.eval(`(() => {
-    document.querySelectorAll('[data-slot="close"], button[aria-label="Close"], [role="status"] button').forEach(b => b.click());
-  })()`)
-  await page.wait(220)
-}
+// 13. MCP Tab (Keep open ON, toast-free top + scrolled Audit log)
 await page.keyCombo('d', 'KeyD', 68, 2)
 await page.wait(220)
 await dismissToasts()
@@ -702,17 +795,17 @@ await page.keyCombo('d', 'KeyD', 68, 2)
 await page.wait(220)
 await dismissToasts()
 
-// 19-20. Clips Color Picker (Dark + Light pixel-locked twins, toast-free!)
+// 14. Pixel-locked Dark Graphite <-> Archival Paper Light twins!
 await page.clickEl('header [role="tab"]', 'Clips')
 await page.wait(400)
-await page.clickEl('#tote-clip-clip-color-pine')
+await selectClip('clip-shipping')
 await page.wait(350)
 await dismissToasts()
-await page.snap('20_clips_dark_color_twin.png')
-await page.setTheme('light'); await page.wait(350)
+await page.snap('19_clips_dark_twin.png')
+await page.setTheme('light'); await page.wait(380)
 await dismissToasts()
-await page.snap('19_clips_light_color.png')
+await page.snap('20_clips_light_twin.png')
 
 page.close(); cdp.close(); chrome.kill(); server.close()
 fs.rmSync(tmpProfile, { recursive: true, force: true })
-console.log('DONE v3 captures with official Lucide icons!')
+console.log('DONE v4 Tote captures with Loom & Carry dataset!')

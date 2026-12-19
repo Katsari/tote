@@ -1,134 +1,152 @@
 [
   {
-    "frame": 0,
-    "action": "Opening pine seam reveals Tote"
+    "t": 0.12,
+    "frame": 7,
+    "cue": "clip_snap_1"
   },
   {
-    "frame": 8,
-    "action": "Tote Compact View lands"
+    "t": 0.32,
+    "frame": 19,
+    "cue": "clip_snap_2"
   },
   {
-    "frame": 134,
-    "action": "Type search char 1"
+    "t": 0.52,
+    "frame": 31,
+    "cue": "clip_snap_3"
   },
   {
-    "frame": 141,
-    "action": "Type search char 2"
+    "t": 0.8,
+    "frame": 48,
+    "cue": "seam_open"
   },
   {
-    "frame": 148,
-    "action": "Type search char 3"
+    "t": 0.95,
+    "frame": 57,
+    "cue": "tote_land"
   },
   {
-    "frame": 155,
-    "action": "Type search char 4"
+    "t": 3.4,
+    "frame": 204,
+    "cue": "bands_ts"
   },
   {
-    "frame": 162,
-    "action": "Type search char 5"
+    "t": 5.2,
+    "frame": 312,
+    "cue": "bands_file"
   },
   {
-    "frame": 169,
-    "action": "Type search char 6"
+    "t": 7.0,
+    "frame": 420,
+    "cue": "bands_md"
   },
   {
-    "frame": 184,
-    "action": "Open split preview"
+    "t": 9.35,
+    "frame": 561,
+    "cue": "color_swap"
   },
   {
-    "frame": 252,
-    "action": "Band cycle: GLSL"
+    "t": 10.2,
+    "frame": 612,
+    "cue": "palette_open"
   },
   {
-    "frame": 296,
-    "action": "Band cycle: Link"
+    "t": 12.0,
+    "frame": 720,
+    "cue": "json_focus"
   },
   {
-    "frame": 336,
-    "action": "Band cycle: Color"
+    "t": 13.38,
+    "frame": 803,
+    "cue": "ctrl_r_press"
   },
   {
-    "frame": 412,
-    "action": "Swap color swatch #4C9A7C -> #D97757"
+    "t": 13.48,
+    "frame": 809,
+    "cue": "redaction_matte"
   },
   {
-    "frame": 522,
-    "action": "Ctrl+R key down"
+    "t": 14.6,
+    "frame": 876,
+    "cue": "redacted_chime"
   },
   {
-    "frame": 527,
-    "action": "Ctrl+R trigger"
+    "t": 16.4,
+    "frame": 984,
+    "cue": "gallery_open"
   },
   {
-    "frame": 528,
-    "action": "Redaction advancing matte sweep"
+    "t": 18.4,
+    "frame": 1104,
+    "cue": "coarse_cut_annotator"
   },
   {
-    "frame": 572,
-    "action": "Masked 3 items receipt banner"
+    "t": 19.3,
+    "frame": 1158,
+    "cue": "annotate_step_1"
   },
   {
-    "frame": 674,
-    "action": "Transform palette peek"
+    "t": 20.15,
+    "frame": 1209,
+    "cue": "annotate_step_2"
   },
   {
-    "frame": 756,
-    "action": "Switch to Images gallery"
+    "t": 21.0,
+    "frame": 1260,
+    "cue": "annotate_step_3"
   },
   {
-    "frame": 852,
-    "action": "Resolution cut into Annotate Modal"
-  },
-  {
-    "frame": 884,
-    "action": "Draw annotation arrow"
-  },
-  {
-    "frame": 924,
-    "action": "Draw rectangle & steps 1-2"
-  },
-  {
-    "frame": 970,
-    "action": "Pixelate staging token & step 3"
-  },
-  {
-    "frame": 1056,
-    "action": "Open local OCR readout"
-  },
-  {
-    "frame": 1108,
-    "action": "OCR match highlight"
-  },
-  {
-    "frame": 1212,
-    "action": "Switch to Scratchpad"
-  },
-  {
+    "t": 21.9,
     "frame": 1314,
-    "action": "Switch to MCP tab (Docked)"
+    "cue": "ocr_match"
   },
   {
-    "frame": 1434,
-    "action": "Scroll MCP to Setup & Audit log"
+    "t": 23.85,
+    "frame": 1431,
+    "cue": "bundle_tick_1"
   },
   {
-    "frame": 1542,
-    "action": "Transition MCP to Clips theme switch"
+    "t": 24.55,
+    "frame": 1473,
+    "cue": "bundle_tick_2"
   },
   {
-    "frame": 1618,
-    "action": "Ctrl+Shift+T theme toggle"
+    "t": 25.25,
+    "frame": 1515,
+    "cue": "bundle_tick_3"
   },
   {
-    "frame": 1624,
-    "action": "Dark slate to Crisp paper sweep"
+    "t": 26.0,
+    "frame": 1560,
+    "cue": "bundle_created"
   },
   {
-    "frame": 1764,
-    "action": "Return to Deep Pine Slate"
+    "t": 28.2,
+    "frame": 1692,
+    "cue": "bundle_scroll"
   },
   {
-    "frame": 1872,
-    "action": "Tote signature lockup lands"
+    "t": 30.2,
+    "frame": 1812,
+    "cue": "mcp_open"
+  },
+  {
+    "t": 32.2,
+    "frame": 1932,
+    "cue": "mcp_scroll"
+  },
+  {
+    "t": 34.95,
+    "frame": 2097,
+    "cue": "theme_wipe_light"
+  },
+  {
+    "t": 36.35,
+    "frame": 2181,
+    "cue": "theme_wipe_dark"
+  },
+  {
+    "t": 37.4,
+    "frame": 2244,
+    "cue": "logo_lock"
   }
 ]

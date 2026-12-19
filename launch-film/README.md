@@ -1,51 +1,45 @@
 # Tote Launch Film
 
-33-second, `60 fps` launch film showcasing Tote's core features using real captures of the built Tote Nuxt SPA (primarily Deep Pine Slate dark mode, plus a live diagonal switch to Crisp Paper light mode) with generic creative-design / software-engineering example clips. Includes both a `16:9` widescreen master and a dedicated `9:16` vertical social cut.
+40-second, `60 fps` launch film showcasing Tote v0.4.0 using real captures of the built Tote Nuxt SPA (Carbon Graphite dark mode and Archival Paper light mode with Catppuccin Mauve accents) populated with realistic everyday notes, software-engineering, and design clips from a canvas tote-bag storefront (`Loom & Carry`, `loomcarry.shop`). Includes both a `16:9` widescreen master and a dedicated `9:16` vertical social cut.
 
 ## Deliverables
-- **16:9 Widescreen master:** [`tote-launch-film.mp4`](tote-launch-film.mp4) (`1920×1080`, `60 fps` progressive, H.264 `yuv420p` limited Rec.709, `48 kHz` stereo AAC, `-1.2 dBFS` true peak).
-- **9:16 Vertical social cut:** [`tote-launch-film-vertical.mp4`](tote-launch-film-vertical.mp4) (`1080×1920`, `60 fps` progressive, H.264 `yuv420p` limited Rec.709, `48 kHz` stereo AAC — composed specifically for portrait viewing, not letterboxed).
-- **Verification plates:** [`proof/`](proof/) (contact sheets & decoded key frames for both cuts).
+- **16:9 Widescreen master:** [`tote-launch-film.mp4`](tote-launch-film.mp4) (`1920x1080`, `60 fps` progressive, H.264 `yuv420p` limited Rec.709, `48 kHz` stereo AAC, `-14.5 LUFS`, `-1.2 dBTP`).
+- **9:16 Vertical social cut:** [`tote-launch-film-vertical.mp4`](tote-launch-film-vertical.mp4) (`1080x1920`, `60 fps` progressive, H.264 `yuv420p` limited Rec.709, `48 kHz` stereo AAC, composed specifically for portrait viewing).
+- **README Hero Image:** [`../docs/assets/tote-readme-hero.png`](../docs/assets/tote-readme-hero.png) (`1600x900` dark-mode Carbon Graphite hero banner showing a clean rendered Markdown checklist).
+- **Verification plates:** [`proof/`](proof/) (contact sheets and decoded key frames).
 - **Audio stems:** [`audio/master.wav`](audio/master.wav), [`audio/effects_stem.wav`](audio/effects_stem.wav), [`audio/cues.json`](audio/cues.json).
 
-## Scenes & Storyboard (`edit.json`)
+## Scenes and Storyboard (`edit.json`)
 | Time | Feature | Visible Line |
 | --- | --- | --- |
-| `0.0 – 2.1 s` | Pine seam reveals real Tote Compact View | Everything you copy. |
-| `2.1 – 4.2 s` | Live search (`spring`) and split preview (CodeMirror 6) | Find it right under your cursor. |
-| `4.2 – 6.2 s` | Moving bands: GLSL shader, safe URL preview card, color swatch | Code, colors, and links. |
-| `6.2 – 8.1 s` | Interactive color picker (`#4C9A7C` → `#D97757`) & WCAG contrast | Check contrast as you paste. |
-| `8.1 – 12.6 s` | Lifted JSON comparison (`Ctrl+R`) + advancing matte secret redaction + Transform Palette (`Ctrl+K`) | Mask secrets before you paste. |
-| `12.6 – 17.6 s` | Images gallery (borderless cards) → Resolution cut into clean `Acme Cloud` Webhook user-guide annotation (`1` rect URL, `2` pixelate secret, `3` `L` arrow Save) | Mark it up. No extra app. |
-| `17.6 – 20.2 s` | Local offline OCR search & text extraction | Search text inside images. |
-| `20.2 – 25.7 s` | Scratchpad Markdown editor → Redesigned MCP top (`From agent`, `Shared with agents`, `Clients`) → smooth scroll to `Setup` & `Audit log (Log verified)` | Share only what you pick. |
-| `25.7 – 29.4 s` | Smooth `fx.bands` handoff out of MCP into live diagonal switch: Deep Pine Slate dark → Crisp Paper light (`Ctrl+Shift+T`) + Scratchpad Markdown preview | Dark slate or crisp paper. |
-| `29.4 – 31.2 s` | Calm return to dark Tote | Local-first. Zero cloud. |
-| `31.2 – 33.0 s` | Stationary Tote signature lockup (`1.47 s` hold) | Tote — Clipboard manager, scratchpad, and MCP bridge / Linux and macOS   Optional BYOK AI |
+| `0.0 - 3.4 s` | Three copied artifacts snap into a Mauve vertical seam that splits open into Tote Compact View | Carry everything you copy. |
+| `3.4 - 10.2 s` | Row-locked bands cycle TypeScript `calculateShipping()`, PDF file clip (`canvas-tote-spec.pdf`), rendered Markdown preview, and WCAG color picker | Files, code, colors, notes. |
+| `10.2 - 16.4 s` | Transform Palette (`Ctrl+K`, `Unwrap lines`) into raw webhook JSON and Catppuccin Mauve advancing matte secret redaction (`Ctrl+R`) | Clean and redact before you paste. |
+| `16.4 - 23.8 s` | Borderless Images gallery resolution-cuts into the edge-to-edge Checkout Annotator (rect promo bug, pixelate customer address, arrow shipping total) and offline OCR search (`LC-TOTE-14`) | Mark up screenshots. Search inside them. |
+| `23.8 - 30.2 s` | Context Bundle multi-select (`Ctrl+B`, 3 clips) clicking real **Create bundle** to compile a redacted `# Context Bundle` clip with `- Image path:` and `### OCR text` | Bundle clips into one prompt. |
+| `30.2 - 34.4 s` | Local MCP tab (`From agent`, `Shared with agents`, `Clients`, `Setup`, `Audit log`, `Log verified`) | Share only what you pick. |
+| `34.4 - 37.4 s` | Live diagonal `Ctrl+Shift+T` wipe from Carbon Graphite dark mode to Archival Paper light mode and back | Dark graphite. Archival paper. |
+| `37.4 - 40.0 s` | Mauve 4th pill glides home into Tote's 4-pill `T` mark (`1.6 s` stationary hold) | Tote: Local-first clipboard, annotator, and MCP bridge / Linux and macOS, zero cloud |
 
 ## Rebuild from Source
-1. **Generate the 4 contrasting design-engineer screenshots** (`launch-film/assets/shots/*.png`):
+1. **Generate the 4 `Loom & Carry` screenshots** (`launch-film/assets/shots/*.png`):
    ```bash
    node launch-film/generate_shots.mjs
    ```
-2. **Capture the real Tote UI plates** (serves `.output/public` locally with an in-page Tauri IPC mock and the 94 official `@iconify-json/lucide@1.2.89` icons cached in `launch-film/assets/lucide-icons.json`):
+2. **Capture real `2x` HiDPI Tote v0.4.0 UI plates** (serves `.output/public` locally with an in-page Tauri IPC mock and 94 official Lucide icons):
    ```bash
    node launch-film/capture_tote.mjs
    ```
-3. **Synthesize and master the 48 kHz stereo score and tactile foley**:
+3. **Generate the README dark-mode hero image**:
+   ```bash
+   python3 launch-film/build_readme_hero.py
+   ```
+4. **Synthesize and master the 40s `48 kHz` stereo score and tactile foley**:
    ```bash
    python3 launch-film/build_audio.py
    ```
-4. **Render the 16:9 widescreen master and 9:16 vertical social cut**:
+5. **Render the 16:9 widescreen master and 9:16 vertical social cut**:
    ```bash
    python3 launch-film/render_film.py
    python3 launch-film/render_vertical.py
    ```
-
-## Sources, Rights & Transparency
-- **Product captures:** Captured directly from the built Tote Nuxt 4 SPA (`.output/public`) in headless Chromium at `2×` HiDPI (`2000×1240`) with an in-page `window.__TAURI_INTERNALS__` mock populated with generic `Studio System` / `Canvas Studio` creative-engineer example clips (zero personal, machine, or client information).
-- **Lucide icons:** 94 authentic icon definitions extracted from the local `@iconify-json/lucide@1.2.89` package into `launch-film/assets/lucide-icons.json` and served offline during capture so every icon matches the real desktop app exactly (including `settings`, `circle-help`, `panel-right`, `moon`/`sun`, `pin`/`pin-off`, `sliders-horizontal`, `arrow-up-down`, `chevron-right`, `file-code-2`, and annotation tools).
-- **Staged visual note:** In the secret-redaction clip (`8.8–11.2 s`), Tote's real `Masked 3 items: API_KEY, EMAIL, IP` receipt banner is shown directly above staged `[EMAIL redacted]`, `[API_KEY redacted]`, and `[IP redacted]` placeholders inside the preview pane to visualize the masked clipboard output (in the desktop app, `Ctrl+R` copies redacted text to the clipboard while keeping the stored clip intact).
-- **Icon:** `src-tauri/icons/icon.png` (Tote project asset).
-- **Fonts:** Local `Inter` (`28pt` Regular/Medium/SemiBold) and `JetBrains Mono` (Regular).
-- **Audio:** 100% original procedural felt-piano/synth score and tactile foley generated by `launch-film/build_audio.py` — no third-party recordings, no attribution required.
