@@ -323,7 +323,7 @@ const TAURI_MOCK_SCRIPT = `
     invoke: async (cmd, args = {}) => {
       switch (cmd) {
         case 'get_health':
-          return { app: 'tote', version: '0.4.0', displayServer: 'x11', docked: state.docked, globalShortcut: 'Super+Alt+V', shortcutRegistered: true, shortcutError: null, shortcutOverriddenByEnv: false, watcherActive: true, clipCount: state.clips.length };
+          return { app: 'tote', version: '0.5.0', displayServer: 'x11', docked: state.docked, globalShortcut: 'Super+Alt+V', shortcutRegistered: true, shortcutError: null, shortcutOverriddenByEnv: false, watcherActive: true, clipCount: state.clips.length };
         case 'list_clips': return filterClips(args.filter, '');
         case 'search_clips': return filterClips(args.filter, args.query);
         case 'list_clip_summaries': return filterClips(args.filter, '').map(toSummary);
