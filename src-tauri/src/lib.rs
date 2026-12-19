@@ -178,6 +178,7 @@ pub fn run() {
             commands::hide_window,
             commands::set_drag_active,
             commands::set_editor_expanded,
+            commands::detect_language,
             commands::log_client_event,
         ])
         .run(tauri::generate_context!())

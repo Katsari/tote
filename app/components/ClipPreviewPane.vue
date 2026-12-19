@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { UrlPreview } from '~/types/tote'
 import { resolveImageSrc, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
-import { type EditorLang, detectEditorLanguage, hasMarkdownSyntax, normalizeEditorLang } from '~/utils/cmLanguages'
+import { type EditorLang, hasMarkdownSyntax, normalizeEditorLang } from '~/utils/cmLanguages'
 import { type ParsedColor, getColorSurfaceContrast, parseColorFormats } from '~/utils/colors'
 import { formatUserError } from '~/utils/format'
 
@@ -57,17 +57,13 @@ const isDirty = computed(() =>
   store.editingClip.value && draftContent.value !== editingOriginalContent.value,
 )
 
-const editorLanguage = computed<EditorLang>(() => {
-  const mapped = normalizeEditorLang(clip.value?.language)
-  if (mapped) return mapped
-  return detectEditorLanguage(draftContent.value)
-})
+const editorLanguage = computed<EditorLang>(() =>
+  normalizeEditorLang(clip.value?.language) ?? 'markdown',
+)
 
-const previewLanguage = computed<EditorLang>(() => {
-  const mapped = normalizeEditorLang(clip.value?.language)
-  if (mapped) return mapped
-  return detectEditorLanguage(clip.value?.content ?? '')
-})
+const previewLanguage = computed<EditorLang>(() =>
+  normalizeEditorLang(clip.value?.language) ?? 'markdown',
+)
 
 const isMarkdownClip = computed(() => {
   const c = clip.value

@@ -628,6 +628,12 @@ export function useToteBridge() {
     })
   }
 
+  async function detectLanguage(content: string): Promise<string | null> {
+    if (!isTauri()) return null
+    const { invoke } = await loadTauriCore()
+    return invoke<string | null>('detect_language', { content })
+  }
+
   return {
     getHealth,
     listClips,
@@ -670,6 +676,7 @@ export function useToteBridge() {
     setWindowMode,
     hideWindow,
     setEditorExpanded,
+    detectLanguage,
     onClipAdded,
     onWindowShown,
     onWindowModeChanged,

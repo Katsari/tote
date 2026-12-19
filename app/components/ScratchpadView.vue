@@ -1,21 +1,22 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { useDebounceFn } from '@vueuse/core'
-import { writeSystemClipboard } from '~/composables/useToteBridge'
+import { useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
 import { formatUserError } from '~/utils/format'
 import {
   EDITOR_LANG_LABELS,
   EDITOR_LANG_ORDER,
   type EditorLang,
   type EditorLangMode,
-  detectEditorLanguage,
   hasMarkdownSyntax,
+  normalizeEditorLang,
 } from '~/utils/cmLanguages'
 
 const ToteCodeEditor = defineAsyncComponent(() => import('~/components/ToteCodeEditor.vue'))
 const ToteMarkdownPreview = defineAsyncComponent(() => import('~/components/ToteMarkdownPreview.vue'))
 
 const MAX_TABS = 5
+const bridge = useToteBridge()
 const store = useToteStore()
 const toast = useToast()
 
@@ -66,7 +67,38 @@ const activeLanguageMode = computed<EditorLangMode>(() =>
   activePadId.value ? (tabLanguageModes[activePadId.value] ?? 'auto') : 'auto',
 )
 
-const detectedLanguage = computed<EditorLang>(() => detectEditorLanguage(editorContent.value))
+const detectedLanguage = ref<EditorLang>('markdown')
+let detectSeq = 0
+
+const scheduleLanguageDetect = useDebounceFn(async (content: string) => {
+  const seq = ++detectSeq
+  if (!content.trim()) {
+    detectedLanguage.value = 'markdown'
+    return
+  }
+  try {
+    const raw = await bridge.detectLanguage(content)
+    if (seq !== detectSeq) return
+    detectedLanguage.value = normalizeEditorLang(raw) ?? 'markdown'
+  }
+  catch {
+    if (seq === detectSeq) detectedLanguage.value = 'markdown'
+  }
+}, 150)
+
+watch(
+  [editorContent, activeLanguageMode],
+  ([content, mode]) => {
+    if (mode !== 'auto') return
+    if (!content.trim()) {
+      detectSeq++
+      detectedLanguage.value = 'markdown'
+      return
+    }
+    scheduleLanguageDetect(content)
+  },
+  { immediate: true },
+)
 
 const resolvedLanguage = computed<EditorLang>(() =>
   activeLanguageMode.value === 'auto' ? detectedLanguage.value : activeLanguageMode.value,

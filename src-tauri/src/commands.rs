@@ -867,6 +867,11 @@ mod tests {
 }
 
 #[tauri::command]
+pub fn detect_language(content: String) -> Option<String> {
+    crate::classifier::detect_code_language(&content).map(str::to_string)
+}
+
+#[tauri::command]
 pub fn log_client_event(level: String, operation: String, fields: Option<serde_json::Value>) {
     let encoded = fields
         .filter(|v| v.is_object())
