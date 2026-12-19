@@ -456,6 +456,14 @@ export function useToteClips({ bridge, toast, previewOpen, clipSortOrder, announ
         triggerClipCopied(clip.id)
         toast.add({ title: 'Copied. Press Ctrl+V to paste on Wayland.' })
       }
+      else if (res.reason === 'macos-accessibility-required') {
+        triggerClipPulse(clip.id)
+        triggerClipCopied(clip.id)
+        toast.add({
+          title: 'Copied. Press Cmd+V to paste.',
+          description: 'Enable Tote in System Settings → Privacy & Security → Accessibility for auto-paste.',
+        })
+      }
       else if (res.copied) {
         triggerClipPulse(clip.id)
         triggerClipCopied(clip.id)

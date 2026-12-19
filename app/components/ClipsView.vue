@@ -846,7 +846,7 @@ function closeRowContextMenu() {
         ref="listContainerRef"
         role="listbox"
         aria-label="Clipboard history"
-        class="tote-contain min-h-0 overflow-y-auto bg-[var(--tote-bg)]"
+        class="tote-contain mb-2 min-h-0 overflow-y-auto bg-[var(--tote-bg)]"
         :class="store.previewOpen.value ? 'w-full sm:w-[50%]' : 'w-full'"
       >
         <div v-if="store.loadingClips.value" class="flex flex-col gap-0.5 px-1.5 py-1.5">

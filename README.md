@@ -1,78 +1,89 @@
 # Tote
 
-A fast, private clipboard manager, screenshot annotator, and scratchpad for Linux and macOS — with an optional local MCP bridge for coding agents.
+A fast, local-first clipboard manager, screenshot annotator, and scratchpad for Linux and macOS, with an optional local MCP server for coding agents.
 
 Everything stays on your device. No account, no cloud sync, no subscription.
 
-## What you can do with Tote
+## What Tote does
 
-- **Find and paste anything in a second:** Opens right under your cursor so you never lose your place. Search text, code, links, colors, and text inside screenshots, paste with `Enter` or `1`–`9`, or drag and drop clips straight into browsers, editors, and chat apps.
-- **Browse and annotate screenshots on the spot:** Switch to the **Images** tab for a virtualized thumbnail gallery. Press `E` (or click **Annotate**) to draw arrows, rectangles, lines, freehand notes, highlights, circled step numbers (`1, 2, 3…`) for user guides, text labels, pixelate redactions, or crop — then copy and paste straight back into your app. Use `Shift+Enter` (or **Paste file path**) on any image to paste its local file path into terminals or prompts.
-- **Organize with nested collections:** Group clips with slash paths (`Work/Client A`), reorder siblings inline inside the **Collections** popover (`Edit order`), or open **Manage** to drag-to-reparent across folders, rename, merge, or remove collection tags without deleting clips.
-- **Read text inside images offline:** Run local OCR on any screenshot to copy text or make it searchable, with zero cloud uploads.
-- **Rich previews for links, colors, and code:**
-  - **Colors:** Tweak copied colors with the built-in color picker, check light/dark WCAG contrast, and copy as `HEX`, `RGB`, or `HSL`.
-  - **Links:** Preview page titles and descriptions safely (local/private URLs and auth links are skipped), strip tracking parameters, or open in your browser.
-  - **Code & text:** Syntax-highlighted inline editing across 12+ languages, plus 18 instant offline transforms (unwrap terminal or PDF lines, redact secrets/PII with Undo, format JSON, HTML to Markdown, and more).
-- **Quick scratchpad & Context Bundles:** Keep up to 5 multi-language scratchpad tabs for drafts and snippets, or bundle 2–4 clips into clean, secret-redacted Markdown.
-- **Private by default:** Automatically ignores 22 password managers and system keyrings (1Password, Bitwarden, KeePassXC, GNOME Secrets, Proton Pass, and more), expires 2FA/OTP codes after 2 minutes, and starts quietly in your tray on login.
-- **Optional MCP & BYOK AI:** Connect coding agents over local stdio (`tote-mcp`) with per-app approval, automatic secret redaction, and an audit log — or add your own API key (OpenAI, Anthropic, Gemini, OpenRouter, or local Ollama) in Settings for optional AI actions.
+- **Search and paste fast:** Opens under your cursor. Search text, code, files, links, colors, and text inside screenshots. Press `Enter` to paste, `Ctrl+Enter` to copy, `1` to `9` for quick paste, or drag and drop clips straight into other apps.
+- **Copy files, not just text and images:** Copy any file or folder in your file manager and paste it back later, or press `Shift+Enter` to paste its path.
+- **Annotate screenshots:** Switch to **Images** for a thumbnail gallery. Press `E` (or click **Annotate**) to draw arrows, boxes, lines, freehand notes, highlights, step numbers, text labels, pixelate redactions, or crop.
+- **Read text inside images offline:** Run local OCR on any screenshot to copy text or make it searchable, with no cloud uploads.
+- **Organize with nested collections:** Group clips with slash paths (`Work/Deploy`), reorder collections inline, or use **Manage** to rename, merge, or delete tags without deleting clips.
+- **Previews and instant transforms:** Edit code across 12+ languages, tweak copied colors with contrast checks, preview links safely, and run 18 offline transforms in place with multi-step Undo (unwrap lines, redact secrets, format JSON, HTML to Markdown, and more).
+- **Scratchpad and Context Bundles:** Keep up to 5 multi-language scratchpad tabs, or mark 2 to 4 clips with `Ctrl+B` to build one redacted Markdown bundle.
+- **Private by default:** Ignores password managers and system keyrings automatically (1Password, Bitwarden, KeePassXC, GNOME Secrets, Keychain Access, Proton Pass, and more), expires 2FA codes after 2 minutes, and cleans up deleted screenshot files from disk.
+- **Optional MCP and AI:** Connect coding agents over local stdio (`tote-mcp`) with per-client approval and an audit log, or add your own API key (OpenAI, Anthropic, Gemini, OpenRouter, or local Ollama) in Settings.
 
 ## Install
 
-Download the latest package from [GitHub Releases](https://github.com/Katsari/tote/releases):
+Download the latest release from [GitHub Releases](https://github.com/Katsari/tote/releases).
 
-- **Ubuntu / Pop!_OS / Debian (`.deb`):**
-  ```bash
-  sudo apt install ./Tote_0.3.0_amd64.deb
-  ```
-- **Fedora / RHEL (`.rpm`):**
-  ```bash
-  sudo dnf install ./Tote-0.3.0-1.x86_64.rpm
-  ```
-- **Arch Linux (AUR):** [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD)
-- **macOS (Homebrew Cask):** [`packaging/homebrew/Casks/tote.rb`](packaging/homebrew/Casks/tote.rb)
+### Ubuntu, Pop!_OS, and Debian
 
-### Linux Wayland / Hyprland setup
+Download `Tote_0.4.0_amd64.deb`, then run:
 
-On X11 (Pop!_OS, Ubuntu, GNOME, KDE), global shortcuts and cursor-anchored paste work out of the box.
-
-On Wayland (Hyprland, Sway, Omarchy), install `wtype` for auto-paste (otherwise Tote copies to your clipboard) and bind `tote --toggle` in your compositor config:
-
-```ini
-# ~/.config/hypr/bindings.conf (or hyprland.conf)
-exec-once = tote --hidden
-bindd = SUPER ALT, V, Tote, exec, tote --toggle
-windowrule = float on, move onscreen cursor -120 -142, size 860 540, match:class ^(tote|Tote)$
+```bash
+sudo apt install ./Tote_0.4.0_amd64.deb
 ```
+
+### Omarchy and Arch Linux (Hyprland)
+
+Run the installer script. It verifies the download checksum, installs Tote and `wtype`, adds the Hyprland shortcut (`Super+Alt+V`), and starts Tote in the tray:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Katsari/tote/main/scripts/install-omarchy.sh | bash
+```
+
+To uninstall later, run `install-omarchy.sh --uninstall`.
+
+### Fedora and RHEL
+
+Download `Tote-0.4.0-1.x86_64.rpm`, then run:
+
+```bash
+sudo dnf install ./Tote-0.4.0-1.x86_64.rpm
+```
+
+### macOS (Apple Silicon and Intel)
+
+1. Download `Tote_0.4.0_universal.dmg`, open it, and drag **Tote** into **Applications**.
+2. Since the app is not Apple-notarized yet, allow it once in Terminal:
+   ```bash
+   xattr -cr /Applications/Tote.app
+   ```
+3. Open **Tote** and press `Cmd+Option+V` to show or hide it.
+4. *(Optional, for auto-paste on `Enter`)* Allow Tote in **System Settings > Privacy & Security > Accessibility**. Without it, `Enter` copies the clip so you can press `Cmd+V`.
 
 ## Keyboard shortcuts
 
 | Action | Shortcut |
 | --- | --- |
-| Open or hide Tote | `Super+Alt+V` (customizable in Settings) |
+| Open or hide Tote | `Super+Alt+V` (change in Settings) |
 | Paste selected clip | `Enter` |
-| Paste as plain text / image file path | `Shift+Enter` |
-| Quick paste top 9 | `1`–`9` (or `Alt+1`–`9` while searching) |
+| Copy selected clip | `Ctrl+Enter` |
+| Paste as plain text or file path | `Shift+Enter` |
+| Quick paste top 9 | `1` to `9` (or `Alt+1` to `9` while searching) |
 | Preview selected clip | `Ctrl+Space` or double-click |
-| Edit text or annotate image | `Ctrl+E` or `E` |
+| Edit clip or annotate image | `Ctrl+E` or `E` |
 | Transform menu | `Ctrl+K` |
 | Redact secrets and copy | `Ctrl+R` |
 | Pin or unpin clip | `Ctrl+P` |
-| Add/remove clip in Context Bundle | `Ctrl+B` |
+| Add or remove clip in Context Bundle | `Ctrl+B` |
 | Delete clip (with Undo) | `Del` or `Ctrl+Backspace` |
-| Switch tabs (Clips / Scratchpad / MCP) | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
+| Switch views (Clips, Scratchpad, MCP) | `Ctrl+1`, `Ctrl+2`, `Ctrl+3` |
 | Keep window open | `Ctrl+D` |
-| Switch light / dark theme | `Ctrl+Shift+T` |
+| Switch light or dark theme | `Ctrl+Shift+T` |
 | Settings | `Ctrl+,` |
 | Help and shortcuts | `?` or `Ctrl+/` |
-| Close overlay, clear search, or hide | `Esc` |
+| Clear search or hide window | `Esc` |
 
 Use `Cmd` instead of `Ctrl` on macOS.
 
-## Connecting a coding agent (MCP)
+## Connect a coding agent (MCP)
 
-Tote includes a local stdio MCP server (`tote-mcp`). Add it to your agent's MCP config, then approve the client in Tote's **MCP** tab:
+Add `tote-mcp` to your agent's MCP config, then approve the client in Tote's **MCP** tab:
 
 ```json
 {
@@ -85,13 +96,13 @@ Tote includes a local stdio MCP server (`tote-mcp`). Add it to your agent's MCP 
 }
 ```
 
-Available tools: `tote_get_pinned`, `tote_search`, `tote_read_scratchpad`, `tote_bundle`, `tote_push`, `tote_push_image`, and `tote_read_latest` (off by default). Every text response is redacted for secrets and logged locally. Agent-pushed items land under **From agent** (not duplicated into **Shared with agents**) and expand inline with an **Open in Clips** shortcut.
+Available tools: `tote_get_pinned`, `tote_search`, `tote_read_scratchpad`, `tote_bundle`, `tote_push`, `tote_push_image`, and `tote_read_latest` (off by default). Secrets are redacted before text is returned, and every call is recorded in the local audit log.
 
 ## Build from source
 
-Requires Node.js 22+, pnpm, and Rust 1.95+.
+Requires Node.js 26+, pnpm, and Rust 1.95+.
 
-On Ubuntu / Pop!_OS / Debian:
+On Ubuntu, Pop!_OS, or Debian, install the system packages first:
 
 ```bash
 sudo apt-get update && sudo apt-get install -y \
@@ -107,7 +118,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --release --bin tote-mcp
 pnpm tauri build --bundles deb
 ```
 
-To install locally without a `.deb` (pass `--autostart` to launch hidden on login):
+To install locally without a `.deb` (add `--autostart` to launch hidden on login):
 
 ```bash
 ./scripts/install-local.sh [--autostart]

@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -170,10 +170,46 @@ pub fn detect_active_app() -> Option<String> {
         None
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        let front = Command::new("lsappinfo").arg("front").output().ok()?;
+        if !front.status.success() {
+            return None;
+        }
+        let asn = String::from_utf8_lossy(&front.stdout).trim().to_string();
+        if asn.is_empty() {
+            return None;
+        }
+        let info = Command::new("lsappinfo")
+            .args(["info", "-only", "name", &asn])
+            .output()
+            .ok()?;
+        if info.status.success() {
+            return parse_macos_lsappinfo_name(&String::from_utf8_lossy(&info.stdout));
+        }
+        None
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         None
     }
+}
+
+/// Parses `lsappinfo info -only name <ASN>` output such as
+/// `"LSDisplayName"="1Password"` or `"CFBundleName"="Terminal"`.
+pub fn parse_macos_lsappinfo_name(raw: &str) -> Option<String> {
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        let Some((_, rhs)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let value = rhs.trim().trim_matches('"').trim();
+        if !value.is_empty() && !value.eq_ignore_ascii_case("[ NULL ]") {
+            return Some(value.to_string());
+        }
+    }
+    None
 }
 
 pub fn remove_orphaned_images(paths: &[String]) {
@@ -646,5 +682,25 @@ mod tests {
         let unfocused = r#"{"name": "root", "nodes": [{"name": "a", "focused": false, "app_id": "firefox"}]}"#;
         assert_eq!(parse_sway_active_app(unfocused), None);
         assert_eq!(parse_sway_active_app("invalid"), None);
+    }
+
+    #[test]
+    fn parses_macos_lsappinfo_name_and_file_uris() {
+        assert_eq!(
+            parse_macos_lsappinfo_name("\"LSDisplayName\"=\"1Password\"\n"),
+            Some("1Password".to_string())
+        );
+        assert_eq!(
+            parse_macos_lsappinfo_name("\"LSDisplayName\"=[ NULL ]\n"),
+            None
+        );
+        assert_eq!(
+            normalize_clipboard_file_uri("file:///home/user/My%20Docs/report.pdf"),
+            Some("/home/user/My Docs/report.pdf".to_string())
+        );
+        assert_eq!(
+            normalize_clipboard_file_uri("file://localhost/tmp/main.ts"),
+            Some("/tmp/main.ts".to_string())
+        );
     }
 }

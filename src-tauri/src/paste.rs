@@ -169,6 +169,33 @@ impl PasteBackend for SystemPasteBackend {
                     }
                 }
             }
+            PasteStrategy::MacOS => {
+                std::thread::sleep(Duration::from_millis(FOCUS_SETTLE_MS));
+                let script = macos_paste_script(opts.shift_paste);
+                match Command::new("osascript").args(["-e", script]).status() {
+                    Ok(status) if status.success() => PasteResult {
+                        pasted: true,
+                        copied: true,
+                        reason: None,
+                    },
+                    Ok(status) => {
+                        warn!(?status, "osascript paste failed (check macOS Accessibility permission)");
+                        PasteResult {
+                            pasted: false,
+                            copied: true,
+                            reason: Some("macos-accessibility-required".to_string()),
+                        }
+                    }
+                    Err(err) => {
+                        warn!(%err, "osascript unavailable");
+                        PasteResult {
+                            pasted: false,
+                            copied: true,
+                            reason: Some("clipboard-only".to_string()),
+                        }
+                    }
+                }
+            }
             PasteStrategy::ClipboardOnly => PasteResult {
                 pasted: false,
                 copied: true,
@@ -182,13 +209,22 @@ impl PasteBackend for SystemPasteBackend {
 pub enum PasteStrategy {
     X11,
     Wayland,
+    MacOS,
     ClipboardOnly,
 }
 
 pub fn current_session_type() -> String {
-    std::env::var("XDG_SESSION_TYPE")
-        .unwrap_or_else(|_| "unknown".to_string())
-        .to_ascii_lowercase()
+    #[cfg(target_os = "macos")]
+    {
+        "macos".to_string()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::env::var("XDG_SESSION_TYPE")
+            .unwrap_or_else(|_| "unknown".to_string())
+            .to_ascii_lowercase()
+    }
 }
 
 pub fn wtype_args(shift_paste: bool) -> &'static [&'static str] {
@@ -199,10 +235,19 @@ pub fn wtype_args(shift_paste: bool) -> &'static [&'static str] {
     }
 }
 
+pub fn macos_paste_script(shift_paste: bool) -> &'static str {
+    if shift_paste {
+        "tell application \"System Events\" to keystroke \"v\" using {command down, shift down}"
+    } else {
+        "tell application \"System Events\" to keystroke \"v\" using {command down}"
+    }
+}
+
 pub fn resolve_paste_strategy(session_type: &str) -> PasteStrategy {
     match session_type.trim().to_ascii_lowercase().as_str() {
         "x11" => PasteStrategy::X11,
         "wayland" => PasteStrategy::Wayland,
+        "macos" => PasteStrategy::MacOS,
         _ => PasteStrategy::ClipboardOnly,
     }
 }
@@ -216,7 +261,10 @@ mod tests {
         assert_eq!(resolve_paste_strategy("x11"), PasteStrategy::X11);
         assert_eq!(resolve_paste_strategy("X11"), PasteStrategy::X11);
         assert_eq!(resolve_paste_strategy("wayland"), PasteStrategy::Wayland);
+        assert_eq!(resolve_paste_strategy("macos"), PasteStrategy::MacOS);
         assert_eq!(resolve_paste_strategy("unknown"), PasteStrategy::ClipboardOnly);
+        assert!(macos_paste_script(false).contains("{command down}"));
+        assert!(macos_paste_script(true).contains("{command down, shift down}"));
     }
 
     #[test]

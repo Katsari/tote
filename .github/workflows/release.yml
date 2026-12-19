@@ -128,7 +128,8 @@ jobs:
 
           cp src-tauri/target/release/tote "${STAGE}/tote"
           cp src-tauri/target/release/tote-mcp "${STAGE}/tote-mcp"
-          chmod +x "${STAGE}/tote" "${STAGE}/tote-mcp"
+          cp scripts/install-omarchy.sh "${STAGE}/install-omarchy.sh"
+          chmod +x "${STAGE}/tote" "${STAGE}/tote-mcp" "${STAGE}/install-omarchy.sh"
 
           cp src-tauri/icons/32x32.png "${STAGE}/icons/"
           cp src-tauri/icons/128x128.png "${STAGE}/icons/"
