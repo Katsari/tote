@@ -166,8 +166,8 @@ const TEXT_ACTION_SYSTEM_PROMPTS: Record<
 > = {
   'cleanup-text': 'Clean up this clipboard text without changing its meaning, tone, or language. Fix broken wraps, spacing, OCR noise, and typos while keeping code, indentation, URLs, and redaction placeholders intact. Output only the text, ready to paste.',
   'summarize-clip': 'Summarize and explain this clipboard text in plain language, matching the input\'s language. Scale the length and format to fit the content so it reads cleanly in a scratchpad. Keep key facts, identifiers, and redaction placeholders.',
-  'format-agent-prompt': 'Rewrite this clipboard text as a clear prompt ready to paste into an AI agent. Match its language and let the task dictate the structure. Keep code, paths, errors, and redaction placeholders exact. Flag missing essentials as open questions.',
-  'explain-error': 'Explain this error or log from the clipboard in plain language (matching any prose language). Adapt the format to the input, separate real failures from noise, and suggest likely fixes or checks. Preserve exact identifiers and redaction placeholders; note missing context.',
+  'format-agent-prompt': 'Rewrite this clipboard text as a clear prompt ready to paste into an AI agent. Match its language and let the task dictate the structure. Keep code, paths, errors, and redaction placeholders exact. Output only the prompt, ready to paste.',
+  'explain-error': 'Explain this error or log from the clipboard in plain language (matching any prose language). Adapt the format to the input, separate real failures from noise, and suggest likely fixes or checks. Preserve exact identifiers and redaction placeholders.',
   'translate-clip': 'Translate this clipboard text naturally: English to neutral Latin American Spanish, or Spanish (and other languages) to English. Preserve tone, formatting, code, keys, flags, URLs, paths, numbers, and redaction placeholders. Output only the translation, ready to paste.',
 }
 

@@ -1,8 +1,12 @@
 <script setup lang="ts">
+import { normalizeTaskListMarkdown } from '~/utils/markdownPreview'
+
 const props = defineProps<{
   content: string
   ariaLabel?: string
 }>()
+
+const renderedContent = computed(() => normalizeTaskListMarkdown(props.content))
 
 const editorUi = {
   root: 'w-full',
@@ -32,7 +36,7 @@ const editorUi = {
 
 <template>
   <UEditor
-    :model-value="props.content"
+    :model-value="renderedContent"
     content-type="markdown"
     :editable="false"
     :image="false"

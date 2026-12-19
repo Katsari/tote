@@ -7,6 +7,18 @@ and Tote follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-18
+
+### Fixed
+
+- **ai:** Removed `"Flag missing essentials as open questions"` from `format-agent-prompt` and `"; note missing context"` from `explain-error` so responses stop asking follow-up questions to the user, and added `"Output only the prompt, ready to paste."` to `format-agent-prompt`.
+- **preview:** Normalized GFM task-list items (`- [x]`, `- [ ]`) in `ToteMarkdownPreview.vue` via `normalizeTaskListMarkdown` so checked and unchecked items render cleanly without empty bullet lines while leaving fenced code blocks untouched.
+
+### Changed
+
+- **refactor:** Used the Rust classifier as the single language detector.
+- **chore:** Pinned Node 26 in `.nvmrc`.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added
