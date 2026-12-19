@@ -49,12 +49,11 @@ sudo apt install ./Tote_0.4.0_amd64.deb
 
 ### Omarchy and Arch Linux (Hyprland)
 
-Extract `tote-0.4.0-linux-x86_64.tar.gz` wherever you saved it, then run `install-omarchy.sh` inside the extracted folder (if the script was shared separately, place it in that same folder first). It installs Tote and `wtype`, adds the Hyprland shortcut (`Super+Alt+V`), and starts Tote in the tray:
+Extract `tote-0.4.0-linux-x86_64.tar.gz` wherever you saved it, then run `install-omarchy.sh` inside the extracted folder. It installs Tote and `wtype`, adds the Hyprland shortcut (`Super+Alt+V`), and starts Tote in the tray:
 
 ```bash
 tar -xzf tote-0.4.0-linux-x86_64.tar.gz
 cd tote-0.4.0-linux-x86_64
-chmod +x install-omarchy.sh
 ./install-omarchy.sh
 ```
 
