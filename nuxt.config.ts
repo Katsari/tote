@@ -1,3 +1,26 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+function collectBundledIcons(dir: string): string[] {
+  const icons = new Set<string>()
+  const walk = (current: string) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name)
+      if (entry.isDirectory()) {
+        walk(full)
+      }
+      else if (/\.(vue|ts)$/.test(entry.name)) {
+        const content = readFileSync(full, 'utf8')
+        for (const match of content.matchAll(/i-coolicons-([a-z0-9-]+)/g)) {
+          if (match[1]) icons.add(`coolicons:${match[1]}`)
+        }
+      }
+    }
+  }
+  walk(dir)
+  return [...icons].sort()
+}
+
 export default defineNuxtConfig({
   future: {
     compatibilityVersion: 5,
@@ -58,9 +81,13 @@ export default defineNuxtConfig({
   },
 
   icon: {
+    mode: 'svg',
+    provider: 'none',
     serverBundle: false,
     clientBundle: {
-      scan: true,
+      icons: collectBundledIcons(join(process.cwd(), 'app')),
+      scan: false,
+      sizeLimitKb: 512,
     },
   },
 
