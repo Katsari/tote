@@ -8,8 +8,8 @@ export interface CollectionTreeNode {
 }
 
 /**
- * Normalizes a slash-delimited collection path (e.g. " Work / Client A / " -> "Work/Client A").
- * Returns null when empty or only slashes/whitespace.
+ * Normalizes a slash-delimited path (e.g. " Work / Client A / " to "Work/Client A").
+ * Returns null when empty.
  */
 export function normalizeCollectionPath(raw: string | null | undefined): string | null {
   if (!raw) return null
@@ -20,9 +20,6 @@ export function normalizeCollectionPath(raw: string | null | undefined): string 
   return parts.length > 0 ? parts.join('/') : null
 }
 
-/**
- * Joins an optional parent collection path and a child name or path.
- */
 export function joinCollectionPath(parent: string | null | undefined, name: string): string | null {
   const cleanParent = normalizeCollectionPath(parent)
   const cleanName = normalizeCollectionPath(name)
@@ -31,9 +28,6 @@ export function joinCollectionPath(parent: string | null | undefined, name: stri
   return `${cleanParent}/${cleanName}`
 }
 
-/**
- * Returns true if `clipCollection` equals `filterCollection` or lives inside it as a sub-collection.
- */
 export function matchesCollectionFilter(
   clipCollection: string | null | undefined,
   filterCollection: string | null | undefined,
@@ -45,18 +39,15 @@ export function matchesCollectionFilter(
   return clip === filter || clip.startsWith(`${filter}/`)
 }
 
-/**
- * Formats "Work/Client A/SQL" as "Work / Client A / SQL" for readable labels.
- */
 export function formatCollectionBreadcrumb(path: string | null | undefined): string {
   const clean = normalizeCollectionPath(path)
   return clean ? clean.split('/').join(' / ') : ''
 }
 
 /**
- * Builds a depth-first flat list of tree nodes from collection paths.
- * Implicit parent collections (e.g. "Work" for "Work/Client A") are synthesized automatically.
- * When `order` is provided, siblings follow their order index first, then sort alphabetically.
+ * Builds a depth-first flat tree from collection paths.
+ * Synthesizes missing parent nodes. When `order` is provided, siblings follow
+ * their index in `order` first and then sort alphabetically.
  */
 export function buildCollectionTree(
   paths: readonly string[],
@@ -152,9 +143,6 @@ function replaceParentSiblingOrder(
   return next
 }
 
-/**
- * Normalizes and deduplicates a flat collection order list.
- */
 export function normalizeCollectionOrder(order: readonly string[]): string[] {
   const seen = new Set<string>()
   const out: string[] = []
@@ -171,8 +159,8 @@ export function normalizeCollectionOrder(order: readonly string[]): string[] {
 }
 
 /**
- * Moves a collection up (-1) or down (+1) among its siblings within the same parent.
- * Returns null if the move is out of bounds or the path is missing.
+ * Moves a collection up (-1) or down (+1) among its siblings.
+ * Returns null if the path is missing or the move is out of bounds.
  */
 export function moveCollectionSibling(
   nodes: readonly CollectionTreeNode[],
@@ -191,8 +179,8 @@ export function moveCollectionSibling(
 }
 
 /**
- * Reorders `dragPath` before or after `targetPath` when both share the same parent.
- * Returns null if the drop is invalid or results in no change.
+ * Moves `dragPath` before or after `targetPath` when both share the same parent.
+ * Returns null if invalid or unchanged.
  */
 export function reorderCollectionSibling(
   nodes: readonly CollectionTreeNode[],
@@ -215,9 +203,6 @@ export function reorderCollectionSibling(
   return replaceParentSiblingOrder(nodes, dragNode.parent, siblings)
 }
 
-/**
- * Returns true when `candidate` equals `parent` or lives inside it as a sub-collection.
- */
 export function isDescendantOrSameCollection(
   parent: string | null | undefined,
   candidate: string | null | undefined,
@@ -230,9 +215,6 @@ export function isDescendantOrSameCollection(
   return cl === pl || cl.startsWith(`${pl}/`)
 }
 
-/**
- * Rewrites `path` when moving/renaming collection `from` to `to`, preserving nested suffixes.
- */
 export function rewriteCollectionPrefix(path: string, from: string, to: string): string {
   const cleanPath = normalizeCollectionPath(path)
   const cleanFrom = normalizeCollectionPath(from)
@@ -247,9 +229,6 @@ export function rewriteCollectionPrefix(path: string, from: string, to: string):
   return cleanPath
 }
 
-/**
- * Renders a compact indented label for menus so sub-collections read clearly at a glance.
- */
 export function formatCollectionMenuLabel(node: CollectionTreeNode): string {
   if (node.depth === 0) return node.name
   return `${'\u00A0\u00A0'.repeat(node.depth)}↳ ${node.name}`

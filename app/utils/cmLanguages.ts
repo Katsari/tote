@@ -99,14 +99,13 @@ export function normalizeEditorLang(raw: string | null | undefined): EditorLang 
 }
 
 /**
- * Lightweight, deterministic language guesser for scratchpad tabs and untagged clips.
- * Falls back to `markdown` so plain notes and fenced code blocks highlight cleanly.
+ * Guesses a CodeMirror language for scratchpad tabs and untagged clips.
+ * Defaults to `markdown` so plain notes and fenced code blocks highlight.
  */
 export function detectEditorLanguage(content: string): EditorLang {
   const trimmed = content.trim()
   if (!trimmed) return 'markdown'
 
-  // 1. JSON: valid object/array or starts cleanly like JSON with quoted keys.
   if (
     (trimmed.startsWith('{') && trimmed.endsWith('}'))
     || (trimmed.startsWith('[') && trimmed.endsWith(']'))
@@ -125,7 +124,6 @@ export function detectEditorLanguage(content: string): EditorLang {
     return 'json'
   }
 
-  // 2. Shebang -> shell (or python / ruby if explicit).
   if (/^#!\/(?:usr\/bin\/env\s+|bin\/|usr\/bin\/)(?:ba|z|da|k|a)?sh\b/.test(trimmed)) {
     return 'shell'
   }
@@ -136,22 +134,19 @@ export function detectEditorLanguage(content: string): EditorLang {
     return 'ruby'
   }
 
-  // 3. HTML.
   if (/^<!DOCTYPE\s+html\b/i.test(trimmed) || /^<(?:html|head|body|div|section|main|header|footer|article|nav|ul|ol|table|form|template|script|style)\b[^>]*>/i.test(trimmed)) {
     return 'html'
   }
 
-  // 4. SQL.
   if (/^\s*(?:WITH\s+\w+\s+AS\s*\(|SELECT\b[\s\S]+\bFROM\b|INSERT\s+INTO\b|UPDATE\s+\w+\s+SET\b|DELETE\s+FROM\b|CREATE\s+(?:OR\s+REPLACE\s+)?(?:TABLE|VIEW|INDEX|FUNCTION)\b|ALTER\s+TABLE\b|DROP\s+TABLE\b)/i.test(trimmed)) {
     return 'sql'
   }
 
-  // 5. Markdown guard: if it begins with a clear Markdown heading or fenced code block, keep markdown.
+  // Keep headings and fenced code blocks as Markdown before language regexes run.
   if (/^#{1,6}\s+\S/.test(trimmed) || /^```/.test(trimmed)) {
     return 'markdown'
   }
 
-  // 6. Rust.
   if (/(?:^|\n)\s*(?:pub\s+)?(?:async\s+)?fn\s+\w+\s*\(/.test(trimmed)
     || /(?:^|\n)\s*impl(?:<[^>]+>)?\s+\w+/.test(trimmed)
     || /\blet\s+mut\s+\w+/.test(trimmed)
@@ -159,7 +154,6 @@ export function detectEditorLanguage(content: string): EditorLang {
     return 'rust'
   }
 
-  // 7. Python.
   if (/(?:^|\n)\s*(?:async\s+)?def\s+\w+\s*\([^)]*\)\s*(?:->\s*[^:\n]+)?:\s*(?:\n|$)/.test(trimmed)
     || /(?:^|\n)\s*from\s+[\w.]+\s+import\s+/.test(trimmed)
     || /(?:^|\n)\s*elif\s+.+:/.test(trimmed)
@@ -168,7 +162,6 @@ export function detectEditorLanguage(content: string): EditorLang {
     return 'python'
   }
 
-  // 8. Ruby.
   if (/(?:^|\n)\s*def\s+\w+[!?]?(?:\([^)]*\))?\s*\n[\s\S]*\n\s*end\b/.test(trimmed)
     || /(?:^|\n)\s*require(?:_relative)?\s+['"][^'"]+['"]/.test(trimmed)
     || /(?:^|\n)\s*puts\s+/.test(trimmed)
@@ -176,7 +169,6 @@ export function detectEditorLanguage(content: string): EditorLang {
     return 'ruby'
   }
 
-  // 9. TypeScript / JavaScript.
   if (/(?:^|\n)\s*(?:export\s+)?interface\s+\w+/.test(trimmed)
     || /(?:^|\n)\s*(?:export\s+)?type\s+\w+\s*=/.test(trimmed)
     || /\b(?:const|let|var)\s+\w+\s*:\s*(?:string|number|boolean|unknown|any|Record<|Array<)/.test(trimmed)) {
@@ -189,23 +181,20 @@ export function detectEditorLanguage(content: string): EditorLang {
     return 'javascript'
   }
 
-  // 10. CSS.
   if (/(?:^|\n)\s*(?:[.#][\w-]+|:root|@media|@import|@keyframes|@theme)\b[^{]*\{[\s\S]*:[ \t]*[^;{}]+;/.test(trimmed)) {
     return 'css'
   }
 
-  // 11. TOML (section header + key = value).
   if (/(?:^|\n)\s*\[[A-Za-z0-9_.-]+\]\s*\n[\s\S]*?(?:^|\n)\s*[A-Za-z0-9_-]+\s*=\s*/.test(trimmed)) {
     return 'toml'
   }
 
-  // 12. YAML (at least 2 `key:` or `key: value` lines, avoiding URLs/prose).
+  // Require two key lines and no URL scheme to avoid matching prose.
   const yamlLines = trimmed.split('\n').filter(line => /^\s*[A-Za-z_][A-Za-z0-9_.-]*:(?:\s+\S.*|\s*)$/.test(line))
   if (yamlLines.length >= 2 && !trimmed.includes('://')) {
     return 'yaml'
   }
 
-  // 13. Shell commands (multi-line or obvious export/pipe patterns).
   if (/(?:^|\n)\s*export\s+[A-Z_][A-Z0-9_]*=/.test(trimmed)
     || /(?:^|\n)\s*set\s+-[a-zA-Z]*[euo]/.test(trimmed)
     || /(?:^|\n)\s*(?:curl|grep|rg|awk|sed|kubectl|docker|systemctl|git|pnpm|npm|cargo)\s+.*\|/.test(trimmed)) {
@@ -217,7 +206,6 @@ export function detectEditorLanguage(content: string): EditorLang {
 
 const MARKDOWN_SYNTAX_RE = /(?:^#{1,6}\s+\S|^```|^~~~|^[-*+]\s+\S|^\d+\.\s+\S|^>\s+\S|^(?:---+|\*\*\*+)\s*$|\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\))/m
 
-/** Returns true when text contains explicit Markdown structure or inline formatting. */
 export function hasMarkdownSyntax(text: string): boolean {
   const trimmed = text.trim()
   if (!trimmed) return false

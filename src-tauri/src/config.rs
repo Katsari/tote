@@ -1,4 +1,4 @@
-//! Central declarative constants for Tote's identifiers, paths, defaults, and setting keys.
+//! Shared identifiers, paths, defaults, and setting keys.
 
 pub const BUNDLE_ID: &str = "dev.tote.desktop";
 pub const DB_FILENAME: &str = "tote.db";

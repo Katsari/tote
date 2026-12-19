@@ -154,7 +154,6 @@ watch(() => props.selectedIndex, (idx) => {
         @contextmenu.prevent.stop="emit('contextmenu', clip, $event)"
         @dragstart="handleClipDragStart(clip, $event)"
       >
-        <!-- Thumbnail stage -->
         <div class="relative aspect-[16/10] w-full overflow-hidden bg-[var(--tote-surface-subtle)]">
           <img
             v-if="getImageSrc(clip)"
@@ -174,7 +173,6 @@ watch(() => props.selectedIndex, (idx) => {
             <UIcon name="i-lucide-image-off" class="size-5 opacity-70" />
           </div>
 
-          <!-- Quiet top-left bundle toggle or 1-9 quick-paste slot -->
           <button
             v-if="props.bundleActive"
             type="button"
@@ -199,7 +197,6 @@ watch(() => props.selectedIndex, (idx) => {
             {{ idx + 1 }}
           </span>
 
-          <!-- Quiet pin indicator when pinned -->
           <span
             v-if="clip.pinned"
             class="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-xs border border-[var(--tote-border)] bg-[var(--tote-surface)]/90 text-[var(--tote-accent-text)]"
@@ -209,7 +206,6 @@ watch(() => props.selectedIndex, (idx) => {
           </span>
         </div>
 
-        <!-- Bottom caption: clean filename / label + dimensions -->
         <div class="flex items-center justify-between gap-2 px-2.5 py-1.5">
           <span class="min-w-0 truncate text-[12px] font-medium text-[var(--tote-text)]">
             {{ imageClipLabel(clip) }}

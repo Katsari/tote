@@ -560,7 +560,7 @@ fn tool_push_image(server: &McpServer, args: &Value) -> Value {
     match server.db().upsert_clip_at(new_clip, ts) {
         Ok(clip) => {
             if clip.image_path.as_deref() != Some(dest_str.as_str()) {
-                // Duplicate image matched existing row; remove unused copy.
+                // Duplicate image matched an existing row; drop the unused copy.
                 let _ = std::fs::remove_file(&dest);
             }
             server.audit("tote_push_image", "success", 1, None);

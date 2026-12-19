@@ -82,13 +82,10 @@ describe('collections utilities', () => {
     const nudged = moveCollectionSibling(tree, 'Work/Client B', -1)
     expect(nudged).toEqual(['Commands', 'SQL', 'Work', 'Work/Client B', 'Work/Client A'])
 
-    // Out-of-bounds move returns null.
     expect(moveCollectionSibling(tree, 'Commands', -1)).toBeNull()
 
-    // Drag across parents is ignored.
     expect(reorderCollectionSibling(tree, 'Work/Client A', 'SQL', false)).toBeNull()
 
-    // Drag Work after Commands at root level.
     const dropped = reorderCollectionSibling(tree, 'Work', 'Commands', true)
     expect(dropped).toEqual(['Commands', 'Work', 'SQL', 'Work/Client A', 'Work/Client B'])
   })

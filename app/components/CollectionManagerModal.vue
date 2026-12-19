@@ -287,7 +287,6 @@ async function handlePointerUp(event: PointerEvent) {
         </div>
 
         <div class="max-h-[65vh] overflow-y-auto px-4 py-3 text-xs">
-          <!-- Top-level drop zone shown while dragging a nested collection -->
           <div
             v-if="draggingPath && tree.find(n => n.path === draggingPath)?.parent"
             data-collection-top-drop="true"
@@ -405,7 +404,6 @@ async function handlePointerUp(event: PointerEvent) {
                   </div>
                 </div>
 
-                <!-- Inline Rename form -->
                 <form
                   v-if="renamingPath === node.path"
                   class="mt-2 flex select-text items-center gap-1.5 px-2"
@@ -426,7 +424,6 @@ async function handlePointerUp(event: PointerEvent) {
                   </UButton>
                 </form>
 
-                <!-- Inline Merge form -->
                 <form
                   v-else-if="mergingPath === node.path"
                   class="mt-2 flex items-center gap-1.5 px-2"
@@ -449,7 +446,6 @@ async function handlePointerUp(event: PointerEvent) {
                   </UButton>
                 </form>
 
-                <!-- Inline Delete confirmation -->
                 <div
                   v-else-if="deletingPath === node.path"
                   class="mt-2 flex flex-wrap items-center justify-between gap-2 px-2 text-[11px]"

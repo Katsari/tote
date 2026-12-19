@@ -91,7 +91,6 @@ async function copyConfigSnippet() {
 
 <template>
   <section class="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--tote-bg)]">
-    <!-- Server status strip (plain text, zero decorative dots) -->
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tote-border)] bg-[var(--tote-surface)] px-5 py-2.5 text-xs">
       <div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
         <span class="font-medium text-[var(--tote-text)]">
@@ -118,7 +117,6 @@ async function copyConfigSnippet() {
       </div>
     </div>
 
-    <!-- From Agent -->
     <div class="flex flex-col gap-7 px-5 py-5">
       <section>
         <div class="mb-2.5 flex items-baseline justify-between gap-2">
@@ -245,7 +243,6 @@ async function copyConfigSnippet() {
         </div>
       </section>
 
-      <!-- Shared with agents -->
       <section>
         <div class="mb-2.5 flex items-baseline justify-between gap-2">
           <div class="min-w-0">
@@ -372,7 +369,6 @@ async function copyConfigSnippet() {
         </div>
       </section>
 
-      <!-- Approved clients -->
       <section>
         <h2 class="mb-2.5 text-[13px] font-semibold text-[var(--tote-text)]">
           Clients
@@ -400,7 +396,6 @@ async function copyConfigSnippet() {
         </div>
       </section>
 
-      <!-- Client configuration snippet -->
       <section>
         <div class="mb-2 flex items-center justify-between">
           <div>
@@ -424,7 +419,6 @@ async function copyConfigSnippet() {
         <pre class="tote-meta-mono max-w-full overflow-x-auto rounded-md bg-[var(--tote-surface)] px-3.5 py-3 font-mono text-[11px] leading-relaxed text-[var(--tote-text)]">{{ clientConfigSnippet }}</pre>
       </section>
 
-      <!-- Audit log -->
       <section>
         <div class="mb-2.5 flex items-center justify-between gap-2">
           <h2 class="text-[13px] font-semibold text-[var(--tote-text)]">

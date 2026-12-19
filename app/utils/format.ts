@@ -64,9 +64,8 @@ export function clipTypeIcon(clip: Clip): string {
 const UUID_FILENAME_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]+$/i
 
 /**
- * Returns a clean human-readable caption for an image clip:
- * original filename when available (non-UUID), otherwise first short OCR line,
- * source app, or "Screenshot" (never raw pixel dimensions like "Image 477x234").
+ * Builds a caption for an image clip from filename (non-UUID), first short OCR line,
+ * source app, or "Screenshot".
  */
 export function imageClipLabel(clip: Pick<Clip, 'imagePath' | 'ocrText' | 'sourceApp'>): string {
   const path = clip.imagePath?.trim()
@@ -102,9 +101,8 @@ const RAW_ERROR_PREFIXES = [
 ]
 
 /**
- * Strips raw Rust/Tauri IPC prefixes while preserving meaningful details
- * (such as shortcut conflicts, invalid JSON, or missing API keys), then pairs
- * the message with a plain recovery step.
+ * Strips Rust/Tauri IPC prefixes while keeping actionable error details
+ * and adds a short recovery step.
  */
 export function formatUserError(err: unknown, recovery: string): string {
   const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : String(err ?? '')

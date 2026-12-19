@@ -366,7 +366,6 @@ async function cleanupActiveTab() {
 
 <template>
   <section class="flex min-h-0 flex-1 flex-col bg-[var(--tote-bg)]">
-    <!-- Browser-style tab strip -->
     <div class="flex items-center justify-between gap-2 border-b border-[var(--tote-border)] bg-[var(--tote-surface)] px-3 py-1">
       <div
         role="tablist"
@@ -509,7 +508,6 @@ async function cleanupActiveTab() {
       </div>
     </div>
 
-    <!-- Shared CodeMirror 6 editor or lazy read-only Markdown preview -->
     <div class="relative min-h-0 flex-1 overflow-hidden">
       <div
         v-if="previewingMarkdown && canPreviewMarkdown"
@@ -542,7 +540,6 @@ async function cleanupActiveTab() {
       </Suspense>
     </div>
 
-    <!-- Context Bundle bar (shown only when a bundle is active) -->
     <footer
       v-if="store.activeBundle.value"
       class="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--tote-border)] bg-[var(--tote-surface)] px-3 py-2 text-xs"

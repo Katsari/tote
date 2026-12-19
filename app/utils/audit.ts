@@ -25,10 +25,7 @@ export interface McpAuditInput {
   reason?: string
 }
 
-/**
- * Builds an evlog-compatible audit payload (matches `event.audit` / `log.audit()`
- * so Phase 2 server and MCP handlers can pass it directly to `log.audit(...)`).
- */
+/** Builds an evlog-compatible audit payload. */
 export function buildMcpAuditInput(input: McpAuditInput): McpAuditInput {
   return {
     action: input.action,
@@ -39,10 +36,7 @@ export function buildMcpAuditInput(input: McpAuditInput): McpAuditInput {
   }
 }
 
-/**
- * Records an MCP visibility, consent, or tool-call audit event from the UI.
- * Never includes raw clip text or secrets.
- */
+/** Records an MCP audit event without raw clip text or secrets. */
 export function recordMcpAudit(input: McpAuditInput, extra: Record<string, unknown> = {}): void {
   const audit = buildMcpAuditInput(input)
   const level = input.outcome === 'denied' ? 'warn' : input.outcome === 'failure' ? 'error' : 'info'

@@ -317,7 +317,6 @@ mod tests {
             assert_eq!(received, cmd);
         }
 
-        // Unknown command returns err without panicking.
         let mut stream = UnixStream::connect(&path).unwrap();
         stream.write_all(b"bogus\n").unwrap();
         stream.flush().unwrap();

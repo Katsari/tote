@@ -129,7 +129,6 @@ async function save() {
         </div>
 
         <form class="flex max-h-[75vh] flex-col gap-6 overflow-y-auto px-5 py-4 text-xs" @submit.prevent="void save()">
-          <!-- BYOK AI -->
           <div class="flex flex-col gap-2.5">
             <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
               Optional AI
@@ -222,7 +221,6 @@ async function save() {
             </template>
           </div>
 
-          <!-- Global shortcut -->
           <div class="flex flex-col gap-2.5">
             <div class="flex items-center justify-between gap-2">
               <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
@@ -308,7 +306,6 @@ async function save() {
             </div>
           </div>
 
-          <!-- Clipboard & MCP -->
           <div class="flex flex-col gap-2.5">
             <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
               Clipboard and MCP

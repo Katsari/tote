@@ -5,7 +5,7 @@
   --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Botanical pine green ramp (grounded in #293d37) */
+  /* Pine green scale */
   --color-pine-50: #f2f7f5;
   --color-pine-100: #dfece7;
   --color-pine-200: #bfd9cf;
@@ -35,7 +35,7 @@
   --tote-accent-text: #1f4437;
   --tote-danger: #b91c1c;
 
-  /* Syntax tokens (Crisp Paper / vitesse-light, >= 4.5:1 on #f7f8f6 and #eff1ee) */
+  /* Syntax colors (Crisp Paper, >= 4.5:1) */
   --tote-syntax-comment: #626d68;
   --tote-syntax-keyword: #1d6b52;
   --tote-syntax-string: #a13d2d;
@@ -87,7 +87,7 @@
   --tote-accent-text: #7cc9ab;
   --tote-danger: #f87171;
 
-  /* Syntax tokens (Deep Pine Slate / vitesse-dark, >= 4.5:1 on #121514 and #202724) */
+  /* Syntax colors (Deep Pine Slate, >= 4.5:1) */
   --tote-syntax-comment: #8f9c96;
   --tote-syntax-keyword: #66b898;
   --tote-syntax-string: #d99375;
@@ -143,7 +143,7 @@ p {
   text-wrap: pretty;
 }
 
-/* Dark-mode optical compensation for small mono/meta text and code */
+/* Optical weight boost for small mono text on dark backgrounds */
 .dark .tote-meta-mono,
 .dark .tote-cm .cm-lineNumbers .cm-gutterElement {
   letter-spacing: 0.005em;
@@ -238,7 +238,7 @@ p {
   transition: background-color 180ms var(--tote-ease);
 }
 
-/* Split preview entrance/exit (transform + opacity only, 0 CLS on virtual list) */
+/* Split preview transition (transform and opacity only to avoid layout shift) */
 .tote-preview-enter-active {
   transition:
     opacity var(--tote-duration-base) var(--tote-ease),
@@ -257,7 +257,7 @@ p {
   transform: translateX(8px);
 }
 
-/* Top-level view switches */
+/* Top-level view transition */
 .tote-view-enter-active {
   transition: opacity var(--tote-duration-fast) var(--tote-ease);
 }
@@ -271,7 +271,7 @@ p {
   opacity: 0;
 }
 
-/* Copy -> checkmark swap */
+/* Copy checkmark swap */
 .tote-icon-swap-enter-active {
   transition:
     opacity var(--tote-duration-fast) var(--tote-ease),
@@ -290,7 +290,7 @@ p {
   transform: scale(0.92);
 }
 
-/* Inline redaction receipt banner */
+/* Inline redaction banner */
 .tote-receipt-enter-active {
   transition:
     opacity 150ms var(--tote-ease),
@@ -309,7 +309,7 @@ p {
   transform: translateY(-4px);
 }
 
-/* CodeMirror scratchpad host */
+/* CodeMirror editor host */
 .tote-cm .cm-editor {
   height: 100%;
   background-color: var(--tote-bg);

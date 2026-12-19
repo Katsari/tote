@@ -1,14 +1,11 @@
 import type { Clip } from '~/types/tote'
 import { isTauri } from '~/composables/useToteBridge'
 
-// 16x16 pine-green rounded badge PNG used as the native GTK/OS drag icon for text/link clips.
+// 16x16 PNG drag icon for text and link clips on GTK/OS drag-out.
 const TEXT_DRAG_ICON_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAKUlEQVR4nGNg+M/A8J+BgYGBgYGRgYHhP50ZDFQApgYGBgYGBgZGBkYGAJw2A/8z3b3RAAAAAElFTkSuQmCC'
 
-/**
- * Initiates a drag-out operation for a clipboard item so users can drag
- * text, links, code, or image files straight from Tote into external apps.
- */
+/** Starts a native drag-out for a clip into external apps. */
 export function handleClipDragStart(clip: Clip, event: DragEvent) {
   const dt = event.dataTransfer
   if (!dt) return
@@ -41,7 +38,7 @@ async function startNativeDrag(clip: Clip) {
     void invoke('set_drag_active', { active: false }).catch(() => {})
   }
 
-  // Safety timeout in case the OS cancels drag without firing the callback.
+  // Reset drag state if the OS cancels without firing the callback.
   const safetyTimer = setTimeout(clearDrag, 15_000)
 
   try {

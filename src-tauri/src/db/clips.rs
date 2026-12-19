@@ -24,8 +24,7 @@ const CLIP_SUMMARY_COLUMNS_PREFIXED: &str = "c.id, c.kind,
     c.source_app, c.content_hash, c.pinned, c.collection, c.mcp_shared, c.expires_at,
     c.created_at, c.updated_at";
 
-/// Slim list-row projection omitting full multi-KB `content` and `ocr_text`
-/// payloads so 2,000-row IPC responses stay tiny and instant.
+/// Row projection without `content` or `ocr_text` to keep list responses small.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipListItem {
@@ -1144,14 +1143,12 @@ mod tests {
         assert!(orphaned.is_empty());
         assert_eq!(db.clip_count().unwrap(), 2);
 
-        // Oldest three (0, 1, 2) are pruned; newest two (3, 4) remain.
         assert!(db.get_clip(&ids[0]).unwrap().is_none());
         assert!(db.get_clip(&ids[1]).unwrap().is_none());
         assert!(db.get_clip(&ids[2]).unwrap().is_none());
         assert!(db.get_clip(&ids[3]).unwrap().is_some());
         assert!(db.get_clip(&ids[4]).unwrap().is_some());
 
-        // FTS5 index stays in sync after pruning.
         assert!(
             db.search_clips_at("unprotected_clip_0", &ClipFilter::default(), 5_000)
                 .unwrap()
@@ -1181,7 +1178,6 @@ mod tests {
         shared_in.mcp_shared = true;
         let shared = db.upsert_clip_at(shared_in, 300).unwrap();
 
-        // Whitespace-only collection should NOT protect a clip.
         let mut blank_col_in = NewClip::from_text("blank collection".into(), None, 350);
         blank_col_in.collection = Some("   ".into());
         let blank_col = db.upsert_clip_at(blank_col_in, 350).unwrap();

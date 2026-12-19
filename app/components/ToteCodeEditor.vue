@@ -52,7 +52,7 @@ async function applyLanguage(lang: EditorLang) {
     })
   }
   catch {
-    // Keep editor usable without highlighting if a language chunk fails to load.
+    // Keep the editor usable without highlighting if a language chunk fails to load.
   }
 }
 

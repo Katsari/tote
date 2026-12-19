@@ -19,9 +19,8 @@ import {
 import { tags } from '@lezer/highlight'
 
 /**
- * Custom Warm Obsidian / Warm Paper highlight style driven by `--tote-syntax-*`
- * CSS variables in `app/assets/css/main.css` so theme switching stays instant
- * and preview/edit share identical colors without basicSetup's light defaults.
+ * Highlight style driven by `--tote-syntax-*` CSS variables so light/dark
+ * switching stays instant without CodeMirror basicSetup defaults.
  */
 export const toteHighlightStyle = HighlightStyle.define([
   { tag: tags.comment, color: 'var(--tote-syntax-comment)', fontStyle: 'italic' },

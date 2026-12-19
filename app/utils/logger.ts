@@ -46,10 +46,7 @@ function forwardToTauri(
   })
 }
 
-/**
- * Emits one structured client wide event for a Tote operation.
- * Never pass raw clip content, secrets, or clipboard payloads here.
- */
+/** Emits one structured client event. Never pass raw clip content or secrets. */
 export function logClientEvent(
   operation: ClipLogOperation,
   fields: Record<string, unknown>,
@@ -62,9 +59,7 @@ export function logClientEvent(
   forwardToTauri(level, operation, fields)
 }
 
-/**
- * Emits a structured client error event without throwing or logging raw user content.
- */
+/** Emits a structured client error event without raw user content. */
 export function logClientError(
   operation: string,
   error: unknown,

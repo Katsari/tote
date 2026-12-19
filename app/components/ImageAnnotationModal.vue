@@ -1182,7 +1182,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
         class="flex h-full w-full flex-col overflow-hidden bg-[var(--tote-surface)] text-[var(--tote-text)] transition-[opacity,transform] duration-150 ease-[var(--tote-ease)]"
         :class="stageReady ? 'scale-100 opacity-100' : 'scale-[0.985] opacity-0'"
       >
-        <!-- Single slim toolbar -->
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tote-border)] bg-[var(--tote-surface)] px-3 py-2">
           <div class="flex items-center gap-1.5">
             <UButton
@@ -1198,7 +1197,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
             </UButton>
           </div>
 
-          <!-- Center tool strip -->
           <div class="flex flex-wrap items-center gap-1 rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] p-1">
             <UTooltip v-for="tool in TOOLS" :key="tool.id" :text="tool.label">
               <UButton
@@ -1218,7 +1216,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
 
             <div class="mx-0.5 h-4 w-px bg-[var(--tote-border)]" />
 
-            <!-- Backdrop popover (Ambient Blur, Gradients, Solid Color, Padding, Corners, Shadow) -->
             <UPopover v-model:open="backdropPopoverOpen" :content="{ align: 'center', sideOffset: 6 }">
               <UTooltip text="Backdrop (B)">
                 <UButton
@@ -1245,7 +1242,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                     </button>
                   </div>
 
-                  <!-- Quick mode row: None / Ambient Blur / Solid -->
                   <div class="grid grid-cols-3 gap-1">
                     <UButton
                       size="xs"
@@ -1276,7 +1272,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                     </UButton>
                   </div>
 
-                  <!-- Curated soft gradients -->
                   <div class="flex flex-col gap-1.5">
                     <span class="text-[11px] text-[var(--tote-text-muted)]">Gradients</span>
                     <div class="grid grid-cols-6 gap-1.5">
@@ -1295,12 +1290,10 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                     </div>
                   </div>
 
-                  <!-- Solid color picker -->
                   <div v-if="backdrop.kind === 'solid'" class="pt-0.5">
                     <UColorPicker v-model="backdrop.solidColor" format="hex" size="xs" :throttle="30" />
                   </div>
 
-                  <!-- Padding / Corners / Shadow -->
                   <template v-if="hasBackdrop">
                     <div class="flex items-center justify-between gap-2 border-t border-[var(--tote-border)] pt-2">
                       <span class="text-[11px] text-[var(--tote-text-muted)]">Padding</span>
@@ -1357,7 +1350,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
               </template>
             </UPopover>
 
-            <!-- Tool color picker popover -->
             <UPopover :content="{ align: 'center', sideOffset: 6 }">
               <UTooltip text="Tool color">
                 <button
@@ -1391,7 +1383,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
               </template>
             </UPopover>
 
-            <!-- Text font size + style controls (when Text tool or a text label is active) -->
             <div v-if="showTextSizeControls" class="flex items-center gap-0.5">
               <UTooltip text="Smaller text">
                 <UButton
@@ -1433,7 +1424,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
               </UButton>
             </div>
 
-            <!-- Stroke size S / M / L -->
             <div v-else class="flex items-center gap-0.5">
               <UButton
                 v-for="sz in EDITOR_STROKE_SIZES"
@@ -1495,7 +1485,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
             </UTooltip>
           </div>
 
-          <!-- Right save/copy actions -->
           <div class="flex items-center gap-1.5">
             <UButton
               size="xs"
@@ -1521,7 +1510,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
           </div>
         </div>
 
-        <!-- Stage -->
         <div
           class="relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[var(--tote-bg)] p-4"
           @wheel="handleStageWheel"
@@ -1535,7 +1523,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
             class="relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-md transition-[padding] duration-150"
             :style="backdropOuterStyle"
           >
-            <!-- Ambient blur backdrop image layer -->
             <img
               v-if="backdrop.kind === 'blur'"
               :src="imageObjUrl"
@@ -1563,7 +1550,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                 @load="handleImageLoaded"
               >
 
-            <!-- Live mosaic pixelate layer -->
             <canvas
               ref="pixelateCanvasRef"
               class="pointer-events-none absolute inset-0 h-full w-full"
@@ -1597,9 +1583,7 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                 </mask>
               </defs>
 
-              <!-- Annotations -->
               <template v-for="item in visibleItems" :key="item.id">
-                <!-- Pixelate redaction box (live mosaic rendered on canvas behind; movable + 4-corner resizable) -->
                 <g
                   v-if="item.kind === 'pixelate'"
                   :class="canSelectExistingShapes() ? 'cursor-move' : ''"
@@ -1623,7 +1607,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                   </template>
                 </g>
 
-                <!-- Freehand pen / highlighter (non-movable) -->
                 <path
                   v-else-if="item.kind === 'pen' || item.kind === 'highlighter'"
                   :d="svgStrokePath(item)"
@@ -1632,13 +1615,12 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                   pointer-events="none"
                 />
 
-                <!-- Rectangle (movable + 4-corner resizable) -->
                 <g
                   v-else-if="item.kind === 'rect'"
                   :class="canSelectExistingShapes() ? 'cursor-move' : ''"
                   @pointerdown="handleShapePointerDown(item, $event)"
                 >
-                  <!-- Generous transparent stroke hit target for easy dragging -->
+                  <!-- Transparent hit target for dragging thin strokes -->
                   <rect
                     :x="item.x"
                     :y="item.y"
@@ -1666,7 +1648,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                   </template>
                 </g>
 
-                <!-- Line (movable + 2 endpoint handles) -->
                 <g
                   v-else-if="item.kind === 'line'"
                   :class="canSelectExistingShapes() ? 'cursor-move' : ''"
@@ -1696,7 +1677,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                   </template>
                 </g>
 
-                <!-- Arrow (movable + 2 endpoint handles) -->
                 <g
                   v-else-if="item.kind === 'arrow'"
                   :class="canSelectExistingShapes() ? 'cursor-move' : ''"
@@ -1727,7 +1707,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                   </template>
                 </g>
 
-                <!-- Circled step number (movable + radius resize handle) -->
                 <g
                   v-else-if="item.kind === 'step'"
                   :class="canSelectExistingShapes() ? 'cursor-move' : ''"
@@ -1779,7 +1758,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                   />
                 </g>
 
-                <!-- Placed text (movable + corner resize handle + double-click in-canvas edit) -->
                 <g
                   v-else-if="item.kind === 'text' && pendingText?.id !== item.id"
                   :class="canSelectExistingShapes() ? 'cursor-move' : ''"
@@ -1828,7 +1806,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                 </g>
               </template>
 
-              <!-- Minimalist drag-to-size preview box when placing new text -->
               <rect
                 v-if="draftTextBox && (draftTextBox.w > 4 || draftTextBox.h > 4)"
                 :x="draftTextBox.x"
@@ -1842,7 +1819,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                 stroke-dasharray="5 3"
               />
 
-              <!-- Borderless in-canvas text editor inside SVG coordinate space -->
               <foreignObject
                 v-if="pendingText"
                 :x="pendingText.x"
@@ -1873,7 +1849,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                 >
               </foreignObject>
 
-              <!-- Crop overlay -->
               <g v-if="displayCrop">
                 <rect
                   x="0"
@@ -1909,7 +1884,6 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
               Clear crop
             </UButton>
           </div>
-          <!-- Compact zoom control pill (bottom-right) -->
           <div class="absolute bottom-3 right-3 flex items-center gap-0.5 rounded-md border border-[var(--tote-border-strong)] bg-[var(--tote-surface)]/95 px-1 py-0.5 text-xs">
             <UTooltip text="Zoom out (Ctrl+-)">
               <UButton

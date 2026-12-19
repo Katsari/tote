@@ -193,7 +193,7 @@ pub fn copy_text(state: State<'_, AppState>, text: String) -> ToteResult<()> {
 
 #[tauri::command]
 pub fn delete_clip(state: State<'_, AppState>, id: String) -> ToteResult<bool> {
-    // Keep image files on disk so Undo can restore image clips cleanly.
+    // Keep image files on disk so Undo can restore deleted image clips.
     state.lock_db()?.delete_clip(&id)
 }
 

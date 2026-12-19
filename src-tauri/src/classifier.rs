@@ -196,12 +196,10 @@ fn is_otp_code(s: &str) -> bool {
         return false;
     }
 
-    // Pure 6- or 8-digit TOTP/SMS codes (e.g. 482910, 48291024).
     if matches!(s.len(), 6 | 8) && s.bytes().all(|b| b.is_ascii_digit()) {
         return true;
     }
 
-    // Grouped 3-3 or 3 3 codes (e.g. 482-910, 482 910).
     let bytes = s.as_bytes();
     if bytes.len() == 7
         && (bytes[3] == b'-' || bytes[3] == b' ')
@@ -211,7 +209,6 @@ fn is_otp_code(s: &str) -> bool {
         return true;
     }
 
-    // Prefixed Google-style verification code (e.g. G-482910).
     if bytes.len() == 8
         && bytes[0].is_ascii_alphabetic()
         && bytes[1] == b'-'
@@ -224,7 +221,6 @@ fn is_otp_code(s: &str) -> bool {
 }
 
 fn detect_code_language(s: &str) -> Option<&'static str> {
-    // 1. JSON (exact structural check)
     if ((s.starts_with('{') && s.ends_with('}')) || (s.starts_with('[') && s.ends_with(']')))
         && (s.contains(':') || s.contains('"') || s.contains('\n'))
         && serde_json::from_str::<serde_json::Value>(s).is_ok()
@@ -236,7 +232,6 @@ fn detect_code_language(s: &str) -> Option<&'static str> {
     let lines: Vec<&str> = s.lines().collect();
     let first_line = lines.first().copied().unwrap_or("").trim();
 
-    // 2. Shell
     if first_line.starts_with("#!/bin/") || first_line.starts_with("#!/usr/bin/env") {
         if first_line.contains("python") {
             return Some("PY");
@@ -244,7 +239,6 @@ fn detect_code_language(s: &str) -> Option<&'static str> {
         return Some("SH");
     }
 
-    // 3. HTML / Vue template
     if lower.starts_with("<!doctype html")
         || lower.starts_with("<html")
         || (lower.contains('<')
@@ -258,7 +252,6 @@ fn detect_code_language(s: &str) -> Option<&'static str> {
         return Some("HTML");
     }
 
-    // 4. SQL
     let upper = s.to_ascii_uppercase();
     let sql_starts = [
         "SELECT ",
@@ -278,7 +271,6 @@ fn detect_code_language(s: &str) -> Option<&'static str> {
         return Some("SQL");
     }
 
-    // 5. Rust
     let rust_signals = [
         "pub fn ",
         "fn ",
@@ -299,7 +291,6 @@ fn detect_code_language(s: &str) -> Option<&'static str> {
         return Some("RS");
     }
 
-    // 6. TypeScript / JavaScript
     let ts_signals = [
         "interface ",
         "import { ",
@@ -325,7 +316,6 @@ fn detect_code_language(s: &str) -> Option<&'static str> {
         return Some("TS");
     }
 
-    // 7. Python
     let py_signals = [
         "def ",
         "async def ",
@@ -345,7 +335,6 @@ fn detect_code_language(s: &str) -> Option<&'static str> {
         return Some("PY");
     }
 
-    // 8. CSS
     if s.contains('{') && s.contains('}') && s.contains(':') && s.contains(';') {
         let css_signals = [
             "display:",
@@ -366,7 +355,6 @@ fn detect_code_language(s: &str) -> Option<&'static str> {
         }
     }
 
-    // 9. Single/multi-line shell command
     let shell_cmds = [
         "export ",
         "curl ",
@@ -392,7 +380,7 @@ fn detect_code_language(s: &str) -> Option<&'static str> {
         return Some("SH");
     }
 
-    // 10. Markdown (only multiline to avoid flagging prose)
+    // Multiline only so single-line prose is not treated as Markdown.
     if lines.len() >= 2 {
         let has_heading = lines.iter().any(|l| {
             let t = l.trim_start();

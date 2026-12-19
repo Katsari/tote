@@ -57,10 +57,8 @@ const EVLOG_REDACT_CONFIG = resolveRedactConfig({
 })
 
 /**
- * Redacts secrets and PII deterministically in 0ms using shared rules from
- * `shared/redaction-rules.json` (kept in lockstep with `src-tauri/src/redact.rs`)
- * paired with `evlog`'s redaction pipeline for structured JSON keys and extra
- * built-in credentials.
+ * Redacts secrets and PII using `shared/redaction-rules.json` (shared with
+ * `src-tauri/src/redact.rs`) and `evlog`'s redaction pass.
  */
 export function redactSecrets(input: string): RedactionResult {
   let output = input
@@ -88,8 +86,7 @@ export function redactSecrets(input: string): RedactionResult {
     })
   }
 
-  // Also pass through evlog's redactEvent for structured JSON keys (e.g. credit cards,
-  // IBANs, or nested keys ending in secret/token/password).
+  // Run evlog redactEvent for structured JSON keys (cards, IBANs, secret/token fields).
   if (EVLOG_REDACT_CONFIG) {
     const trimmed = output.trim()
     if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
@@ -106,7 +103,7 @@ export function redactSecrets(input: string): RedactionResult {
         }
       }
       catch {
-        // Non-JSON text: fall through to string-level evlog pass below.
+        // Not JSON: fall through to string-level evlog pass.
       }
     }
 
@@ -175,10 +172,7 @@ function looksCommandLike(line: string): boolean {
   return SHELL_COMMAND_PREFIX_RE.test(trimmed) || /\s(?:--[a-z0-9-]|\||&&)/i.test(trimmed)
 }
 
-/**
- * Rejoins terminal-wrapped lines while stripping ANSI escapes and preserving
- * blank-line paragraph breaks.
- */
+/** Rejoins terminal-wrapped lines, strips ANSI escapes, and keeps blank-line breaks. */
 export function fixWrappedLines(input: string): string {
   const cleaned = stripAnsi(input).replace(/\r\n/g, '\n').trim()
   if (!cleaned) return ''
@@ -218,10 +212,8 @@ export function fixWrappedLines(input: string): string {
 }
 
 /**
- * Detects multi-line text or code clips that look like terminal-wrapped lines
- * (for example, broken paths/words or indented continuations after a long or
- * command-like line) while rejecting single-line text, JSON, YAML, and normal
- * indented code blocks.
+ * Returns true when multi-line text looks terminal-wrapped rather than
+ * normal prose, JSON, YAML, or indented code.
  */
 export function looksWrappedTerminalText(input: string): boolean {
   const cleaned = stripAnsi(input).replace(/\r\n/g, '\n').trim()
@@ -409,8 +401,7 @@ let turndownCtorPromise: Promise<TurndownCtor> | null = null
 const HTML_MARKUP_RE = /<!doctype\s+html\b|<\/?(?:a|abbr|address|article|aside|b|blockquote|body|br|caption|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|footer|h[1-6]|head|header|hr|html|i|img|ins|kbd|li|main|mark|nav|ol|p|pre|q|s|samp|section|small|span|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|u|ul|var)(?:\s[^>]*)?\/?>/i
 
 function containsHtmlMarkup(input: string): boolean {
-  // Ignore angle brackets inside fenced or inline Markdown code spans so
-  // Markdown docs mentioning HTML tags aren't flattened by Turndown.
+  // Ignore angle brackets in code spans so Markdown docs are not flattened by Turndown.
   const withoutCode = input
     .replace(/```[\s\S]*?```/g, '')
     .replace(/~~~[\s\S]*?~~~/g, '')
@@ -435,8 +426,7 @@ export async function htmlToMarkdown(input: string): Promise<string> {
     }
   }
 
-  // Plain text or already-Markdown input must not be parsed as HTML by Turndown,
-  // which would collapse newlines, escape `#`/`[...]`, and strip `<placeholder>` tokens.
+  // Avoid running Turndown on plain text or Markdown; it collapses newlines and escapes syntax.
   if (!hasHtml) {
     return trimmed
       .replace(/\r\n/g, '\n')

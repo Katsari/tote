@@ -531,7 +531,7 @@ pub fn setup_window_events(app: &AppHandle, state: Arc<WindowState>) {
             }
         }
         WindowEvent::CloseRequested { api, .. } => {
-            // Keep the webview resident for instant reveal.
+            // Keep the webview alive so reopen is fast.
             api.prevent_close();
             let _ = hide_main_window(&handle);
         }
@@ -735,22 +735,18 @@ mod tests {
 
     #[test]
     fn positions_first_clip_under_cursor_and_clamps_to_work_area() {
-        // Middle of a 1920x1080 work area at 1x scale.
         assert_eq!(
             compute_cursor_window_position(900.0, 500.0, 860, 540, 0, 28, 1920, 1052, 1.0),
             (780, 358)
         );
-        // Near top-left corner clamps to work-area origin + 8px margin.
         assert_eq!(
             compute_cursor_window_position(20.0, 30.0, 860, 540, 0, 28, 1920, 1052, 1.0),
             (8, 36)
         );
-        // Near bottom-right corner clamps inside right/bottom edges.
         assert_eq!(
             compute_cursor_window_position(1910.0, 1070.0, 860, 540, 0, 28, 1920, 1052, 1.0),
             (1052, 532)
         );
-        // HiDPI 2x scale doubles offsets and margins cleanly.
         assert_eq!(
             compute_cursor_window_position(1800.0, 1000.0, 1720, 1080, 0, 56, 3840, 2104, 2.0),
             (1560, 716)
@@ -759,27 +755,21 @@ mod tests {
 
     #[test]
     fn expands_editor_anchored_to_current_window_center() {
-        // Off-center window near the left stays anchored around its center (530, 420),
-        // clamped only by the 32px work-area margin rather than jumping to screen center.
         assert_eq!(
             compute_expanded_editor_bounds(100, 150, 860, 540, 0, 28, 1920, 1052, 1.0),
             (32, 60, 1240, 820)
         );
 
-        // Window already slightly right of center stays centered on itself (1130, 570),
-        // nudged inward just enough to keep the 32px right margin.
         assert_eq!(
             compute_expanded_editor_bounds(700, 300, 860, 540, 0, 28, 1920, 1052, 1.0),
             (510, 160, 1240, 820)
         );
 
-        // Window already larger than default target is never shrunk.
         assert_eq!(
             compute_expanded_editor_bounds(100, 60, 1400, 900, 0, 28, 1920, 1052, 1.0),
             (100, 60, 1400, 900)
         );
 
-        // HiDPI 2x scales target and margin proportionally.
         assert_eq!(
             compute_expanded_editor_bounds(800, 400, 1720, 1080, 0, 56, 3840, 2104, 2.0),
             (420, 120, 2480, 1640)

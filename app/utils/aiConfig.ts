@@ -140,10 +140,7 @@ const KNOWN_DEFAULT_BASE_URLS = new Set([
 ])
 const KNOWN_DEFAULT_MODELS = new Set(Object.values(AI_PROVIDER_DEFAULTS).map(d => d.model))
 
-/**
- * Resolves the effective base URL for a provider, automatically upgrading
- * the legacy Google OpenAI-compat URL to the native Gemini v1beta endpoint.
- */
+/** Resolves provider base URL, upgrading the legacy Google OpenAI-compat URL to v1beta. */
 export function resolveProviderBaseUrl(
   provider: Exclude<AiProvider, 'disabled'>,
   savedBaseUrl?: string | null,
@@ -156,10 +153,7 @@ export function resolveProviderBaseUrl(
   return trimmed
 }
 
-/**
- * Updates provider fields when switching providers: replaces empty values or any
- * known provider default with the new provider's default while preserving custom overrides.
- */
+/** Updates default fields when switching providers while keeping custom overrides. */
 export function resolveProviderChange(
   current: Pick<AppSettings, 'aiBaseUrl' | 'aiModel'>,
   nextProvider: AiProvider,
@@ -182,8 +176,8 @@ export function resolveProviderChange(
 }
 
 /**
- * Tiny synchronous helper kept separate from `aiActions.ts` so UI state
- * can check BYOK availability without pulling `ai` or `evlog/ai` into the eager bundle.
+ * Keeps provider BYOK availability checks out of `aiActions.ts` so `ai` and
+ * `evlog/ai` stay out of the initial bundle.
  */
 export function isAiConfigured(settings: Pick<AppSettings, 'aiProvider' | 'aiApiKey'>): boolean {
   if (settings.aiProvider === 'disabled') return false

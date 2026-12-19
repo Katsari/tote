@@ -418,7 +418,6 @@ async function runTextCleanup() {
       @toggle-mcp="void store.toggleMcpShared(clip)"
     />
 
-    <!-- Exact redaction receipt banner -->
     <Transition name="tote-receipt">
       <div
         v-if="activeReceipt"
@@ -452,16 +451,13 @@ async function runTextCleanup() {
       </div>
     </Transition>
 
-    <!-- Body -->
     <div class="tote-contain min-h-0 flex-1 overflow-y-auto">
-      <!-- Loading full clip content from slim list projection -->
       <div v-if="clip.summary && clip.kind !== 'color' && clip.kind !== 'image'" class="flex flex-col gap-2 p-3">
         <div class="h-3.5 w-3/4 rounded-xs bg-[var(--tote-surface-subtle)]" />
         <div class="h-3.5 w-full rounded-xs bg-[var(--tote-surface-subtle)]" />
         <div class="h-3.5 w-2/3 rounded-xs bg-[var(--tote-surface-subtle)]" />
       </div>
 
-      <!-- Inline edit mode -->
       <div v-else-if="store.editingClip.value" class="flex h-full flex-col gap-2 p-3">
         <div class="min-h-0 flex-1 overflow-hidden rounded-md border border-[var(--tote-border-strong)] bg-[var(--tote-bg)]">
           <Suspense>
@@ -514,7 +510,6 @@ async function runTextCleanup() {
         </div>
       </div>
 
-      <!-- Image preview -->
       <div v-else-if="clip.kind === 'image'" class="flex flex-col gap-3 p-3">
         <div class="overflow-hidden rounded-md bg-[var(--tote-surface-subtle)] p-2.5">
           <img
@@ -629,7 +624,6 @@ async function runTextCleanup() {
         </div>
       </div>
 
-      <!-- Color preview (with interactive Nuxt UI UColorPicker) -->
       <div v-else-if="clip.kind === 'color'" class="flex flex-col gap-3 p-3">
         <div class="flex items-center justify-between gap-2">
           <div class="flex min-w-0 items-center gap-2">
@@ -730,7 +724,6 @@ async function runTextCleanup() {
         </div>
       </div>
 
-      <!-- Rendered Markdown preview (lazy Nuxt UI UEditor, read-only) -->
       <div v-else-if="isMarkdownClip && markdownPreview">
         <Suspense v-if="clip.content.length <= 100_000">
           <ToteMarkdownPreview :content="clip.content" aria-label="Markdown preview" />
@@ -748,7 +741,6 @@ async function runTextCleanup() {
         ><code>{{ clip.content }}</code></pre>
       </div>
 
-      <!-- Code preview (shared read-only CodeMirror 6) -->
       <div v-else-if="clip.kind === 'code'">
         <Suspense v-if="clip.content.length <= 100_000">
           <ToteCodeEditor
@@ -770,7 +762,6 @@ async function runTextCleanup() {
         ><code>{{ clip.content }}</code></pre>
       </div>
 
-      <!-- Link preview -->
       <div v-else-if="clip.kind === 'link'" class="flex min-w-0 flex-col gap-3 p-3">
         <div class="flex min-w-0 flex-col gap-2 rounded-md bg-[var(--tote-surface-subtle)] p-3">
           <div class="flex items-center justify-between gap-2 text-[11px] text-[var(--tote-text-muted)]">
@@ -826,7 +817,6 @@ async function runTextCleanup() {
         </div>
       </div>
 
-      <!-- Plain text preview -->
       <div v-else class="flex min-w-0 flex-col gap-3 p-3">
         <p dir="auto" class="min-w-0 w-full max-w-[65ch] whitespace-pre-wrap break-words text-[13px] leading-[1.5] text-[var(--tote-text)] [overflow-wrap:anywhere]">
           {{ clip.content }}

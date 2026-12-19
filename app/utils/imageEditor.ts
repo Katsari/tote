@@ -247,9 +247,6 @@ export function normalizeRect(x1: number, y1: number, x2: number, y2: number): C
   }
 }
 
-/**
- * Snaps a line or arrow endpoint to the nearest 45-degree angle when Shift is held.
- */
 export function constrainLineToAngle(
   x1: number,
   y1: number,
@@ -268,9 +265,6 @@ export function constrainLineToAngle(
   }
 }
 
-/**
- * Snaps a dragged rectangle to a perfect square anchored at (anchorX, anchorY) when Shift is held.
- */
 export function constrainRectToSquare(
   anchorX: number,
   anchorY: number,
@@ -306,9 +300,6 @@ export function nextStepNumber(annotations: readonly AnnotationItem[]): number {
   return max + 1
 }
 
-/**
- * Converts a polygon outline from `perfect-freehand` into a smooth closed SVG path.
- */
 export function strokePointsToSvgPath(outline: number[][]): string {
   if (outline.length === 0) return ''
   if (outline.length === 1) {
@@ -372,7 +363,7 @@ export async function renderAnnotatedPng(
   const naturalH = img.naturalHeight
   const activeCrop = crop ? clampCropRect(crop, naturalW, naturalH) : null
 
-  // First composite on full-resolution offscreen canvas so pixelate & vectors align 1:1.
+  // Composite at full resolution so pixelation and vectors align 1:1.
   const fullCanvas = document.createElement('canvas')
   fullCanvas.width = naturalW
   fullCanvas.height = naturalH
@@ -383,7 +374,7 @@ export async function renderAnnotatedPng(
 
   ctx.drawImage(img, 0, 0, naturalW, naturalH)
 
-  // 1. Apply pixelate redactions first so vectors can still annotate on top if needed.
+  // Pixelate first so annotations can draw over redacted areas.
   for (const item of annotations) {
     if (item.kind !== 'pixelate') continue
     const clamped = clampCropRect(item, naturalW, naturalH)
@@ -406,7 +397,6 @@ export async function renderAnnotatedPng(
     ctx.restore()
   }
 
-  // 2. Render vector annotations.
   for (const item of annotations) {
     if (item.kind === 'pixelate') continue
     ctx.save()
@@ -507,7 +497,6 @@ export async function renderAnnotatedPng(
     ctx.restore()
   }
 
-  // 3. Apply crop if active.
   let outCanvas = fullCanvas
   if (activeCrop) {
     outCanvas = document.createElement('canvas')
@@ -530,7 +519,6 @@ export async function renderAnnotatedPng(
     )
   }
 
-  // 4. Composite optional backdrop (ambient blur, gradient, or solid color + rounded frame & shadow).
   let finalCanvas = outCanvas
   if (backdrop && backdrop.kind !== 'none') {
     const { width: bgW, height: bgH, pad } = computeBackdropCanvasSize(
@@ -560,7 +548,7 @@ export async function renderAnnotatedPng(
       bctx.fillRect(0, 0, bgW, bgH)
     }
     else if (backdrop.kind === 'blur') {
-      // Draw the screenshot scaled slightly beyond canvas edges with heavy blur so edges stay rich.
+      // Overscale slightly so blurred edges do not fade to transparent.
       const bleed = Math.max(48, Math.round(pad * 1.1))
       bctx.save()
       bctx.filter = 'blur(36px) saturate(1.25) brightness(0.92)'

@@ -308,7 +308,7 @@ const STRESS_THUMB_DATA_URI =
 
 function generateExtraMockClips(extraCount: number, now: number, startNum: number): Clip[] {
   const out: Clip[] = new Array(extraCount)
-  // Deterministic LCG so benchmarks and visual tests reproduce identically.
+  // Deterministic LCG for reproducible benchmarks.
   let seed = 0x517CC1B7
   const nextRand = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0

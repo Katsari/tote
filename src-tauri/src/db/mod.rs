@@ -148,7 +148,7 @@ impl Db {
             );",
         )?;
 
-        // Add `archived` column for existing Phase 1 databases that predate it.
+        // Migration for databases created before scratchpad archiving.
         let has_archived: bool = self
             .conn
             .prepare("PRAGMA table_info(scratchpads)")?

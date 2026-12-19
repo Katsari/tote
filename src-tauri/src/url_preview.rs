@@ -105,7 +105,7 @@ fn is_private_host(host: &str) -> bool {
         || lower.ends_with(".lan")
         || !lower.contains('.')
     {
-        // Single-label hostnames (e.g. `intranet`) or local domains are private.
+        // Treat single-label hostnames and local domains as private.
         if lower.parse::<IpAddr>().is_err() {
             return true;
         }

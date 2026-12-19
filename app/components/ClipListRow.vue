@@ -55,7 +55,6 @@ watch(imageSrc, () => {
     @contextmenu.prevent.stop="emit('contextmenu', props.clip, $event)"
     @dragstart="handleClipDragStart(props.clip, $event)"
   >
-    <!-- 1-9 instant-paste slot hint (or bundle selection toggle when active) -->
     <button
       v-if="props.bundleActive"
       type="button"
@@ -78,7 +77,6 @@ watch(imageSrc, () => {
       {{ props.index < 9 ? props.index + 1 : '' }}
     </span>
 
-    <!-- Live thumbnail / color swatch / optically matched type icon -->
     <span class="flex h-5 w-5 shrink-0 items-center justify-center" :title="clipTypeLabel(props.clip)">
       <img
         v-if="imageSrc && !imageFailed"
@@ -113,7 +111,6 @@ watch(imageSrc, () => {
       />
     </span>
 
-    <!-- Single-line preview -->
     <span
       dir="auto"
       class="min-w-0 flex-1 truncate"
@@ -122,7 +119,6 @@ watch(imageSrc, () => {
       {{ props.clip.kind === 'image' ? imageClipLabel(props.clip) : props.clip.preview }}
     </span>
 
-    <!-- Quiet right metadata: OTP countdown, image dims, collection, app, conditional pin, MCP, hover copy -->
     <span class="flex shrink-0 items-center gap-2 text-[11px] text-[var(--tote-text-muted)]">
       <span
         v-if="props.clip.expiresAt && !props.clip.pinned"

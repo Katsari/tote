@@ -26,7 +26,7 @@ function handleAnnotatedClipSaved(updated: Clip) {
   store.replaceClip(updated)
 }
 
-// Refresh relative ages and OTP countdowns every 10s while visible.
+// Refresh relative ages and OTP countdowns while visible.
 useIntervalFn(() => {
   nowMs.value = Date.now()
 }, 10_000)
@@ -388,7 +388,7 @@ function handleKeydown(event: KeyboardEvent) {
   const inInput = isTypingInInput(event.target)
   const onControl = isInteractiveControl(event.target)
 
-  // Ctrl+E toggles inline edit for text clips, or opens the image annotator for image clips.
+  // Ctrl+E edits text clips inline or opens the image annotator.
   if ((event.ctrlKey || event.metaKey) && !event.altKey && key.toLowerCase() === 'e') {
     if (store.selectedClip.value) {
       event.preventDefault()
@@ -526,7 +526,6 @@ function closeRowContextMenu() {
 
 <template>
   <section class="flex min-h-0 flex-1 flex-col">
-    <!-- Single merged search + filter bar -->
     <div class="flex h-10 shrink-0 items-center gap-1.5 border-b border-[var(--tote-border)] bg-[var(--tote-bg)] px-2.5 transition-[border-color] duration-150 focus-within:border-[var(--tote-accent)]">
       <UInput
         ref="searchInputRef"
@@ -800,7 +799,6 @@ function closeRowContextMenu() {
       </div>
     </div>
 
-    <!-- Active Context Bundle selection bar -->
     <div
       v-if="store.bundleClipIds.value.length > 0"
       class="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--tote-border)] bg-[var(--tote-surface)] px-3 py-1.5 text-xs"
@@ -836,7 +834,6 @@ function closeRowContextMenu() {
       </div>
     </div>
 
-    <!-- Split workspace: virtualized compact list + optional async preview pane -->
     <div class="flex min-h-0 flex-1 overflow-hidden">
       <div
         id="tote-clip-list"
@@ -846,7 +843,6 @@ function closeRowContextMenu() {
         class="tote-contain min-h-0 overflow-y-auto bg-[var(--tote-bg)]"
         :class="store.previewOpen.value ? 'w-full sm:w-[50%] sm:border-r sm:border-[var(--tote-border)]' : 'w-full'"
       >
-        <!-- Skeleton loading rows (borderless rounded rhythm, fixed 36px height = 0 CLS) -->
         <div v-if="store.loadingClips.value" class="flex flex-col gap-0.5 px-1.5 py-1.5">
           <div
             v-for="n in 8"
@@ -860,7 +856,6 @@ function closeRowContextMenu() {
           </div>
         </div>
 
-        <!-- Empty state -->
         <div
           v-else-if="store.clips.value.length === 0"
           class="flex h-full min-h-[220px] flex-col items-center justify-center gap-1.5 px-6 text-center"
@@ -907,7 +902,6 @@ function closeRowContextMenu() {
           </UButton>
         </div>
 
-        <!-- Images gallery grid when Images filter is active -->
         <ClipImageGrid
           v-else-if="isImageGallery"
           :clips="store.clips.value"
@@ -924,7 +918,6 @@ function closeRowContextMenu() {
           @contextmenu="openRowContextMenu"
         />
 
-        <!-- Virtualized borderless rounded rows with optional Pinned / Most recent headers -->
         <div
           v-else
           class="relative w-full"
@@ -976,7 +969,6 @@ function closeRowContextMenu() {
         </div>
       </div>
 
-      <!-- Lazy Split Preview Pane -->
       <Transition name="tote-preview">
         <div
           v-if="store.previewOpen.value"
@@ -995,7 +987,6 @@ function closeRowContextMenu() {
       </Transition>
     </div>
 
-    <!-- Simplified footer shortcuts (context-aware Edit/Annotate + clickable Help) -->
     <footer class="flex h-7 shrink-0 items-center justify-between border-t border-[var(--tote-border)] bg-[var(--tote-surface)] px-3 text-[11px] text-[var(--tote-text-muted)]">
       <div class="flex min-w-0 items-center gap-3 overflow-x-auto">
         <span class="inline-flex items-center gap-1 whitespace-nowrap">

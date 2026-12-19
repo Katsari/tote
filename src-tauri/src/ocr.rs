@@ -19,9 +19,8 @@ pub const OCR_OFFLINE_ENV: &str = "TOTE_OCR_OFFLINE";
 
 const PPOCRV5_RELEASE_BASE: &str = "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0";
 
-// Official Microsoft ONNX Runtime 1.31.0 matches ort 2.0.0-rc.15's API 31 and links against
-// glibc 2.28 with static libstdc++, avoiding the glibc 2.38 symbols in ort-sys's default
-// Ubuntu 24.04 static archive on Pop!_OS 22.04.
+// Use Microsoft ONNX Runtime 1.31.0 (glibc 2.28, static libstdc++) instead of
+// ort-sys's static archive, which requires glibc 2.38 on Pop!_OS 22.04.
 const ORT_VERSION: &str = "1.31.0";
 const ORT_RELEASE_BASE: &str = "https://github.com/microsoft/onnxruntime/releases/download/v1.31.0";
 
@@ -536,7 +535,7 @@ impl OcrEngine for TesseractEngine {
             )));
         }
         let start = Instant::now();
-        // Try English + Spanish first, fall back to English if Spanish data is absent.
+        // Try English + Spanish, then fall back to English.
         let output = match self.run_with_lang(image_path, "eng+spa") {
             Ok(out) if out.status.success() => out,
             _ => self.run_with_lang(image_path, "eng").map_err(|err| {

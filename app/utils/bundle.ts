@@ -7,10 +7,7 @@ export interface CompiledBundle {
   redactedCount: number
 }
 
-/**
- * Compiles 1-4 selected clips and an optional note into a redacted Markdown bundle
- * ready to paste into a coding agent or expose via MCP `tote_bundle`.
- */
+/** Compiles 1 to 4 selected clips and an optional note into redacted Markdown. */
 export function compileContextBundle(clips: Clip[], note?: string): CompiledBundle {
   const sections: string[] = ['# Context Bundle']
   let redactedCount = 0

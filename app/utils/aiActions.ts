@@ -104,10 +104,7 @@ function createClientRequestLogger(sink?: Record<string, unknown>): RequestLogge
   return logger as unknown as RequestLogger
 }
 
-/**
- * Lazily instantiates an official Vercel AI SDK provider model for the selected BYOK provider.
- * Each provider package is dynamically imported on demand so unused providers stay out of memory.
- */
+/** Dynamically imports and creates the selected BYOK AI SDK provider model. */
 export async function createByokModel(
   settings: Pick<AppSettings, 'aiProvider' | 'aiApiKey' | 'aiBaseUrl' | 'aiModel'>,
   fetchFn?: typeof fetch,
@@ -268,10 +265,8 @@ function formatAiError(err: unknown, providerLabel: string, timeoutMs: number): 
 }
 
 /**
- * Runs one of Tote's strictly opt-in BYOK AI actions using Vercel AI SDK `generateText`
- * and `evlog/ai` telemetry with `prompt: false`, `output: false`, and `toolInputs: false`.
- *
- * Always import this module dynamically so `ai`, `@ai-sdk/*`, and `evlog/ai` stay out of the initial bundle.
+ * Runs an opt-in BYOK AI action via `generateText` with `prompt`, `output`,
+ * and `toolInputs` logging disabled. Import dynamically to keep `ai` out of the initial bundle.
  */
 export async function runAiAction(
   action: AiActionId,
