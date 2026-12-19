@@ -18,8 +18,8 @@
 ## Watch it in action
 
 <p align="center">
-  <a href="launch-film/tote-launch-film.mp4">
-    <img src="docs/assets/tote-launch-poster.png" alt="Watch the 40-second Tote launch film" width="88%" />
+  <a href="https://pub-89c58a3ca90546a68e0c157ce953c125.r2.dev/pr-proofs/tote/tote-launch-film.mp4">
+    <img src="docs/assets/tote-launch-poster.png" alt="Watch the launch video" width="88%" />
   </a>
 </p>
 
