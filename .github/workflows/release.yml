@@ -129,6 +129,7 @@ jobs:
           cp src-tauri/target/release/tote "${STAGE}/tote"
           cp src-tauri/target/release/tote-mcp "${STAGE}/tote-mcp"
           cp scripts/install-omarchy.sh "${STAGE}/install-omarchy.sh"
+          cp LICENSE "${STAGE}/LICENSE"
           chmod +x "${STAGE}/tote" "${STAGE}/tote-mcp" "${STAGE}/install-omarchy.sh"
 
           cp src-tauri/icons/32x32.png "${STAGE}/icons/"
@@ -163,7 +164,76 @@ jobs:
           name: release-linux
           path: dist-release/linux/*
 
+  build-windows:
+    needs: [verify]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.95.0
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build tote-mcp
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --bin tote-mcp
+
+      - name: Build Tauri Windows installer (NSIS)
+        run: pnpm tauri build --bundles nsis
+
+      - name: Package Windows artifacts and checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $version = $env:GITHUB_REF_NAME.TrimStart("v")
+          } else {
+            $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          }
+
+          $stage = "dist-release/windows-stage"
+          $out = "dist-release/windows"
+          New-Item -ItemType Directory -Force -Path $stage, $out | Out-Null
+
+          Copy-Item "src-tauri/target/release/tote.exe" "$stage/tote.exe"
+          Copy-Item "src-tauri/target/release/tote-mcp.exe" "$stage/tote-mcp.exe"
+          Copy-Item "LICENSE" "$stage/LICENSE"
+
+          Compress-Archive -Path "$stage/*" -DestinationPath "$out/tote-$version-windows-x86_64.zip" -Force
+          Copy-Item "src-tauri/target/release/bundle/nsis/*-setup.exe" "$out/"
+
+          $hashes = Get-ChildItem -Path $out -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          $hashes | Set-Content -Path "$out/SHA256SUMS-windows.txt" -Encoding ascii
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist-release/windows/*
+
+  # Paused while Tote targets Linux and Windows; re-enable by removing `if: false` and
+  # adding `build-macos` back to `release.needs`.
   build-macos:
+    if: false
     needs: [verify]
     runs-on: macos-latest
     steps:
@@ -249,7 +319,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-linux, build-macos]
+    needs: [build-linux, build-windows]
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout
@@ -277,8 +347,8 @@ jobs:
         run: |
           set -euo pipefail
           cd dist-all
-          cat SHA256SUMS-linux.txt SHA256SUMS-macos.txt | sort -k2 > SHA256SUMS.txt
-          rm -f SHA256SUMS-linux.txt SHA256SUMS-macos.txt
+          cat SHA256SUMS-*.txt | sort -k2 > SHA256SUMS.txt
+          rm -f SHA256SUMS-*.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

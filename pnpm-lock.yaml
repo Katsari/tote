@@ -105,6 +105,9 @@ importers:
         specifier: ^7.2.5
         version: 7.2.5
     devDependencies:
+      '@iconify-json/coolicons':
+        specifier: ^1.2.6
+        version: 1.2.6
       '@tanstack/intent':
         specifier: latest
         version: 0.5.7
@@ -570,6 +573,9 @@ packages:
     resolution: {integrity: sha512-043dyEKD9TDSfz080YH2vobubgg+NIo/9Fw4RAl7sEMpD8Am1DNrrSTl/GpMBjyGHoD/FbJY2QLawY+HSQsEIA==}
     peerDependencies:
       vue: '>=3.3.0'
+
+  '@iconify-json/coolicons@1.2.6':
+    resolution: {integrity: sha512-BmVilyzs4COyvwVx7XG6f9zgjDVY9vdbGsWrjdEDQJnyJmRX/9arQzjiMeB7nTuExclomBIC1BEtUfoUl5aQgw==}
 
   '@iconify/collections@1.0.778':
     resolution: {integrity: sha512-vBIqXs0n8tuxb3vDc6WkMb/VjocPpCuA7ClrZxzNHzCRLHBgT20RvCDalB8uKfIDGoGUxfCeq2wlviV9/Ikbwg==}
@@ -4900,6 +4906,10 @@ snapshots:
       '@floating-ui/dom': 1.8.0
       '@floating-ui/utils': 0.2.12
       vue: 3.5.47(typescript@5.9.3)
+
+  '@iconify-json/coolicons@1.2.6':
+    dependencies:
+      '@iconify/types': 2.0.0
 
   '@iconify/collections@1.0.778':
     dependencies:

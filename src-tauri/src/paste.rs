@@ -55,10 +55,53 @@ impl SystemPasteBackend {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn encode_file_uri_list(paths: &[String]) -> String {
+    let mut out = String::new();
+    for path in paths {
+        out.push_str("file://");
+        for &byte in path.as_bytes() {
+            let keep = byte.is_ascii_alphanumeric()
+                || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~');
+            if keep {
+                out.push(byte as char);
+            } else {
+                use std::fmt::Write;
+                let _ = write!(out, "%{byte:02X}");
+            }
+        }
+        out.push_str("\r\n");
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn try_wayland_copy(bytes: Vec<u8>, mime: wl_clipboard_rs::copy::MimeType) -> Option<ToteResult<()>> {
+    use wl_clipboard_rs::copy::{Error as WlCopyError, Options, Source};
+
+    if !crate::clipboard::is_wayland_session() {
+        return None;
+    }
+
+    match Options::new().copy(Source::Bytes(bytes.into()), mime) {
+        Ok(()) => Some(Ok(())),
+        Err(WlCopyError::MissingProtocol { .. }) => None,
+        Err(err) => Some(Err(ToteError::Clipboard(err.to_string()))),
+    }
+}
+
 impl PasteBackend for SystemPasteBackend {
     fn copy_text(&self, text: &str) -> ToteResult<()> {
-        let ctx = ClipboardContext::new().map_err(|e| ToteError::Clipboard(e.to_string()))?;
         self.suppressor.suppress_for_ms(SUPPRESS_PASTE_MS);
+        #[cfg(target_os = "linux")]
+        if let Some(res) = try_wayland_copy(
+            text.as_bytes().to_vec(),
+            wl_clipboard_rs::copy::MimeType::Text,
+        ) {
+            return res;
+        }
+
+        let ctx = ClipboardContext::new().map_err(|e| ToteError::Clipboard(e.to_string()))?;
         ctx.set_text(text.to_string())
             .map_err(|e| ToteError::Clipboard(e.to_string()))?;
         Ok(())
@@ -68,10 +111,36 @@ impl PasteBackend for SystemPasteBackend {
         let path_str = image_path
             .to_str()
             .ok_or_else(|| ToteError::InvalidInput("invalid image path".to_string()))?;
+        self.suppressor.suppress_for_ms(SUPPRESS_PASTE_MS);
+
+        #[cfg(target_os = "linux")]
+        if crate::clipboard::is_wayland_session() {
+            let is_png = image_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+            let png_bytes = if is_png {
+                std::fs::read(image_path).map_err(|e| ToteError::Clipboard(e.to_string()))?
+            } else {
+                let image = RustImageData::from_path(path_str)
+                    .map_err(|e| ToteError::Clipboard(e.to_string()))?;
+                image
+                    .to_png()
+                    .map_err(|e| ToteError::Clipboard(e.to_string()))?
+                    .get_bytes()
+                    .to_vec()
+            };
+            if let Some(res) = try_wayland_copy(
+                png_bytes,
+                wl_clipboard_rs::copy::MimeType::Specific("image/png".to_string()),
+            ) {
+                return res;
+            }
+        }
+
         let image =
             RustImageData::from_path(path_str).map_err(|e| ToteError::Clipboard(e.to_string()))?;
         let ctx = ClipboardContext::new().map_err(|e| ToteError::Clipboard(e.to_string()))?;
-        self.suppressor.suppress_for_ms(SUPPRESS_PASTE_MS);
         ctx.set_image(image)
             .map_err(|e| ToteError::Clipboard(e.to_string()))?;
         Ok(())
@@ -83,8 +152,17 @@ impl PasteBackend for SystemPasteBackend {
                 "file clip has no file paths".to_string(),
             ));
         }
-        let ctx = ClipboardContext::new().map_err(|e| ToteError::Clipboard(e.to_string()))?;
         self.suppressor.suppress_for_ms(SUPPRESS_PASTE_MS);
+
+        #[cfg(target_os = "linux")]
+        if let Some(res) = try_wayland_copy(
+            encode_file_uri_list(paths).into_bytes(),
+            wl_clipboard_rs::copy::MimeType::Specific("text/uri-list".to_string()),
+        ) {
+            return res;
+        }
+
+        let ctx = ClipboardContext::new().map_err(|e| ToteError::Clipboard(e.to_string()))?;
         ctx.set_files(paths.to_vec())
             .map_err(|e| ToteError::Clipboard(e.to_string()))?;
         Ok(())
@@ -196,6 +274,10 @@ impl PasteBackend for SystemPasteBackend {
                     }
                 }
             }
+            PasteStrategy::Windows => {
+                std::thread::sleep(Duration::from_millis(FOCUS_SETTLE_MS));
+                send_windows_paste(opts.shift_paste)
+            }
             PasteStrategy::ClipboardOnly => PasteResult {
                 pasted: false,
                 copied: true,
@@ -210,7 +292,77 @@ pub enum PasteStrategy {
     X11,
     Wayland,
     MacOS,
+    Windows,
     ClipboardOnly,
+}
+
+#[cfg(target_os = "windows")]
+fn send_windows_paste(shift_paste: bool) -> PasteResult {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL,
+        VK_SHIFT,
+    };
+
+    const VK_V: u16 = 0x56;
+
+    fn key_input(vk: u16, flags: u32) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+
+    let mut inputs = Vec::with_capacity(6);
+    inputs.push(key_input(VK_CONTROL, 0));
+    if shift_paste {
+        inputs.push(key_input(VK_SHIFT, 0));
+    }
+    inputs.push(key_input(VK_V, 0));
+    inputs.push(key_input(VK_V, KEYEVENTF_KEYUP));
+    if shift_paste {
+        inputs.push(key_input(VK_SHIFT, KEYEVENTF_KEYUP));
+    }
+    inputs.push(key_input(VK_CONTROL, KEYEVENTF_KEYUP));
+
+    let sent = unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            std::mem::size_of::<INPUT>() as i32,
+        )
+    };
+
+    if sent == inputs.len() as u32 {
+        PasteResult {
+            pasted: true,
+            copied: true,
+            reason: None,
+        }
+    } else {
+        warn!(sent, expected = inputs.len(), "Win32 SendInput paste was blocked or incomplete");
+        PasteResult {
+            pasted: false,
+            copied: true,
+            reason: Some("windows-clipboard-only".to_string()),
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn send_windows_paste(_shift_paste: bool) -> PasteResult {
+    PasteResult {
+        pasted: false,
+        copied: true,
+        reason: Some("clipboard-only".to_string()),
+    }
 }
 
 pub fn current_session_type() -> String {
@@ -219,7 +371,22 @@ pub fn current_session_type() -> String {
         "macos".to_string()
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        "windows".to_string()
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if crate::clipboard::is_wayland_session() {
+            return "wayland".to_string();
+        }
+        std::env::var("XDG_SESSION_TYPE")
+            .unwrap_or_else(|_| "unknown".to_string())
+            .to_ascii_lowercase()
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         std::env::var("XDG_SESSION_TYPE")
             .unwrap_or_else(|_| "unknown".to_string())
@@ -248,6 +415,7 @@ pub fn resolve_paste_strategy(session_type: &str) -> PasteStrategy {
         "x11" => PasteStrategy::X11,
         "wayland" => PasteStrategy::Wayland,
         "macos" => PasteStrategy::MacOS,
+        "windows" => PasteStrategy::Windows,
         _ => PasteStrategy::ClipboardOnly,
     }
 }
@@ -262,6 +430,7 @@ mod tests {
         assert_eq!(resolve_paste_strategy("X11"), PasteStrategy::X11);
         assert_eq!(resolve_paste_strategy("wayland"), PasteStrategy::Wayland);
         assert_eq!(resolve_paste_strategy("macos"), PasteStrategy::MacOS);
+        assert_eq!(resolve_paste_strategy("windows"), PasteStrategy::Windows);
         assert_eq!(resolve_paste_strategy("unknown"), PasteStrategy::ClipboardOnly);
         assert!(macos_paste_script(false).contains("{command down}"));
         assert!(macos_paste_script(true).contains("{command down, shift down}"));

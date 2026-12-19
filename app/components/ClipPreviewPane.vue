@@ -379,7 +379,7 @@ async function runTextCleanup() {
     const nextBundle = `${polished.trimEnd()}\n`
     const ok = await store.replaceClipWithUndo(targetClip, nextBundle, {
       label: 'Bundle polished and copied',
-      icon: 'i-lucide-sparkles',
+      icon: 'i-coolicons-sparkles-round',
       copy: true,
     })
     if (ok) {
@@ -391,7 +391,7 @@ async function runTextCleanup() {
   if (result) {
     await store.replaceClipWithUndo(targetClip, result, {
       label: 'Cleaned up and copied',
-      icon: 'i-lucide-sparkles',
+      icon: 'i-coolicons-sparkles-round',
       copy: true,
     })
   }
@@ -454,7 +454,7 @@ async function runTextCleanup() {
             size="xs"
             color="neutral"
             variant="ghost"
-            icon="i-lucide-x"
+            icon="i-coolicons-close-round"
             aria-label="Dismiss transform notice"
             @click="store.clearTransformReceipt()"
           />
@@ -536,7 +536,7 @@ async function runTextCleanup() {
             v-else
             class="flex min-h-[120px] flex-col items-center justify-center gap-1.5 px-4 py-6 text-center text-xs text-[var(--tote-text-muted)]"
           >
-            <UIcon name="i-lucide-image-off" class="size-5" />
+            <UIcon name="i-coolicons-image-off-round" class="size-5" />
             <span class="font-medium text-[var(--tote-text)]">Image file not found on disk</span>
             <span
               v-if="clip.imagePath && !clip.imagePath.startsWith('data:')"
@@ -552,7 +552,7 @@ async function runTextCleanup() {
             size="xs"
             color="primary"
             variant="soft"
-            icon="i-lucide-pencil-ruler"
+            icon="i-coolicons-pencil-ruler-round"
             @click="annotateOpen = true"
           >
             Annotate
@@ -562,7 +562,7 @@ async function runTextCleanup() {
             size="xs"
             :color="copiedField === 'path' ? 'primary' : 'neutral'"
             :variant="copiedField === 'path' ? 'soft' : 'ghost'"
-            :icon="copiedField === 'path' ? 'i-lucide-check' : 'i-lucide-folder-open'"
+            :icon="copiedField === 'path' ? 'i-coolicons-check-round' : 'i-coolicons-folder-open-round'"
             @click="void copyText(clip.imagePath, 'path')"
           >
             {{ copiedField === 'path' ? 'Copied' : 'Copy path' }}
@@ -571,7 +571,7 @@ async function runTextCleanup() {
             size="xs"
             color="neutral"
             variant="ghost"
-            icon="i-lucide-scan-text"
+            icon="i-coolicons-scan-text-round"
             :loading="ocrRunningForClip"
             :disabled="Boolean(store.ocrRunningId.value)"
             @click="void store.runClipOcr(clip)"
@@ -586,7 +586,7 @@ async function runTextCleanup() {
               size="xs"
               color="neutral"
               variant="ghost"
-              icon="i-lucide-sparkles"
+              icon="i-coolicons-sparkles-round"
               :loading="store.aiRunning.value"
               :disabled="store.aiRunning.value || !clip.ocrText?.trim()"
               @click="void runScreenshotContext()"
@@ -614,7 +614,7 @@ async function runTextCleanup() {
               size="xs"
               :color="copiedField === 'ocr' ? 'primary' : 'neutral'"
               :variant="copiedField === 'ocr' ? 'soft' : 'ghost'"
-              :icon="copiedField === 'ocr' ? 'i-lucide-check' : 'i-lucide-copy'"
+              :icon="copiedField === 'ocr' ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
               @click="void copyText(clip.ocrText, 'ocr')"
             >
               {{ copiedField === 'ocr' ? 'Copied' : 'Copy OCR' }}
@@ -659,7 +659,7 @@ async function runTextCleanup() {
             size="sm"
             color="primary"
             variant="soft"
-            icon="i-lucide-copy"
+            icon="i-coolicons-copy-round"
             @click="void store.pasteClip(clip, { copyOnly: true })"
           >
             Copy file
@@ -668,7 +668,7 @@ async function runTextCleanup() {
             size="sm"
             :color="copiedField === 'path' ? 'primary' : 'neutral'"
             :variant="copiedField === 'path' ? 'soft' : 'ghost'"
-            :icon="copiedField === 'path' ? 'i-lucide-check' : 'i-lucide-folder-symlink'"
+            :icon="copiedField === 'path' ? 'i-coolicons-check-round' : 'i-coolicons-folder-share-corner-round'"
             @click="void copyText(clip.content, 'path')"
           >
             {{ copiedField === 'path' ? 'Copied' : 'Copy path' }}
@@ -784,7 +784,7 @@ async function runTextCleanup() {
               :class="copiedField === `color:${key}` ? 'text-[var(--tote-accent-text)]' : 'text-[var(--tote-text)]'"
               @click="void copyText(colorFormats[key], `color:${key}`)"
             >
-              <UIcon v-if="copiedField === `color:${key}`" name="i-lucide-check" class="size-3.5 shrink-0" />
+              <UIcon v-if="copiedField === `color:${key}`" name="i-coolicons-check-round" class="size-3.5 shrink-0" />
               <span class="truncate">{{ copiedField === `color:${key}` ? 'Copied' : colorFormats[key] }}</span>
             </button>
           </div>
@@ -833,7 +833,7 @@ async function runTextCleanup() {
         <div class="flex min-w-0 flex-col gap-2 rounded-md bg-[var(--tote-surface-subtle)] p-3">
           <div class="flex items-center justify-between gap-2 text-[11px] text-[var(--tote-text-muted)]">
             <span class="tote-meta-mono inline-flex min-w-0 items-center gap-1.5 font-mono">
-              <UIcon name="i-lucide-globe" class="size-3.5 shrink-0 text-[var(--tote-accent)]" />
+              <UIcon name="i-coolicons-globe-round" class="size-3.5 shrink-0 text-[var(--tote-accent)]" />
               <span class="truncate">{{ parsedLinkDomain || 'Link' }}</span>
             </span>
             <span v-if="urlPreview?.siteName && urlPreview.siteName.toLowerCase() !== parsedLinkDomain.toLowerCase()" class="shrink-0 truncate">
@@ -867,7 +867,7 @@ async function runTextCleanup() {
             size="xs"
             color="primary"
             variant="soft"
-            icon="i-lucide-external-link"
+            icon="i-coolicons-external-link-round"
             @click="openExternalLink(clip.content)"
           >
             Open link
@@ -876,7 +876,7 @@ async function runTextCleanup() {
             size="xs"
             color="neutral"
             variant="soft"
-            icon="i-lucide-link-2-off"
+            icon="i-coolicons-link-break-round"
             @click="void store.applyTransform(clip, 'strip-tracking', 'copy')"
           >
             Copy clean URL

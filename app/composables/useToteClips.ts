@@ -456,6 +456,11 @@ export function useToteClips({ bridge, toast, previewOpen, clipSortOrder, announ
         triggerClipCopied(clip.id)
         toast.add({ title: 'Copied. Press Ctrl+V to paste on Wayland.' })
       }
+      else if (res.reason === 'windows-clipboard-only') {
+        triggerClipPulse(clip.id)
+        triggerClipCopied(clip.id)
+        toast.add({ title: 'Copied. Press Ctrl+V to paste.' })
+      }
       else if (res.reason === 'macos-accessibility-required') {
         triggerClipPulse(clip.id)
         triggerClipCopied(clip.id)
@@ -646,7 +651,7 @@ export function useToteClips({ bridge, toast, previewOpen, clipSortOrder, announ
     nextContent: string,
     opts: { label: string, icon?: string, copy?: boolean, toastTitle?: string },
   ): Promise<boolean> {
-    const icon = opts.icon ?? 'i-lucide-wand-sparkles'
+    const icon = opts.icon ?? 'i-coolicons-magic-wand-round'
     const shouldCopy = opts.copy !== false
     if (nextContent === clip.content) {
       if (shouldCopy) {
@@ -737,7 +742,7 @@ export function useToteClips({ bridge, toast, previewOpen, clipSortOrder, announ
         transformReceipt.value = {
           clipId: targetId,
           label: 'Reverted previous step',
-          icon: 'i-lucide-undo-2',
+          icon: 'i-coolicons-undo-round',
           steps: stack.length,
           canUndo: true,
         }
@@ -802,7 +807,7 @@ export function useToteClips({ bridge, toast, previewOpen, clipSortOrder, announ
         if (mode === 'replace') {
           await replaceClipWithUndo(targetClip, output, {
             label: (redactedCount ?? 0) > 0 ? `${summary}, copied` : summary,
-            icon: 'i-lucide-shield-check',
+            icon: 'i-coolicons-shield-check-round',
             copy: true,
             toastTitle: (redactedCount ?? 0) > 0 ? 'Redacted and copied' : 'No secrets found',
           })
@@ -818,7 +823,7 @@ export function useToteClips({ bridge, toast, previewOpen, clipSortOrder, announ
         const label = TRANSFORM_LABELS[transformId] ?? 'Transformed and copied'
         await replaceClipWithUndo(targetClip, output, {
           label,
-          icon: 'i-lucide-wand-sparkles',
+          icon: 'i-coolicons-magic-wand-round',
           copy: true,
         })
       }

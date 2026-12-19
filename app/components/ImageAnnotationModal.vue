@@ -47,15 +47,15 @@ const bridge = useToteBridge()
 const toast = useToast()
 
 const TOOLS: Array<{ id: AnnotationTool, label: string, shortcut: string, icon: string }> = [
-  { id: 'pen', label: 'Freehand pen (P)', shortcut: 'p', icon: 'i-lucide-pencil' },
-  { id: 'highlighter', label: 'Highlighter (H)', shortcut: 'h', icon: 'i-lucide-highlighter' },
-  { id: 'arrow', label: 'Arrow (A)', shortcut: 'a', icon: 'i-lucide-move-up-right' },
-  { id: 'line', label: 'Line (L)', shortcut: 'l', icon: 'i-lucide-minus' },
-  { id: 'rect', label: 'Rectangle (R)', shortcut: 'r', icon: 'i-lucide-square' },
-  { id: 'step', label: 'Step number (N)', shortcut: 'n', icon: 'i-lucide-circle-dot' },
-  { id: 'text', label: 'Text label (T)', shortcut: 't', icon: 'i-lucide-type' },
-  { id: 'pixelate', label: 'Pixelate / redact (X)', shortcut: 'x', icon: 'i-lucide-grid-2x2' },
-  { id: 'crop', label: 'Crop (C)', shortcut: 'c', icon: 'i-lucide-crop' },
+  { id: 'pen', label: 'Freehand pen (P)', shortcut: 'p', icon: 'i-coolicons-pencil-round' },
+  { id: 'highlighter', label: 'Highlighter (H)', shortcut: 'h', icon: 'i-coolicons-highlighter-round' },
+  { id: 'arrow', label: 'Arrow (A)', shortcut: 'a', icon: 'i-coolicons-arrow-up-right-round' },
+  { id: 'line', label: 'Line (L)', shortcut: 'l', icon: 'i-coolicons-minus-round' },
+  { id: 'rect', label: 'Rectangle (R)', shortcut: 'r', icon: 'i-coolicons-square-round' },
+  { id: 'step', label: 'Step number (N)', shortcut: 'n', icon: 'i-coolicons-circle-dot-round' },
+  { id: 'text', label: 'Text label (T)', shortcut: 't', icon: 'i-coolicons-text-round' },
+  { id: 'pixelate', label: 'Pixelate / redact (X)', shortcut: 'x', icon: 'i-coolicons-grid-round' },
+  { id: 'crop', label: 'Crop (C)', shortcut: 'c', icon: 'i-coolicons-crop-round' },
 ]
 
 const TOOL_BY_KEY = new Map<string, AnnotationTool>(TOOLS.map(t => [t.shortcut, t.id]))
@@ -1222,7 +1222,7 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                   size="xs"
                   :color="hasBackdrop ? 'primary' : 'neutral'"
                   :variant="hasBackdrop ? 'soft' : 'ghost'"
-                  icon="i-lucide-frame"
+                  icon="i-coolicons-frame-round"
                   :aria-pressed="hasBackdrop"
                   aria-label="Screenshot backdrop"
                 />
@@ -1389,7 +1389,7 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                   size="xs"
                   color="neutral"
                   variant="ghost"
-                  icon="i-lucide-minus"
+                  icon="i-coolicons-minus-round"
                   :disabled="activeTextSize <= MIN_TEXT_FONT_SIZE"
                   aria-label="Decrease text size"
                   @click="setActiveTextSize(activeTextSize - 4)"
@@ -1403,7 +1403,7 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                   size="xs"
                   color="neutral"
                   variant="ghost"
-                  icon="i-lucide-plus"
+                  icon="i-coolicons-plus-round"
                   :disabled="activeTextSize >= MAX_TEXT_FONT_SIZE"
                   aria-label="Increase text size"
                   @click="setActiveTextSize(activeTextSize + 4)"
@@ -1443,7 +1443,7 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                 size="xs"
                 color="neutral"
                 variant="ghost"
-                icon="i-lucide-x"
+                icon="i-coolicons-close-round"
                 aria-label="Delete selected annotation"
                 @click="deleteSelectedItem()"
               />
@@ -1456,7 +1456,7 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                 size="xs"
                 color="neutral"
                 variant="ghost"
-                icon="i-lucide-undo-2"
+                icon="i-coolicons-undo-round"
                 :disabled="!canUndo"
                 aria-label="Undo"
                 @click="undo()"
@@ -1467,7 +1467,7 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                 size="xs"
                 color="neutral"
                 variant="ghost"
-                icon="i-lucide-redo-2"
+                icon="i-coolicons-redo-round"
                 :disabled="!canRedo"
                 aria-label="Redo"
                 @click="redo()"
@@ -1478,7 +1478,7 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                 size="xs"
                 color="neutral"
                 variant="ghost"
-                icon="i-lucide-trash-2"
+                icon="i-coolicons-trash-round"
                 aria-label="Clear annotations"
                 @click="clearAll()"
               />
@@ -1500,7 +1500,7 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
               size="xs"
               color="primary"
               variant="solid"
-              icon="i-lucide-clipboard-check"
+              icon="i-coolicons-clipboard-check-round"
               :loading="saving"
               :disabled="saving || !imageObjUrl"
               @click="void exportAndSave('copy-paste')"
@@ -1890,7 +1890,7 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                 size="xs"
                 color="neutral"
                 variant="ghost"
-                icon="i-lucide-minus"
+                icon="i-coolicons-minus-round"
                 :disabled="zoom <= MIN_ZOOM"
                 aria-label="Zoom out"
                 @click="setZoom(zoom - ZOOM_STEP)"
@@ -1910,7 +1910,7 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
                 size="xs"
                 color="neutral"
                 variant="ghost"
-                icon="i-lucide-plus"
+                icon="i-coolicons-plus-round"
                 :disabled="zoom >= MAX_ZOOM"
                 aria-label="Zoom in"
                 @click="setZoom(zoom + ZOOM_STEP)"

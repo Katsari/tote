@@ -39,10 +39,10 @@ const FILTER_LABELS: Record<ClipQuickFilter, string> = {
 }
 
 const FILTER_ICONS: Record<ClipQuickFilter, string> = {
-  all: 'i-lucide-layers',
-  pins: 'i-lucide-pin',
-  images: 'i-lucide-image',
-  code: 'i-lucide-file-code-2',
+  all: 'i-coolicons-layers-round',
+  pins: 'i-coolicons-pin-round',
+  images: 'i-coolicons-image-round',
+  code: 'i-coolicons-file-code-round',
 }
 
 const quickFilter = computed<ClipQuickFilter>({
@@ -551,7 +551,7 @@ function closeRowContextMenu() {
         aria-expanded="true"
         aria-controls="tote-clip-list"
         :aria-activedescendant="activeClipOptionId"
-        icon="i-lucide-search"
+        icon="i-coolicons-search-round"
         placeholder="Search clips, OCR text, or collections..."
         size="md"
         variant="none"
@@ -575,7 +575,7 @@ function closeRowContextMenu() {
                 size="xs"
                 color="neutral"
                 variant="link"
-                icon="i-lucide-x"
+                icon="i-coolicons-close-round"
                 aria-label="Clear search"
                 @click="store.searchQuery.value = ''"
               />
@@ -598,7 +598,7 @@ function closeRowContextMenu() {
             :color="quickFilter !== 'all' ? 'primary' : 'neutral'"
             :variant="quickFilter !== 'all' ? 'soft' : 'ghost'"
             :icon="FILTER_ICONS[quickFilter]"
-            trailing-icon="i-lucide-chevron-down"
+            trailing-icon="i-coolicons-chevron-down-round"
             aria-label="Filter by clip type"
             @click="typeMenuOpen = !typeMenuOpen"
           >
@@ -621,7 +621,7 @@ function closeRowContextMenu() {
                   <UIcon :name="FILTER_ICONS[value]" class="size-3.5 shrink-0 opacity-80" />
                   <span>{{ FILTER_LABELS[value] }}</span>
                 </span>
-                <UIcon v-if="quickFilter === value" name="i-lucide-check" class="size-3.5 shrink-0" />
+                <UIcon v-if="quickFilter === value" name="i-coolicons-check-round" class="size-3.5 shrink-0" />
               </button>
 
               <div class="mt-1 border-t border-[var(--tote-border)] pt-1">
@@ -639,7 +639,7 @@ function closeRowContextMenu() {
                   @click="selectClipSortOrder(opt.value)"
                 >
                   <span>{{ opt.label }}</span>
-                  <UIcon v-if="store.clipSortOrder.value === opt.value" name="i-lucide-check" class="size-3.5 shrink-0" />
+                  <UIcon v-if="store.clipSortOrder.value === opt.value" name="i-coolicons-check-round" class="size-3.5 shrink-0" />
                 </button>
               </div>
             </div>
@@ -658,8 +658,8 @@ function closeRowContextMenu() {
               size="sm"
               color="neutral"
               :variant="store.selectedCollection.value ? 'soft' : 'ghost'"
-              icon="i-lucide-folder"
-              trailing-icon="i-lucide-chevron-down"
+              icon="i-coolicons-folder-round"
+              trailing-icon="i-coolicons-chevron-down-round"
               @click="collectionsMenuOpen = !collectionsMenuOpen"
             >
               <span class="max-w-[150px] truncate">{{ activeCollectionLabel }}</span>
@@ -686,10 +686,10 @@ function closeRowContextMenu() {
                       @click="selectCollectionFilter(null)"
                     >
                       <span class="flex items-center gap-1.5">
-                        <UIcon name="i-lucide-folder" class="size-3.5 shrink-0 opacity-75" />
+                        <UIcon name="i-coolicons-folder-round" class="size-3.5 shrink-0 opacity-75" />
                         <span>All collections</span>
                       </span>
-                      <UIcon v-if="!store.selectedCollection.value" name="i-lucide-check" class="size-3.5 shrink-0" />
+                      <UIcon v-if="!store.selectedCollection.value" name="i-coolicons-check-round" class="size-3.5 shrink-0" />
                     </button>
 
                     <div v-if="collectionTree.length > 0" class="my-1 border-t border-[var(--tote-border)]" />
@@ -715,12 +715,12 @@ function closeRowContextMenu() {
                     >
                       <span class="flex min-w-0 items-center gap-1.5 truncate">
                         <UIcon
-                          name="i-lucide-grip-vertical"
+                          name="i-coolicons-drag-vertical-round"
                           class="size-3.5 shrink-0 text-[var(--tote-text-muted)]"
                           aria-hidden="true"
                         />
                         <UIcon
-                          :name="node.depth > 0 ? 'i-lucide-corner-down-right' : 'i-lucide-folder'"
+                          :name="node.depth > 0 ? 'i-coolicons-arrow-down-right-round' : 'i-coolicons-folder-round'"
                           class="size-3.5 shrink-0 opacity-75"
                         />
                         <span class="truncate">{{ node.name }}</span>
@@ -731,7 +731,7 @@ function closeRowContextMenu() {
                           square
                           color="neutral"
                           variant="ghost"
-                          icon="i-lucide-chevron-up"
+                          icon="i-coolicons-chevron-up-round"
                           :disabled="(collectionSiblingMeta.get(node.path)?.idx ?? 0) === 0"
                           :aria-label="`Move ${node.name} up`"
                           @click.stop="nudgeCollection(node.path, -1)"
@@ -741,7 +741,7 @@ function closeRowContextMenu() {
                           square
                           color="neutral"
                           variant="ghost"
-                          icon="i-lucide-chevron-down"
+                          icon="i-coolicons-chevron-down-round"
                           :disabled="(collectionSiblingMeta.get(node.path)?.idx ?? 0) >= (collectionSiblingMeta.get(node.path)?.count ?? 1) - 1"
                           :aria-label="`Move ${node.name} down`"
                           @click.stop="nudgeCollection(node.path, 1)"
@@ -761,14 +761,14 @@ function closeRowContextMenu() {
                     >
                       <span class="flex min-w-0 items-center gap-1.5 truncate">
                         <UIcon
-                          :name="node.depth > 0 ? 'i-lucide-corner-down-right' : 'i-lucide-folder'"
+                          :name="node.depth > 0 ? 'i-coolicons-arrow-down-right-round' : 'i-coolicons-folder-round'"
                           class="size-3.5 shrink-0 opacity-75"
                         />
                         <span class="truncate">{{ node.name }}</span>
                       </span>
                       <UIcon
                         v-if="store.selectedCollection.value === node.path"
-                        name="i-lucide-check"
+                        name="i-coolicons-check-round"
                         class="size-3.5 shrink-0"
                       />
                     </button>
@@ -808,7 +808,7 @@ function closeRowContextMenu() {
                       class="inline-flex cursor-pointer items-center gap-1 text-[var(--tote-text-muted)] transition-colors hover:text-[var(--tote-text)]"
                       @click.stop="collectionsMenuOpen = false; store.collectionManagerOpen.value = true"
                     >
-                      <UIcon name="i-lucide-sliders-horizontal" class="size-3" />
+                      <UIcon name="i-coolicons-slider-1-round" class="size-3" />
                       <span>Manage</span>
                     </button>
                     <button
@@ -817,7 +817,7 @@ function closeRowContextMenu() {
                       class="inline-flex cursor-pointer items-center gap-1 font-medium text-[var(--tote-text-muted)] transition-colors hover:text-[var(--tote-text)]"
                       @click.stop="enterCollectionReorder"
                     >
-                      <UIcon name="i-lucide-arrow-up-down" class="size-3" />
+                      <UIcon name="i-coolicons-arrow-down-up-round" class="size-3" />
                       <span>Edit order</span>
                     </button>
                   </template>
@@ -831,7 +831,7 @@ function closeRowContextMenu() {
               size="xs"
               :color="store.previewOpen.value ? 'primary' : 'neutral'"
               :variant="store.previewOpen.value ? 'soft' : 'ghost'"
-              icon="i-lucide-panel-right"
+              :icon="store.previewOpen.value ? 'i-coolicons-panel-right-duotone-round' : 'i-coolicons-panel-right-round'"
               :aria-pressed="store.previewOpen.value"
               :aria-label="store.previewOpen.value ? 'Hide preview (Ctrl+Space)' : 'Show preview (Ctrl+Space)'"
               @click="store.previewOpen.value = !store.previewOpen.value"
@@ -998,9 +998,9 @@ function closeRowContextMenu() {
       class="flex h-10 shrink-0 items-center justify-between gap-2 bg-[var(--tote-surface)] px-3.5 text-xs"
     >
       <div class="flex min-w-0 items-center gap-2 text-[var(--tote-text)]">
-        <UIcon name="i-lucide-layers" class="size-3.5 shrink-0 text-[var(--tote-accent-text)]" />
+        <UIcon name="i-coolicons-layers-round" class="size-3.5 shrink-0 text-[var(--tote-accent-text)]" />
         <span class="tote-meta-mono font-mono text-[11px] tabular-nums">
-          {{ store.bundleClipIds.value.length }}/4 in bundle
+          {{ store.bundleClipIds.value.length }} {{ store.bundleClipIds.value.length === 1 ? 'clip' : 'clips' }} in bundle
         </span>
         <span v-if="store.bundleClipIds.value.length < 2" class="text-[11px] text-[var(--tote-text-muted)]">
           Pick at least 2 clips
@@ -1063,7 +1063,7 @@ function closeRowContextMenu() {
             aria-label="Hide shortcut bar"
             @click="void store.setShowShortcutBar(false)"
           >
-            <UIcon name="i-lucide-x" class="size-3.5" />
+            <UIcon name="i-coolicons-close-round" class="size-3.5" />
           </button>
         </UTooltip>
       </div>

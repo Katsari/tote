@@ -109,7 +109,7 @@ async function copyConfigSnippet() {
           size="xs"
           color="neutral"
           variant="ghost"
-          icon="i-lucide-refresh-cw"
+          icon="i-coolicons-reload-round"
           @click="void store.refreshMcpData()"
         >
           Refresh
@@ -154,7 +154,7 @@ async function copyConfigSnippet() {
             >
               <div class="flex min-w-0 flex-1 items-center gap-2">
                 <UIcon
-                  name="i-lucide-chevron-right"
+                  name="i-coolicons-chevron-right-round"
                   class="size-3.5 shrink-0 text-[var(--tote-text-muted)] transition-transform duration-150"
                   :class="isExpanded(clip.id) ? 'rotate-90 text-[var(--tote-text)]' : ''"
                 />
@@ -182,7 +182,7 @@ async function copyConfigSnippet() {
                     size="xs"
                     color="neutral"
                     variant="ghost"
-                    icon="i-lucide-arrow-up-right"
+                    icon="i-coolicons-arrow-up-right-round"
                     aria-label="Open in Clips preview"
                     @click="void store.openClipInPreview(clip)"
                   />
@@ -192,7 +192,7 @@ async function copyConfigSnippet() {
                     size="xs"
                     color="neutral"
                     variant="ghost"
-                    icon="i-lucide-clipboard-paste"
+                    icon="i-coolicons-paste-round"
                     aria-label="Paste clip"
                     @click="void store.pasteClip(clip)"
                   />
@@ -211,7 +211,7 @@ async function copyConfigSnippet() {
                     size="xs"
                     color="neutral"
                     variant="soft"
-                    icon="i-lucide-copy"
+                    icon="i-coolicons-copy-round"
                     @click="void store.pasteClip(clip, { copyOnly: true })"
                   >
                     Copy
@@ -220,7 +220,7 @@ async function copyConfigSnippet() {
                     size="xs"
                     color="primary"
                     variant="soft"
-                    icon="i-lucide-arrow-up-right"
+                    icon="i-coolicons-arrow-up-right-round"
                     @click="void store.openClipInPreview(clip)"
                   >
                     Open in Clips
@@ -279,7 +279,7 @@ async function copyConfigSnippet() {
             >
               <div class="flex min-w-0 flex-1 items-center gap-2">
                 <UIcon
-                  name="i-lucide-chevron-right"
+                  name="i-coolicons-chevron-right-round"
                   class="size-3.5 shrink-0 text-[var(--tote-text-muted)] transition-transform duration-150"
                   :class="isExpanded(`shared:${clip.id}`) ? 'rotate-90 text-[var(--tote-text)]' : ''"
                 />
@@ -298,7 +298,7 @@ async function copyConfigSnippet() {
                     size="xs"
                     color="neutral"
                     variant="ghost"
-                    icon="i-lucide-arrow-up-right"
+                    icon="i-coolicons-arrow-up-right-round"
                     aria-label="Open in Clips preview"
                     @click="void store.openClipInPreview(clip)"
                   />
@@ -308,7 +308,7 @@ async function copyConfigSnippet() {
                     size="xs"
                     color="neutral"
                     variant="ghost"
-                    icon="i-lucide-copy"
+                    icon="i-coolicons-copy-round"
                     aria-label="Copy clip"
                     @click="void store.pasteClip(clip, { copyOnly: true })"
                   />
@@ -318,7 +318,7 @@ async function copyConfigSnippet() {
                     size="xs"
                     color="neutral"
                     variant="ghost"
-                    icon="i-lucide-x"
+                    icon="i-coolicons-close-round"
                     aria-label="Stop sharing clip"
                     @click="void store.toggleMcpShared(clip)"
                   />
@@ -337,7 +337,7 @@ async function copyConfigSnippet() {
                     size="xs"
                     color="neutral"
                     variant="soft"
-                    icon="i-lucide-copy"
+                    icon="i-coolicons-copy-round"
                     @click="void store.pasteClip(clip, { copyOnly: true })"
                   >
                     Copy
@@ -346,7 +346,7 @@ async function copyConfigSnippet() {
                     size="xs"
                     color="primary"
                     variant="soft"
-                    icon="i-lucide-arrow-up-right"
+                    icon="i-coolicons-arrow-up-right-round"
                     @click="void store.openClipInPreview(clip)"
                   >
                     Open in Clips
@@ -410,7 +410,7 @@ async function copyConfigSnippet() {
             size="xs"
             color="neutral"
             variant="ghost"
-            :icon="copiedConfig ? 'i-lucide-check' : 'i-lucide-copy'"
+            :icon="copiedConfig ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
             @click="void copyConfigSnippet()"
           >
             {{ copiedConfig ? 'Copied' : 'Copy config' }}

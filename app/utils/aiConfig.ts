@@ -22,31 +22,31 @@ export const AI_CLIP_TRANSFORMS: readonly AiClipTransformDefinition[] = [
     id: 'cleanup-text',
     label: 'Clean up text',
     description: 'Fix formatting, wraps, and typos',
-    icon: 'i-lucide-sparkles',
+    icon: 'i-coolicons-sparkles-round',
   },
   {
     id: 'summarize-clip',
     label: 'Summarize & explain plainly',
     description: 'Plain summary with clean formatting',
-    icon: 'i-lucide-list',
+    icon: 'i-coolicons-list-unordered-round',
   },
   {
     id: 'format-agent-prompt',
     label: 'Format as AI prompt',
     description: 'Turn notes into a clear prompt',
-    icon: 'i-lucide-bot',
+    icon: 'i-coolicons-agent-round',
   },
   {
     id: 'explain-error',
     label: 'Explain error or log',
     description: 'Plain explanation and likely fixes',
-    icon: 'i-lucide-bug',
+    icon: 'i-coolicons-bug-round',
   },
   {
     id: 'translate-clip',
     label: 'Translate (EN / ES)',
     description: 'Translate between English and Spanish',
-    icon: 'i-lucide-languages',
+    icon: 'i-coolicons-translate-round',
   },
 ] as const
 

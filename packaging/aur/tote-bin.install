@@ -1,0 +1,15 @@
+post_install() {
+  cat <<'EOF'
+==> Tote installed!
+==> On Omarchy / Hyprland (Lua), add to your ~/.config/hypr/ files:
+    bindings.lua:  o.bind("SUPER + ALT + V", "Tote", "tote --toggle")
+    autostart.lua: o.launch_on_start("tote --hidden")
+    hyprland.lua:  o.window("tote", { float = true, center = true, size = { 860, 540 } })
+==> Then reload Hyprland: hyprctl reload
+==> For Wayland auto-paste, install optional dependency: sudo pacman -S wtype
+EOF
+}
+
+post_upgrade() {
+  echo "==> Tote upgraded. Restart it with: pkill -x tote; tote --hidden &"
+}

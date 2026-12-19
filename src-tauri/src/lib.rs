@@ -36,7 +36,31 @@ use crate::window::{
 pub fn run() {
     log_fmt::init_logging();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    #[cfg(target_os = "windows")]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        if let Some(state) = app.try_state::<AppState>() {
+            let args: Vec<&str> = argv.iter().skip(1).map(String::as_str).collect();
+            match ipc::IpcCommand::from_cli_args(args.iter().copied()) {
+                Some(ipc::IpcCommand::Toggle) => {
+                    let _ = crate::window::toggle_main_window(app, &state.window_state);
+                }
+                Some(ipc::IpcCommand::Hide) => {
+                    let _ = crate::window::hide_main_window(app);
+                }
+                Some(ipc::IpcCommand::Show) => {
+                    let _ = show_main_window(app, &state.window_state);
+                }
+                None if ipc::is_hidden_launch_from_args(args.iter().copied()) => {}
+                None => {
+                    let _ = show_main_window(app, &state.window_state);
+                }
+            }
+        }
+    }));
+
+    builder
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec![ipc::HIDDEN_LAUNCH_FLAG]),

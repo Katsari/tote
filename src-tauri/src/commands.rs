@@ -1,13 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use clipboard_rs::WatcherShutdown;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::classifier::{ClipKind, hash_bytes};
-use crate::clipboard::{ClipboardSuppressor, remove_orphaned_images};
+use crate::clipboard::{ClipboardSuppressor, ClipboardWatcherHandle, remove_orphaned_images};
 use crate::config::{
     DEFAULT_AI_EFFORT_COMPLEX, DEFAULT_AI_EFFORT_QUICK, DEFAULT_HISTORY_LIMIT, DEFAULT_SHORTCUT,
     setting_keys,
@@ -32,7 +31,7 @@ pub struct AppState {
     pub paste_backend: Arc<dyn PasteBackend>,
     pub images_dir: PathBuf,
     pub watcher_active: bool,
-    pub _watcher_shutdown: Mutex<Option<WatcherShutdown>>,
+    pub _watcher_shutdown: Mutex<Option<ClipboardWatcherHandle>>,
 }
 
 impl AppState {

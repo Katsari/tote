@@ -65,10 +65,6 @@ export function useToteScratchpad({ bridge, toast, getClipById, activeTab, onBun
       removeBundleClip(clip.id)
       return
     }
-    if (bundleClipIds.value.length >= 4) {
-      toast.add({ title: 'Bundle full', description: 'You can add up to 4 clips to a bundle.' })
-      return
-    }
     bundleClipIds.value = [...bundleClipIds.value, clip.id]
   }
 
@@ -106,8 +102,8 @@ export function useToteScratchpad({ bridge, toast, getClipById, activeTab, onBun
       }
       if (selected.length < 2) {
         toast.add({
-          title: 'Pick 2 to 4 clips',
-          description: 'Press Ctrl+B on a clip or click its bundle icon.',
+          title: 'Pick at least 2 clips',
+          description: 'Press Ctrl+B on clips or click their bundle icon.',
         })
         return null
       }

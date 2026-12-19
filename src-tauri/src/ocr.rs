@@ -72,6 +72,19 @@ pub fn default_ocr_model_dir() -> PathBuf {
             return PathBuf::from(override_dir);
         }
     }
+    #[cfg(target_os = "windows")]
+    {
+        for var in ["LOCALAPPDATA", "APPDATA"] {
+            if let Ok(base) = std::env::var(var) {
+                if !base.trim().is_empty() {
+                    return PathBuf::from(base)
+                        .join("tote")
+                        .join("models")
+                        .join("pp-ocrv5");
+                }
+            }
+        }
+    }
     if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
         if !xdg.trim().is_empty() {
             return PathBuf::from(xdg)
@@ -187,6 +200,8 @@ fn download_file(url: &str, dest: &Path, label: &str) -> ToteResult<u64> {
 
     match write_res {
         Ok((bytes, sha256)) => {
+            #[cfg(target_os = "windows")]
+            let _ = std::fs::remove_file(dest);
             std::fs::rename(&tmp_path, dest)?;
             info!(
                 file = label,
@@ -202,6 +217,61 @@ fn download_file(url: &str, dest: &Path, label: &str) -> ToteResult<u64> {
             Err(err)
         }
     }
+}
+
+fn extract_ort_library(
+    archive_path: &Path,
+    archive_name: &str,
+    member_suffix: &str,
+    dest_tmp: &Path,
+) -> ToteResult<u64> {
+    #[cfg(target_os = "windows")]
+    if archive_name.ends_with(".zip") {
+        let file = std::fs::File::open(archive_path)?;
+        let mut archive = zip::ZipArchive::new(file)
+            .map_err(|err| ToteError::InvalidInput(format!("failed to open {archive_name}: {err}")))?;
+        for idx in 0..archive.len() {
+            let mut entry = archive
+                .by_index(idx)
+                .map_err(|err| ToteError::InvalidInput(format!("failed to read {archive_name}: {err}")))?;
+            let normalized = entry.name().replace('\\', "/");
+            if !entry.is_dir() && normalized.ends_with(member_suffix) {
+                let mut out = std::fs::File::create(dest_tmp)?;
+                let bytes = std::io::copy(&mut entry, &mut out)?;
+                out.flush()?;
+                return Ok(bytes);
+            }
+        }
+        return Err(ToteError::InvalidInput(format!(
+            "{member_suffix} not found inside {archive_name}"
+        )));
+    }
+
+    let file = std::fs::File::open(archive_path)?;
+    let mut archive = Archive::new(GzDecoder::new(file));
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        let path = entry.path()?;
+        if entry.header().entry_type().is_file()
+            && path.to_string_lossy().ends_with(member_suffix)
+        {
+            let mut out = std::fs::File::create(dest_tmp)?;
+            let bytes = std::io::copy(&mut entry, &mut out)?;
+            out.flush()?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(
+                    dest_tmp,
+                    std::fs::Permissions::from_mode(0o755),
+                );
+            }
+            return Ok(bytes);
+        }
+    }
+    Err(ToteError::InvalidInput(format!(
+        "{member_suffix} not found inside {archive_name}"
+    )))
 }
 
 pub struct PpOcrV5Engine {
@@ -247,6 +317,8 @@ impl PpOcrV5Engine {
     fn ort_dylib_path(&self) -> PathBuf {
         let filename = if cfg!(target_os = "macos") {
             format!("libonnxruntime-{ORT_VERSION}.dylib")
+        } else if cfg!(target_os = "windows") {
+            format!("onnxruntime-{ORT_VERSION}.dll")
         } else {
             format!("libonnxruntime-{ORT_VERSION}.so")
         };
@@ -298,6 +370,14 @@ impl PpOcrV5Engine {
                 format!("onnxruntime-osx-x86_64-{ORT_VERSION}.tgz"),
                 format!("lib/libonnxruntime.{ORT_VERSION}.dylib"),
             ),
+            ("windows", "x86_64") => (
+                format!("onnxruntime-win-x64-{ORT_VERSION}.zip"),
+                "lib/onnxruntime.dll".to_string(),
+            ),
+            ("windows", "aarch64") => (
+                format!("onnxruntime-win-arm64-{ORT_VERSION}.zip"),
+                "lib/onnxruntime.dll".to_string(),
+            ),
             (os, arch) => {
                 return Err(ToteError::InvalidInput(format!(
                     "unsupported platform {os}/{arch} for automatic ONNX Runtime download; set ORT_DYLIB_PATH"
@@ -311,37 +391,13 @@ impl PpOcrV5Engine {
         download_file(&url, &archive_path, &archive_name)?;
 
         let tmp_lib = dest.with_extension("lib.part");
-        let extract_res = (|| -> ToteResult<u64> {
-            let file = std::fs::File::open(&archive_path)?;
-            let mut archive = Archive::new(GzDecoder::new(file));
-            for entry in archive.entries()? {
-                let mut entry = entry?;
-                let path = entry.path()?;
-                if entry.header().entry_type().is_file()
-                    && path.to_string_lossy().ends_with(&member_suffix)
-                {
-                    let mut out = std::fs::File::create(&tmp_lib)?;
-                    let bytes = std::io::copy(&mut entry, &mut out)?;
-                    out.flush()?;
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        let _ = std::fs::set_permissions(
-                            &tmp_lib,
-                            std::fs::Permissions::from_mode(0o755),
-                        );
-                    }
-                    return Ok(bytes);
-                }
-            }
-            Err(ToteError::InvalidInput(format!(
-                "{member_suffix} not found inside {archive_name}"
-            )))
-        })();
+        let extract_res = extract_ort_library(&archive_path, &archive_name, &member_suffix, &tmp_lib);
 
         let _ = std::fs::remove_file(&archive_path);
         match extract_res {
             Ok(bytes) => {
+                #[cfg(target_os = "windows")]
+                let _ = std::fs::remove_file(&dest);
                 std::fs::rename(&tmp_lib, &dest)?;
                 info!(
                     version = ORT_VERSION,

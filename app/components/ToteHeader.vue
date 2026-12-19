@@ -4,11 +4,29 @@ import type { ToteTab } from '~/types/tote'
 
 const store = useToteStore()
 
-const navItems: TabsItem[] = [
-  { label: 'Clips', value: 'clips', icon: 'i-lucide-clipboard-list' },
-  { label: 'Scratchpad', value: 'scratchpad', icon: 'i-lucide-notebook-pen' },
-  { label: 'MCP', value: 'mcp', icon: 'i-lucide-plug' },
-]
+const navItems = computed<TabsItem[]>(() => [
+  {
+    label: 'Clips',
+    value: 'clips',
+    icon: activeTab.value === 'clips'
+      ? 'i-coolicons-clipboard-list-duotone-round'
+      : 'i-coolicons-clipboard-list-round',
+  },
+  {
+    label: 'Scratchpad',
+    value: 'scratchpad',
+    icon: activeTab.value === 'scratchpad'
+      ? 'i-coolicons-note-edit-duotone-round'
+      : 'i-coolicons-note-edit-round',
+  },
+  {
+    label: 'MCP',
+    value: 'mcp',
+    icon: activeTab.value === 'mcp'
+      ? 'i-coolicons-plug-connected-duotone-round'
+      : 'i-coolicons-plug-connected-round',
+  },
+])
 
 const activeTab = computed<ToteTab>({
   get: () => store.activeTab.value,
@@ -22,7 +40,8 @@ const transformDisabled = computed(() => !store.selectedClip.value || store.sele
 const navTabsUi = {
   list: 'bg-[var(--tote-surface-subtle)] p-0.5 rounded-md',
   indicator: 'bg-[var(--tote-surface-selected)] shadow-none rounded-sm',
-  trigger: 'px-2.5 text-[13px] text-[var(--tote-text-muted)] data-[state=active]:text-[var(--tote-text)] hover:text-[var(--tote-text)] data-[state=inactive]:hover:bg-[var(--tote-surface-hover)] rounded-sm',
+  trigger: 'group px-2.5 text-[13px] text-[var(--tote-text-muted)] data-[state=active]:text-[var(--tote-text)] hover:text-[var(--tote-text)] data-[state=inactive]:hover:bg-[var(--tote-surface-hover)] rounded-sm',
+  leadingIcon: 'group-data-[state=active]:text-[var(--tote-accent-text)] transition-colors duration-150',
 }
 </script>
 
@@ -73,7 +92,8 @@ const navTabsUi = {
             size="sm"
             color="neutral"
             variant="ghost"
-            icon="i-lucide-wand-sparkles"
+            :icon="transformDisabled ? 'i-coolicons-magic-wand-round' : 'i-coolicons-magic-wand-duotone-round'"
+            :ui="{ leadingIcon: transformDisabled ? '' : 'text-[var(--tote-accent-text)]' }"
             :disabled="transformDisabled"
             aria-label="Open transforms (Ctrl+K)"
             @click="store.paletteOpen.value = true"
@@ -86,9 +106,9 @@ const navTabsUi = {
       <UTooltip :text="store.docked.value ? 'Switch to auto-hide when you click away (Ctrl+D)' : 'Keep window open when you click away (Ctrl+D)'">
         <UButton
           size="sm"
-          color="neutral"
+          :color="store.docked.value ? 'primary' : 'neutral'"
           :variant="store.docked.value ? 'soft' : 'ghost'"
-          :icon="store.docked.value ? 'i-lucide-pin' : 'i-lucide-pin-off'"
+          :icon="store.docked.value ? 'i-coolicons-window-lock-corner-duotone-round' : 'i-coolicons-window-round'"
           :aria-pressed="store.docked.value"
           :aria-label="store.docked.value ? 'Switch to auto-hide when you click away (Ctrl+D)' : 'Keep window open when you click away (Ctrl+D)'"
           @click="store.toggleDocked()"
@@ -97,12 +117,23 @@ const navTabsUi = {
         </UButton>
       </UTooltip>
 
+      <UTooltip text="Toggle color theme (Ctrl+Shift+T)">
+        <UColorModeButton
+          size="sm"
+          color="neutral"
+          variant="ghost"
+          :ui="{ leadingIcon: 'size-[18px]' }"
+          aria-label="Toggle color theme (Ctrl+Shift+T)"
+        />
+      </UTooltip>
+
       <UTooltip text="Help and shortcuts (? or Ctrl+/)">
         <UButton
           size="sm"
           color="neutral"
           variant="ghost"
-          icon="i-lucide-circle-help"
+          icon="i-coolicons-circle-help-round"
+          :ui="{ leadingIcon: 'size-[18px]' }"
           aria-label="Help and shortcuts"
           @click="store.helpOpen.value = true"
         />
@@ -113,18 +144,10 @@ const navTabsUi = {
           size="sm"
           color="neutral"
           variant="ghost"
-          icon="i-lucide-settings"
+          icon="i-coolicons-settings-round"
+          :ui="{ leadingIcon: 'size-[18px]' }"
           aria-label="Open settings (Ctrl+,)"
           @click="store.settingsOpen.value = true"
-        />
-      </UTooltip>
-
-      <UTooltip text="Toggle color theme (Ctrl+Shift+T)">
-        <UColorModeButton
-          size="sm"
-          color="neutral"
-          variant="ghost"
-          aria-label="Toggle color theme (Ctrl+Shift+T)"
         />
       </UTooltip>
     </div>

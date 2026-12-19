@@ -3,8 +3,11 @@ import type { Clip } from '~/types/tote'
 import {
   activeModifiersFromKeyboardEvent,
   clipTypeIcon,
+  formatShortcutKeyCap,
+  formatShortcutLabel,
   formatUserError,
   imageClipLabel,
+  isSuperKeyEvent,
   shortcutFromKeyboardEvent,
   splitShortcutKeys,
 } from '~/utils/format'
@@ -121,15 +124,15 @@ describe('clipTypeIcon', () => {
   }
 
   it('maps clip kinds and code languages to bundled Lucide icons', () => {
-    expect(clipTypeIcon({ ...base, kind: 'image' })).toBe('i-lucide-image')
-    expect(clipTypeIcon({ ...base, kind: 'link' })).toBe('i-lucide-link-2')
-    expect(clipTypeIcon({ ...base, kind: 'code', language: 'SH' })).toBe('i-lucide-terminal')
-    expect(clipTypeIcon({ ...base, kind: 'code', language: 'JSON' })).toBe('i-lucide-braces')
-    expect(clipTypeIcon({ ...base, kind: 'code', language: 'SQL' })).toBe('i-lucide-database')
-    expect(clipTypeIcon({ ...base, kind: 'code', language: 'TS' })).toBe('i-lucide-file-code-2')
-    expect(clipTypeIcon({ ...base, kind: 'code', language: 'MD' })).toBe('i-lucide-file-text')
-    expect(clipTypeIcon({ ...base, expiresAt: 12345 })).toBe('i-lucide-key-round')
-    expect(clipTypeIcon({ ...base, expiresAt: 12345, pinned: true })).toBe('i-lucide-file-text')
+    expect(clipTypeIcon({ ...base, kind: 'image' })).toBe('i-coolicons-image-round')
+    expect(clipTypeIcon({ ...base, kind: 'link' })).toBe('i-coolicons-link-round')
+    expect(clipTypeIcon({ ...base, kind: 'code', language: 'SH' })).toBe('i-coolicons-terminal-round')
+    expect(clipTypeIcon({ ...base, kind: 'code', language: 'JSON' })).toBe('i-coolicons-braces-round')
+    expect(clipTypeIcon({ ...base, kind: 'code', language: 'SQL' })).toBe('i-coolicons-database-round')
+    expect(clipTypeIcon({ ...base, kind: 'code', language: 'TS' })).toBe('i-coolicons-file-code-round')
+    expect(clipTypeIcon({ ...base, kind: 'code', language: 'MD' })).toBe('i-coolicons-file-text-round')
+    expect(clipTypeIcon({ ...base, expiresAt: 12345 })).toBe('i-coolicons-key-round')
+    expect(clipTypeIcon({ ...base, expiresAt: 12345, pinned: true })).toBe('i-coolicons-file-text-round')
   })
 })
 
@@ -190,5 +193,31 @@ describe('shortcutFromKeyboardEvent', () => {
       shiftKey: true,
       metaKey: false,
     })).toEqual(['Ctrl', 'Shift'])
+
+    expect(shortcutFromKeyboardEvent({
+      code: 'KeyX',
+      key: 'x',
+      ctrlKey: false,
+      altKey: true,
+      shiftKey: false,
+      metaKey: false,
+      getModifierState: mod => mod === 'OS',
+    })).toBe('Alt+Super+X')
+
+    expect(shortcutFromKeyboardEvent({
+      code: 'KeyV',
+      key: 'v',
+      ctrlKey: false,
+      altKey: true,
+      shiftKey: false,
+      metaKey: false,
+    }, { forceSuper: true })).toBe('Alt+Super+V')
+
+    expect(isSuperKeyEvent({ code: 'OSLeft', key: 'OS' })).toBe(true)
+    expect(isSuperKeyEvent({ code: 'MetaLeft', key: 'Meta' })).toBe(true)
+    expect(formatShortcutKeyCap('Super', 'windows')).toBe('Win')
+    expect(formatShortcutKeyCap('Super', 'x11')).toBe('Super')
+    expect(formatShortcutLabel('Super+Alt+V', 'windows')).toBe('Win+Alt+V')
+    expect(formatShortcutLabel('Super+Alt+V', 'wayland')).toBe('Super+Alt+V')
   })
 })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { splitShortcutKeys } from '~/utils/format'
+import { formatShortcutKeyCap, splitShortcutKeys } from '~/utils/format'
 
 const store = useToteStore()
 
@@ -19,10 +19,14 @@ interface ShortcutItem {
   range?: boolean
 }
 
+const displayServer = computed(() => store.health.value?.displayServer ?? null)
+
 const shortcuts = computed<ShortcutItem[]>(() => [
   {
     label: 'Open Tote',
-    keys: splitShortcutKeys(store.health.value?.globalShortcut || store.appSettings.value.globalShortcut),
+    keys: splitShortcutKeys(store.health.value?.globalShortcut || store.appSettings.value.globalShortcut)
+      .map(key => formatShortcutKeyCap(key, displayServer.value)),
+    note: displayServer.value === 'wayland' ? 'set in desktop config' : undefined,
   },
   { label: 'Paste selected', keys: ['Enter'] },
   { label: 'Copy selected', keys: ['Ctrl', 'Enter'] },
@@ -33,7 +37,7 @@ const shortcuts = computed<ShortcutItem[]>(() => [
   { label: 'Transform menu', keys: ['Ctrl', 'K'] },
   { label: 'Redact and copy', keys: ['Ctrl', 'R'] },
   { label: 'Pin clip', keys: ['Ctrl', 'P'] },
-  { label: 'Context bundle', keys: ['Ctrl', 'B'], note: 'on 2 to 4 clips' },
+  { label: 'Context bundle', keys: ['Ctrl', 'B'], note: 'on 2+ clips' },
   { label: 'Delete and undo', keys: ['Del'], altKeys: ['Ctrl', 'Backspace'] },
   { label: 'Keep window open', keys: ['Ctrl', 'D'] },
   { label: 'Settings', keys: ['Ctrl', ','] },
@@ -64,7 +68,7 @@ const shortcuts = computed<ShortcutItem[]>(() => [
               size="xs"
               color="neutral"
               variant="ghost"
-              icon="i-lucide-x"
+              icon="i-coolicons-close-round"
               aria-label="Close help"
               @click="open = false"
             />
@@ -120,7 +124,7 @@ const shortcuts = computed<ShortcutItem[]>(() => [
               </li>
               <li class="text-pretty">
                 <strong class="font-medium text-[var(--tote-text)]">Send context to an agent:</strong>
-                Mark 2 to 4 clips with <UKbd value="Ctrl" size="sm" /> <UKbd value="B" size="sm" /> and click Create bundle to build one redacted Markdown bundle, then paste it or tell your agent "read my Tote bundle".
+                Mark 2 or more clips with <UKbd value="Ctrl" size="sm" /> <UKbd value="B" size="sm" /> and click Create bundle to build one redacted Markdown bundle, then paste it or tell your agent "read my Tote bundle".
               </li>
               <li class="text-pretty">
                 <strong class="font-medium text-[var(--tote-text)]">Two-way MCP:</strong>

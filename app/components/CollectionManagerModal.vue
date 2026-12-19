@@ -280,7 +280,7 @@ async function handlePointerUp(event: PointerEvent) {
             square
             color="neutral"
             variant="ghost"
-            icon="i-lucide-x"
+            icon="i-coolicons-close-round"
             aria-label="Close collection manager"
             @click="open = false"
           />
@@ -326,12 +326,12 @@ async function handlePointerUp(event: PointerEvent) {
                 >
                   <div class="flex min-w-0 flex-1 items-center gap-1.5" :class="draggingPath === node.path ? 'cursor-grabbing' : 'cursor-grab'">
                     <UIcon
-                      name="i-lucide-grip-vertical"
+                      name="i-coolicons-drag-vertical-round"
                       class="size-3.5 shrink-0 text-[var(--tote-text-muted)]"
                       aria-hidden="true"
                     />
                     <UIcon
-                      :name="node.depth > 0 ? 'i-lucide-corner-down-right' : 'i-lucide-folder'"
+                      :name="node.depth > 0 ? 'i-coolicons-arrow-down-right-round' : 'i-coolicons-folder-round'"
                       class="size-3.5 shrink-0 text-[var(--tote-text-muted)]"
                     />
                     <span class="truncate font-medium text-[var(--tote-text)]">{{ node.name }}</span>
@@ -350,7 +350,7 @@ async function handlePointerUp(event: PointerEvent) {
                         square
                         color="neutral"
                         variant="ghost"
-                        icon="i-lucide-chevron-up"
+                        icon="i-coolicons-chevron-up-round"
                         :disabled="(siblingMeta.get(node.path)?.idx ?? 0) === 0"
                         :aria-label="`Move ${node.name} up`"
                         @click="nudge(node.path, -1)"
@@ -362,7 +362,7 @@ async function handlePointerUp(event: PointerEvent) {
                         square
                         color="neutral"
                         variant="ghost"
-                        icon="i-lucide-chevron-down"
+                        icon="i-coolicons-chevron-down-round"
                         :disabled="(siblingMeta.get(node.path)?.idx ?? 0) >= (siblingMeta.get(node.path)?.count ?? 1) - 1"
                         :aria-label="`Move ${node.name} down`"
                         @click="nudge(node.path, 1)"
@@ -374,7 +374,7 @@ async function handlePointerUp(event: PointerEvent) {
                         square
                         color="neutral"
                         variant="ghost"
-                        icon="i-lucide-pencil"
+                        icon="i-coolicons-pencil-round"
                         :aria-label="`Rename ${node.name}`"
                         @click="startRename(node.path, node.name)"
                       />
@@ -385,7 +385,7 @@ async function handlePointerUp(event: PointerEvent) {
                         square
                         color="neutral"
                         variant="ghost"
-                        icon="i-lucide-git-merge"
+                        icon="i-coolicons-git-merge-round"
                         :aria-label="`Merge ${node.name}`"
                         @click="startMerge(node.path)"
                       />
@@ -396,7 +396,7 @@ async function handlePointerUp(event: PointerEvent) {
                         square
                         color="error"
                         variant="ghost"
-                        icon="i-lucide-trash-2"
+                        icon="i-coolicons-trash-round"
                         :aria-label="`Delete ${node.name}`"
                         @click="startDelete(node.path)"
                       />

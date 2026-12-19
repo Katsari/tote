@@ -170,7 +170,7 @@ watch(() => props.selectedIndex, (idx) => {
             class="flex h-full w-full items-center justify-center text-[var(--tote-text-muted)]"
             title="Image file not found on disk"
           >
-            <UIcon name="i-lucide-image-off" class="size-5 opacity-70" />
+            <UIcon name="i-coolicons-image-off-round" class="size-5 opacity-70" />
           </div>
 
           <button
@@ -202,7 +202,7 @@ watch(() => props.selectedIndex, (idx) => {
             class="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-xs border border-[var(--tote-border)] bg-[var(--tote-surface)]/90 text-[var(--tote-accent-text)]"
             title="Pinned"
           >
-            <UIcon name="i-lucide-pin" class="size-3" />
+            <UIcon name="i-coolicons-pin-round" class="size-3" />
           </span>
         </div>
 

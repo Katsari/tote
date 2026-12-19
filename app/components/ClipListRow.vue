@@ -77,36 +77,36 @@ watch(imageSrc, () => {
       {{ props.index < 9 ? props.index + 1 : '' }}
     </span>
 
-    <span class="flex h-5 w-5 shrink-0 items-center justify-center" :title="clipTypeLabel(props.clip)">
+    <span class="flex size-[24px] shrink-0 items-center justify-center" :title="clipTypeLabel(props.clip)">
       <img
         v-if="imageSrc && !imageFailed"
         :src="imageSrc"
         alt=""
-        width="20"
-        height="20"
+        width="24"
+        height="24"
         loading="lazy"
         decoding="async"
         draggable="false"
-        class="h-5 w-5 rounded-sm object-cover ring-1 ring-[var(--tote-border-strong)]"
+        class="size-[24px] rounded-sm object-cover ring-1 ring-[var(--tote-border-strong)]"
         @error="imageFailed = true"
       >
       <span
         v-else-if="props.clip.kind === 'image'"
-        class="flex h-5 w-5 items-center justify-center rounded-sm bg-[var(--tote-surface-subtle)] text-[var(--tote-text-muted)]"
+        class="flex size-[24px] items-center justify-center rounded-sm bg-[var(--tote-surface-subtle)] text-[var(--tote-text-muted)]"
         title="Image file not found on disk"
         aria-label="Image file not found on disk"
       >
-        <UIcon name="i-lucide-image-off" class="size-4" />
+        <UIcon name="i-coolicons-image-off-round" class="size-[18px]" />
       </span>
       <span
         v-else-if="props.clip.kind === 'color'"
-        class="inline-block h-4 w-4 rounded-full ring-1 ring-[var(--tote-border-strong)]"
+        class="inline-block size-[20px] rounded-full ring-1 ring-[var(--tote-border-strong)]"
         :style="{ backgroundColor: props.clip.content.trim() }"
       />
       <UIcon
         v-else
-        :name="clipTypeIcon(props.clip)"
-        class="size-[18px] shrink-0 transition-colors duration-100"
+        :name="clipTypeIcon(props.clip, props.selected)"
+        class="size-[24px] shrink-0 transition-colors duration-100"
         :class="props.selected ? 'text-[var(--tote-accent-text)]' : 'text-[var(--tote-text-muted)]'"
       />
     </span>
@@ -152,13 +152,13 @@ watch(imageSrc, () => {
       </span>
       <UIcon
         v-if="props.clip.pinned && !props.hidePinIcon"
-        name="i-lucide-pin"
-        class="size-3 text-[var(--tote-accent)]"
+        name="i-coolicons-pin-duotone-round"
+        class="size-[16px] text-[var(--tote-accent)]"
       />
       <UIcon
         v-if="props.clip.mcpShared"
-        name="i-lucide-plug"
-        class="size-3 text-[var(--tote-text-muted)]"
+        name="i-coolicons-plug-round"
+        class="size-[16px] text-[var(--tote-text-muted)]"
       />
       <button
         type="button"
@@ -174,8 +174,8 @@ watch(imageSrc, () => {
         @dblclick.stop
       >
         <UIcon
-          :name="props.copied || props.pulsed ? 'i-lucide-check' : 'i-lucide-copy'"
-          class="size-3.5"
+          :name="props.copied || props.pulsed ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
+          class="size-[18px]"
         />
       </button>
     </span>

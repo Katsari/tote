@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,7 +10,7 @@ use clipboard_rs::{
     ContentFormat, WatcherShutdown,
 };
 use tauri::{AppHandle, Emitter};
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::classifier::{ClipKind, hash_bytes};
@@ -128,6 +128,16 @@ fn env_var_non_empty(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|v| !v.is_empty())
 }
 
+#[cfg(target_os = "linux")]
+pub fn is_wayland_session() -> bool {
+    if env_var_non_empty("WAYLAND_DISPLAY") {
+        return true;
+    }
+    std::env::var("XDG_SESSION_TYPE")
+        .map(|v| v.trim().eq_ignore_ascii_case("wayland"))
+        .unwrap_or(false)
+}
+
 pub fn detect_active_app() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
@@ -190,9 +200,71 @@ pub fn detect_active_app() -> Option<String> {
         None
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        detect_windows_active_app()
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         None
+    }
+}
+
+pub fn parse_windows_exe_name(raw_path: &str) -> Option<String> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let file_name = trimmed.rsplit(['\\', '/']).next()?.trim();
+    if file_name.is_empty() {
+        return None;
+    }
+    let stem = file_name
+        .strip_suffix(".exe")
+        .or_else(|| file_name.strip_suffix(".EXE"))
+        .unwrap_or(file_name)
+        .trim();
+    if stem.is_empty() {
+        None
+    } else {
+        Some(stem.to_string())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn detect_windows_active_app() -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId,
+    };
+
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 {
+            return None;
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len);
+        CloseHandle(handle);
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        parse_windows_exe_name(&path)
     }
 }
 
@@ -316,6 +388,270 @@ pub fn normalize_clipboard_file_uri(raw: &str) -> Option<String> {
     }
 }
 
+pub const MAX_WAYLAND_CLIP_BYTES: u64 = 25 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WaylandMimeChoice<'a> {
+    Sensitive,
+    Files(&'a str),
+    ImagePng(&'a str),
+    ImageOther(&'a str),
+    Text(&'a str),
+    Unsupported,
+}
+
+const WAYLAND_TEXT_MIMES: &[&str] = &[
+    "text/plain;charset=utf-8",
+    "UTF8_STRING",
+    "text/plain",
+    "STRING",
+    "TEXT",
+];
+
+const WAYLAND_OTHER_IMAGE_MIMES: &[&str] = &[
+    "image/jpeg",
+    "image/webp",
+    "image/bmp",
+    "image/gif",
+];
+
+pub fn select_wayland_mime(mime_types: &[String]) -> WaylandMimeChoice<'_> {
+    if mime_types
+        .iter()
+        .any(|m| m.eq_ignore_ascii_case("x-kde-passwordManagerHint"))
+    {
+        return WaylandMimeChoice::Sensitive;
+    }
+
+    if let Some(m) = mime_types.iter().find(|m| m.as_str() == "text/uri-list") {
+        return WaylandMimeChoice::Files(m.as_str());
+    }
+
+    if let Some(m) = mime_types.iter().find(|m| m.as_str() == "image/png") {
+        return WaylandMimeChoice::ImagePng(m.as_str());
+    }
+
+    for preferred in WAYLAND_OTHER_IMAGE_MIMES {
+        if let Some(m) = mime_types.iter().find(|m| m.as_str() == *preferred) {
+            return WaylandMimeChoice::ImageOther(m.as_str());
+        }
+    }
+
+    for preferred in WAYLAND_TEXT_MIMES {
+        if let Some(m) = mime_types.iter().find(|m| m.as_str() == *preferred) {
+            return WaylandMimeChoice::Text(m.as_str());
+        }
+    }
+
+    WaylandMimeChoice::Unsupported
+}
+
+pub fn parse_uri_list(raw: &str) -> Vec<String> {
+    raw.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
+pub enum ClipboardWatcherHandle {
+    Standard(Option<WatcherShutdown>),
+    #[cfg(target_os = "linux")]
+    Wayland(wl_clipboard_rs::watch::CancelHandle),
+}
+
+impl Drop for ClipboardWatcherHandle {
+    fn drop(&mut self) {
+        match self {
+            Self::Standard(shutdown) => {
+                if let Some(s) = shutdown.take() {
+                    s.stop();
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Self::Wayland(cancel) => cancel.cancel(),
+        }
+    }
+}
+
+fn check_allowed_source_app(
+    db: &Arc<Mutex<Db>>,
+    suppressor: &ClipboardSuppressor,
+) -> Option<Option<String>> {
+    if suppressor.is_suppressed() {
+        debug!("clipboard change ignored (self-write suppression)");
+        return None;
+    }
+
+    let source_app = detect_active_app();
+    let extra_ignored = db
+        .lock()
+        .ok()
+        .and_then(|db| db.get_setting(setting_keys::IGNORED_APPS).ok().flatten());
+    if is_ignored_app(
+        source_app.as_deref(),
+        &parse_ignored_apps(extra_ignored.as_deref()),
+    ) {
+        debug!(?source_app, "clipboard change ignored (excluded app)");
+        return None;
+    }
+
+    Some(source_app)
+}
+
+fn build_file_clip(raw_files: Vec<String>, source_app: Option<String>) -> Option<NewClip> {
+    let mut paths = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for raw in raw_files {
+        if let Some(clean) = normalize_clipboard_file_uri(&raw) {
+            if seen.insert(clean.clone()) {
+                paths.push(clean);
+            }
+        }
+    }
+    if paths.is_empty() {
+        return None;
+    }
+
+    let first = Path::new(&paths[0]);
+    let first_name = first
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or(&paths[0]);
+    let preview = if paths.len() == 1 {
+        first_name.to_string()
+    } else {
+        format!("{first_name} (+{} more)", paths.len() - 1)
+    };
+
+    let language = if paths.len() > 1 {
+        Some("FILES".to_string())
+    } else if first.is_dir() {
+        Some("DIR".to_string())
+    } else {
+        first
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.trim().to_ascii_uppercase())
+            .filter(|e| !e.is_empty() && e.len() <= 8)
+            .or_else(|| Some("FILE".to_string()))
+    };
+
+    let mut total_bytes: u64 = 0;
+    for p in &paths {
+        if let Ok(meta) = std::fs::metadata(p) {
+            if meta.is_file() {
+                total_bytes = total_bytes.saturating_add(meta.len());
+            }
+        }
+    }
+
+    let content = paths.join("\n");
+    let content_hash = hash_bytes(format!("file:{content}").as_bytes());
+    Some(NewClip {
+        id: None,
+        kind: ClipKind::File,
+        content,
+        preview,
+        language,
+        image_path: None,
+        width: None,
+        height: None,
+        byte_size: total_bytes as i64,
+        ocr_text: None,
+        source_app,
+        content_hash,
+        pinned: false,
+        collection: None,
+        mcp_shared: false,
+        expires_at: None,
+    })
+}
+
+fn save_png_image_clip(
+    bytes: &[u8],
+    width: u32,
+    height: u32,
+    images_dir: &Path,
+    source_app: Option<String>,
+) -> Option<NewClip> {
+    if width == 0 || height == 0 || bytes.is_empty() {
+        return None;
+    }
+
+    let content_hash = hash_bytes(bytes);
+    let id = Uuid::new_v4().to_string();
+    if let Err(err) = std::fs::create_dir_all(images_dir) {
+        warn!(%err, "failed to create images directory");
+        return None;
+    }
+    let file_path = images_dir.join(format!("{id}.png"));
+    if let Err(err) = std::fs::write(&file_path, bytes) {
+        warn!(%err, "failed to write clipboard image");
+        return None;
+    }
+
+    let label = format!("Image {width}x{height}");
+    Some(NewClip {
+        id: Some(id),
+        kind: ClipKind::Image,
+        content: label.clone(),
+        preview: label,
+        language: Some("IMG".to_string()),
+        image_path: Some(file_path.to_string_lossy().to_string()),
+        width: Some(width as i64),
+        height: Some(height as i64),
+        byte_size: bytes.len() as i64,
+        ocr_text: None,
+        source_app,
+        content_hash,
+        pinned: false,
+        collection: None,
+        mcp_shared: false,
+        expires_at: None,
+    })
+}
+
+fn persist_and_emit_clip(app: &AppHandle, db: &Arc<Mutex<Db>>, new_clip: NewClip, ts: i64) {
+    let (saved, orphaned_images) = {
+        let Ok(db) = db.lock() else {
+            warn!("clipboard watcher could not lock db");
+            return;
+        };
+        let _ = db.prune_expired(ts);
+        let res = db.upsert_clip_at(new_clip, ts);
+        let orphaned = if res.is_ok() {
+            let limit = db.get_history_limit();
+            match db.prune_excess_clips(limit) {
+                Ok(paths) => paths,
+                Err(err) => {
+                    warn!(%err, "failed to prune excess clips");
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        (res, orphaned)
+    };
+
+    if !orphaned_images.is_empty() {
+        remove_orphaned_images(&orphaned_images);
+    }
+
+    match saved {
+        Ok(clip) => {
+            if let Err(err) = app.emit(CLIP_ADDED_EVENT, &clip) {
+                warn!(%err, "failed to emit clip-added event");
+            }
+        }
+        Err(err) => {
+            warn!(%err, "failed to persist clipboard clip");
+        }
+    }
+}
+
 struct ToteClipboardHandler {
     app: AppHandle,
     db: Arc<Mutex<Db>>,
@@ -326,21 +662,9 @@ struct ToteClipboardHandler {
 
 impl ToteClipboardHandler {
     fn handle_change(&self) {
-        if self.suppressor.is_suppressed() {
-            debug!("clipboard change ignored (self-write suppression)");
+        let Some(source_app) = check_allowed_source_app(&self.db, &self.suppressor) else {
             return;
-        }
-
-        let source_app = detect_active_app();
-        let extra_ignored = self
-            .db
-            .lock()
-            .ok()
-            .and_then(|db| db.get_setting(setting_keys::IGNORED_APPS).ok().flatten());
-        if is_ignored_app(source_app.as_deref(), &parse_ignored_apps(extra_ignored.as_deref())) {
-            debug!(?source_app, "clipboard change ignored (excluded app)");
-            return;
-        }
+        };
 
         let ts = now_ms();
         let maybe_clip = if self.ctx.has(ContentFormat::Files) {
@@ -366,42 +690,7 @@ impl ToteClipboardHandler {
             return;
         };
 
-        let (saved, orphaned_images) = {
-            let Ok(db) = self.db.lock() else {
-                warn!("clipboard watcher could not lock db");
-                return;
-            };
-            let _ = db.prune_expired(ts);
-            let res = db.upsert_clip_at(new_clip, ts);
-            let orphaned = if res.is_ok() {
-                let limit = db.get_history_limit();
-                match db.prune_excess_clips(limit) {
-                    Ok(paths) => paths,
-                    Err(err) => {
-                        warn!(%err, "failed to prune excess clips");
-                        Vec::new()
-                    }
-                }
-            } else {
-                Vec::new()
-            };
-            (res, orphaned)
-        };
-
-        if !orphaned_images.is_empty() {
-            remove_orphaned_images(&orphaned_images);
-        }
-
-        match saved {
-            Ok(clip) => {
-                if let Err(err) = self.app.emit(CLIP_ADDED_EVENT, &clip) {
-                    warn!(%err, "failed to emit clip-added event");
-                }
-            }
-            Err(err) => {
-                warn!(%err, "failed to persist clipboard clip");
-            }
-        }
+        persist_and_emit_clip(&self.app, &self.db, new_clip, ts);
     }
 
     fn capture_text(&self, source_app: Option<String>, ts: i64) -> Option<NewClip> {
@@ -414,119 +703,14 @@ impl ToteClipboardHandler {
 
     fn capture_files(&self, source_app: Option<String>) -> Option<NewClip> {
         let raw_files = self.ctx.get_files().ok()?;
-        let mut paths = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for raw in raw_files {
-            if let Some(clean) = normalize_clipboard_file_uri(&raw) {
-                if seen.insert(clean.clone()) {
-                    paths.push(clean);
-                }
-            }
-        }
-        if paths.is_empty() {
-            return None;
-        }
-
-        let first = std::path::Path::new(&paths[0]);
-        let first_name = first
-            .file_name()
-            .and_then(|n| n.to_str())
-            .filter(|n| !n.is_empty())
-            .unwrap_or(&paths[0]);
-        let preview = if paths.len() == 1 {
-            first_name.to_string()
-        } else {
-            format!("{first_name} (+{} more)", paths.len() - 1)
-        };
-
-        let language = if paths.len() > 1 {
-            Some("FILES".to_string())
-        } else if first.is_dir() {
-            Some("DIR".to_string())
-        } else {
-            first
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.trim().to_ascii_uppercase())
-                .filter(|e| !e.is_empty() && e.len() <= 8)
-                .or_else(|| Some("FILE".to_string()))
-        };
-
-        let mut total_bytes: u64 = 0;
-        for p in &paths {
-            if let Ok(meta) = std::fs::metadata(p) {
-                if meta.is_file() {
-                    total_bytes = total_bytes.saturating_add(meta.len());
-                }
-            }
-        }
-
-        let content = paths.join("\n");
-        let content_hash = hash_bytes(format!("file:{content}").as_bytes());
-        Some(NewClip {
-            id: None,
-            kind: ClipKind::File,
-            content,
-            preview,
-            language,
-            image_path: None,
-            width: None,
-            height: None,
-            byte_size: total_bytes as i64,
-            ocr_text: None,
-            source_app,
-            content_hash,
-            pinned: false,
-            collection: None,
-            mcp_shared: false,
-            expires_at: None,
-        })
+        build_file_clip(raw_files, source_app)
     }
 
     fn capture_image(&self, source_app: Option<String>) -> Option<NewClip> {
         let img = self.ctx.get_image().ok()?;
         let (width, height) = img.get_size();
-        if width == 0 || height == 0 {
-            return None;
-        }
-
         let png = img.to_png().ok()?;
-        let bytes = png.get_bytes();
-        if bytes.is_empty() {
-            return None;
-        }
-
-        let content_hash = hash_bytes(bytes);
-        let id = Uuid::new_v4().to_string();
-        if let Err(err) = std::fs::create_dir_all(&self.images_dir) {
-            warn!(%err, "failed to create images directory");
-            return None;
-        }
-        let file_path = self.images_dir.join(format!("{id}.png"));
-        if let Err(err) = std::fs::write(&file_path, bytes) {
-            warn!(%err, "failed to write clipboard image");
-            return None;
-        }
-
-        let label = format!("Image {width}x{height}");
-        Some(NewClip {
-            id: Some(id),
-            kind: ClipKind::Image,
-            content: label.clone(),
-            preview: label,
-            language: Some("IMG".to_string()),
-            image_path: Some(file_path.to_string_lossy().to_string()),
-            width: Some(width as i64),
-            height: Some(height as i64),
-            byte_size: bytes.len() as i64,
-            ocr_text: None,
-            source_app,
-            content_hash,
-            pinned: false,
-            collection: None,
-            mcp_shared: false,
-            expires_at: None,
-        })
+        save_png_image_clip(png.get_bytes(), width, height, &self.images_dir, source_app)
     }
 }
 
@@ -536,12 +720,165 @@ impl ClipboardHandler for ToteClipboardHandler {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn read_wayland_offer(
+    offer: &mut wl_clipboard_rs::watch::Offer<'_>,
+    mime: &str,
+) -> Option<Vec<u8>> {
+    use std::io::Read;
+
+    let pipe = offer.receive(mime).ok()?;
+    let mut buf = Vec::new();
+    pipe.take(MAX_WAYLAND_CLIP_BYTES).read_to_end(&mut buf).ok()?;
+    if buf.is_empty() {
+        return None;
+    }
+    Some(buf)
+}
+
+#[cfg(target_os = "linux")]
+fn spawn_wayland_watcher(
+    app: AppHandle,
+    db: Arc<Mutex<Db>>,
+    suppressor: Arc<ClipboardSuppressor>,
+    images_dir: PathBuf,
+) -> Option<ClipboardWatcherHandle> {
+    use wl_clipboard_rs::paste::Seat;
+    use wl_clipboard_rs::watch::{ClipboardEvent, ClipboardType, Watcher};
+
+    let mut watcher = match Watcher::new(ClipboardType::Regular, Seat::Unspecified) {
+        Ok(w) => w,
+        Err(err) => {
+            info!(%err, "native Wayland data-control watcher unavailable; falling back to X11/XWayland");
+            return None;
+        }
+    };
+
+    let cancel = watcher.cancel_handle();
+    let spawn_res = std::thread::Builder::new()
+        .name("tote-wayland-clipboard-watcher".to_string())
+        .spawn(move || {
+            let mut initial_event = true;
+            loop {
+                match watcher.next_event() {
+                    Ok(Some(ClipboardEvent::Changed {
+                        mime_types,
+                        mut offer,
+                        ..
+                    })) => {
+                        // The first event reports whatever was already in the clipboard before
+                        // Tote launched; skip it to match X11/macOS behavior and avoid capturing
+                        // pre-launch secrets when the source app is no longer focused.
+                        if initial_event {
+                            initial_event = false;
+                            continue;
+                        }
+
+                        let choice = select_wayland_mime(&mime_types);
+                        if matches!(
+                            choice,
+                            WaylandMimeChoice::Sensitive | WaylandMimeChoice::Unsupported
+                        ) {
+                            if matches!(choice, WaylandMimeChoice::Sensitive) {
+                                debug!("Wayland clipboard change ignored (password manager hint)");
+                            }
+                            continue;
+                        }
+
+                        let Some(source_app) = check_allowed_source_app(&db, &suppressor) else {
+                            continue;
+                        };
+
+                        let ts = now_ms();
+                        let maybe_clip = match choice {
+                            WaylandMimeChoice::Files(mime) => {
+                                read_wayland_offer(&mut offer, mime).and_then(|bytes| {
+                                    let raw = String::from_utf8_lossy(&bytes);
+                                    build_file_clip(parse_uri_list(&raw), source_app)
+                                })
+                            }
+                            WaylandMimeChoice::ImagePng(mime) => {
+                                read_wayland_offer(&mut offer, mime).and_then(|bytes| {
+                                    let decoded = tauri::image::Image::from_bytes(&bytes).ok()?;
+                                    save_png_image_clip(
+                                        &bytes,
+                                        decoded.width(),
+                                        decoded.height(),
+                                        &images_dir,
+                                        source_app,
+                                    )
+                                })
+                            }
+                            WaylandMimeChoice::ImageOther(mime) => {
+                                read_wayland_offer(&mut offer, mime).and_then(|bytes| {
+                                    let img = clipboard_rs::RustImageData::from_bytes(&bytes).ok()?;
+                                    let (w, h) = img.get_size();
+                                    let png = img.to_png().ok()?;
+                                    save_png_image_clip(
+                                        png.get_bytes(),
+                                        w,
+                                        h,
+                                        &images_dir,
+                                        source_app,
+                                    )
+                                })
+                            }
+                            WaylandMimeChoice::Text(mime) => {
+                                read_wayland_offer(&mut offer, mime).and_then(|bytes| {
+                                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                                    if text.trim().is_empty() {
+                                        None
+                                    } else {
+                                        Some(NewClip::from_text(text, source_app, ts))
+                                    }
+                                })
+                            }
+                            WaylandMimeChoice::Sensitive | WaylandMimeChoice::Unsupported => None,
+                        };
+
+                        if let Some(new_clip) = maybe_clip {
+                            persist_and_emit_clip(&app, &db, new_clip, ts);
+                        }
+                    }
+                    Ok(Some(ClipboardEvent::Cleared { .. })) => {
+                        initial_event = false;
+                    }
+                    Ok(None) => break,
+                    Err(err) => {
+                        warn!(%err, "Wayland clipboard watcher exited with error");
+                        break;
+                    }
+                }
+            }
+        });
+
+    if let Err(err) = spawn_res {
+        warn!(%err, "failed to spawn Wayland clipboard watcher thread");
+        return None;
+    }
+
+    info!("started native Wayland clipboard watcher");
+    Some(ClipboardWatcherHandle::Wayland(cancel))
+}
+
 pub fn spawn_watcher(
     app: AppHandle,
     db: Arc<Mutex<Db>>,
     suppressor: Arc<ClipboardSuppressor>,
     images_dir: PathBuf,
-) -> Option<WatcherShutdown> {
+) -> Option<ClipboardWatcherHandle> {
+    #[cfg(target_os = "linux")]
+    if is_wayland_session() {
+        if let Some(handle) = spawn_wayland_watcher(
+            app.clone(),
+            db.clone(),
+            suppressor.clone(),
+            images_dir.clone(),
+        ) {
+            return Some(handle);
+        }
+    }
+
     let ctx = match ClipboardContext::new() {
         Ok(c) => c,
         Err(err) => {
@@ -579,7 +916,7 @@ pub fn spawn_watcher(
         return None;
     }
 
-    Some(shutdown)
+    Some(ClipboardWatcherHandle::Standard(Some(shutdown)))
 }
 
 #[cfg(test)]
@@ -702,5 +1039,72 @@ mod tests {
             normalize_clipboard_file_uri("file://localhost/tmp/main.ts"),
             Some("/tmp/main.ts".to_string())
         );
+    }
+
+    #[test]
+    fn selects_wayland_mime_with_privacy_and_priority() {
+        let sensitive = vec![
+            "text/plain;charset=utf-8".to_string(),
+            "x-kde-passwordManagerHint".to_string(),
+        ];
+        assert_eq!(select_wayland_mime(&sensitive), WaylandMimeChoice::Sensitive);
+
+        let files = vec![
+            "text/plain".to_string(),
+            "text/uri-list".to_string(),
+        ];
+        assert_eq!(
+            select_wayland_mime(&files),
+            WaylandMimeChoice::Files("text/uri-list")
+        );
+
+        let image = vec![
+            "image/jpeg".to_string(),
+            "image/png".to_string(),
+            "text/plain".to_string(),
+        ];
+        assert_eq!(
+            select_wayland_mime(&image),
+            WaylandMimeChoice::ImagePng("image/png")
+        );
+
+        let text = vec![
+            "STRING".to_string(),
+            "text/plain;charset=utf-8".to_string(),
+        ];
+        assert_eq!(
+            select_wayland_mime(&text),
+            WaylandMimeChoice::Text("text/plain;charset=utf-8")
+        );
+
+        assert_eq!(
+            select_wayland_mime(&["application/octet-stream".to_string()]),
+            WaylandMimeChoice::Unsupported
+        );
+    }
+
+    #[test]
+    fn parses_wayland_uri_list_skipping_comments() {
+        let raw = "# comment\r\nfile:///home/daniela/a.png\r\n\nfile:///home/daniela/b%20c.txt\n";
+        assert_eq!(
+            parse_uri_list(raw),
+            vec![
+                "file:///home/daniela/a.png".to_string(),
+                "file:///home/daniela/b%20c.txt".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_windows_executable_names() {
+        assert_eq!(
+            parse_windows_exe_name(r"C:\Program Files\1Password\1Password.exe"),
+            Some("1Password".to_string())
+        );
+        assert_eq!(
+            parse_windows_exe_name(r"C:\Users\Sister\AppData\Local\Bitwarden\Bitwarden.EXE"),
+            Some("Bitwarden".to_string())
+        );
+        assert_eq!(parse_windows_exe_name("   "), None);
     }
 }

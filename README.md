@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>A fast, local-first clipboard manager, screenshot annotator, and scratchpad for Linux and macOS.</strong><br />
+  <strong>A fast, local-first clipboard manager, screenshot annotator, and scratchpad for Linux and Windows.</strong><br />
   Everything stays on your device. No account, no cloud sync, no subscription.
 </p>
 
@@ -31,7 +31,7 @@
 - **Read text inside images offline:** Run local OCR on any screenshot to copy text or make it searchable, with no cloud uploads.
 - **Organize with nested collections:** Group clips with slash paths (`Work/Deploy`), reorder collections inline, or use **Manage** to rename, merge, or delete tags without deleting clips.
 - **Previews and instant transforms:** Edit code across 12+ languages, tweak copied colors with contrast checks, preview links safely, and run 18 offline transforms in place with multi-step Undo (unwrap lines, redact secrets, format JSON, HTML to Markdown, and more).
-- **Scratchpad and Context Bundles:** Keep up to 5 multi-language scratchpad tabs, or mark 2 to 4 clips with `Ctrl+B` to build one redacted Markdown bundle.
+- **Scratchpad and Context Bundles:** Keep up to 5 multi-language scratchpad tabs, or mark clips with `Ctrl+B` to build one redacted Markdown bundle.
 - **Private by default:** Ignores password managers and system keyrings automatically (1Password, Bitwarden, KeePassXC, GNOME Secrets, Keychain Access, Proton Pass, and more), expires 2FA codes after 2 minutes, and cleans up deleted screenshot files from disk.
 - **Optional MCP and AI:** Connect coding agents over local stdio (`tote-mcp`) with per-client approval and an audit log, or add your own API key (OpenAI, Anthropic, Gemini, OpenRouter, or local Ollama) in Settings.
 
@@ -41,19 +41,20 @@ Download the latest release from [GitHub Releases](https://github.com/Katsari/to
 
 ### Ubuntu, Pop!_OS, and Debian
 
-Download `Tote_0.4.0_amd64.deb`, then run:
+Download `Tote_0.5.0_amd64.deb`, then run:
 
 ```bash
-sudo apt install ./Tote_0.4.0_amd64.deb
+sudo apt install ./Tote_0.5.0_amd64.deb
 ```
 
 ### Omarchy and Arch Linux (Hyprland)
 
-Extract `tote-0.4.0-linux-x86_64.tar.gz` wherever you saved it, then run `install-omarchy.sh` inside the extracted folder. It installs Tote and `wtype`, adds the Hyprland shortcut (`Super+Alt+V`), and starts Tote in the tray:
+Extract `tote-0.5.0-linux-x86_64.tar.gz`, then run `install-omarchy.sh` inside the extracted folder. It installs Tote and `wtype`, configures your Hyprland Lua or `.conf` files (`Super+Alt+V`), and starts Tote in the tray:
 
 ```bash
-tar -xzf tote-0.4.0-linux-x86_64.tar.gz
-cd tote-0.4.0-linux-x86_64
+mkdir -p tote-0.5.0-linux-x86_64
+tar -xzf tote-0.5.0-linux-x86_64.tar.gz -C tote-0.5.0-linux-x86_64
+cd tote-0.5.0-linux-x86_64
 ./install-omarchy.sh
 ```
 
@@ -61,27 +62,24 @@ To uninstall later, run `./install-omarchy.sh --uninstall`.
 
 ### Fedora and RHEL
 
-Download `Tote-0.4.0-1.x86_64.rpm`, then run:
+Download `Tote-0.5.0-1.x86_64.rpm`, then run:
 
 ```bash
-sudo dnf install ./Tote-0.4.0-1.x86_64.rpm
+sudo dnf install ./Tote-0.5.0-1.x86_64.rpm
 ```
 
-### macOS (Apple Silicon and Intel)
+### Windows 10 and 11
 
-1. Download `Tote_0.4.0_universal.dmg`, open it, and drag **Tote** into **Applications**.
-2. Since the app is not Apple-notarized yet, allow it once in Terminal:
-   ```bash
-   xattr -cr /Applications/Tote.app
-   ```
-3. Open **Tote** and press `Cmd+Option+V` to show or hide it.
-4. *(Optional, for auto-paste on `Enter`)* Allow Tote in **System Settings > Privacy & Security > Accessibility**. Without it, `Enter` copies the clip so you can press `Cmd+V`.
+1. Download `Tote_0.5.0_x64-setup.exe` and run it.
+2. Since the open-source installer is not code-signed yet, click **More info** then **Run anyway** if Windows SmartScreen prompts you.
+3. Open **Tote** and press `Win+Alt+V` to show or hide it (or change the shortcut in Settings).
+4. For coding agents over MCP, extract `tote-mcp.exe` from `tote-0.5.0-windows-x86_64.zip` and point your MCP client to it.
 
 ## Keyboard shortcuts
 
 | Action | Shortcut |
 | --- | --- |
-| Open or hide Tote | `Super+Alt+V` (change in Settings) |
+| Open or hide Tote | `Super+Alt+V` (`Win+Alt+V` on Windows) |
 | Paste selected clip | `Enter` |
 | Copy selected clip | `Ctrl+Enter` |
 | Paste as plain text or file path | `Shift+Enter` |
@@ -99,8 +97,6 @@ sudo dnf install ./Tote-0.4.0-1.x86_64.rpm
 | Settings | `Ctrl+,` |
 | Help and shortcuts | `?` or `Ctrl+/` |
 | Clear search or hide window | `Esc` |
-
-Use `Cmd` instead of `Ctrl` on macOS.
 
 ## Connect a coding agent (MCP)
 

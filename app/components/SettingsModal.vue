@@ -3,7 +3,10 @@ import type { AiProvider, AppSettings, ClipSortOrder } from '~/types/tote'
 import { writeSystemClipboard } from '~/composables/useToteBridge'
 import {
   activeModifiersFromKeyboardEvent,
+  formatShortcutKeyCap,
+  formatShortcutLabel,
   formatUserError,
+  isSuperKeyEvent,
   shortcutFromKeyboardEvent,
   splitShortcutKeys,
 } from '~/utils/format'
@@ -18,12 +21,31 @@ import {
   resolveProviderChange,
 } from '~/utils/aiConfig'
 
-const HYPRLAND_CONFIG_SNIPPET = [
+const OMARCHY_LUA_SNIPPET = [
+  '-- ~/.config/hypr/bindings.lua',
+  'o.bind("SUPER + ALT + V", "Tote", "tote --toggle")',
+  '',
+  '-- ~/.config/hypr/autostart.lua',
+  'o.launch_on_start("tote --hidden")',
+  '',
+  '-- ~/.config/hypr/hyprland.lua',
+  'o.window("tote", { float = true, center = true, size = { 860, 540 } })',
+].join('\n')
+
+const HYPRLAND_CONF_SNIPPET = [
   '# ~/.config/hypr/bindings.conf (or hyprland.conf)',
   'exec-once = tote --hidden',
   'bindd = SUPER ALT, V, Tote, exec, tote --toggle',
   'windowrule = float on, move onscreen cursor -120 -142, size 860 540, match:class ^(tote|Tote)$',
 ].join('\n')
+
+const waylandSnippetFormat = ref<'omarchy-lua' | 'hyprland-conf'>('omarchy-lua')
+const activeWaylandSnippet = computed(() =>
+  waylandSnippetFormat.value === 'omarchy-lua' ? OMARCHY_LUA_SNIPPET : HYPRLAND_CONF_SNIPPET,
+)
+const isWayland = computed(() => store.health.value?.displayServer === 'wayland')
+const isWindows = computed(() => store.health.value?.displayServer === 'windows')
+const displayServer = computed(() => store.health.value?.displayServer ?? null)
 
 const store = useToteStore()
 const toast = useToast()
@@ -32,6 +54,7 @@ const draft = ref<AppSettings>({ ...DEFAULT_APP_SETTINGS })
 const recordingShortcut = ref(false)
 const liveShortcutModifiers = ref<string[]>([])
 const shortcutRecorderRef = ref<HTMLElement | null>(null)
+let heldSuperKey = false
 let hydratingDraft = false
 let lastSavedSnapshot = ''
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
@@ -51,10 +74,13 @@ function clearTimers() {
 
 onBeforeUnmount(clearTimers)
 
-const recordedShortcutKeys = computed(() => splitShortcutKeys(draft.value.globalShortcut))
+const recordedShortcutKeys = computed(() =>
+  splitShortcutKeys(draft.value.globalShortcut).map(key => formatShortcutKeyCap(key, displayServer.value)),
+)
 
 function startShortcutRecording() {
   recordingShortcut.value = true
+  heldSuperKey = false
   liveShortcutModifiers.value = []
   nextTick(() => {
     shortcutRecorderRef.value?.focus()
@@ -63,6 +89,7 @@ function startShortcutRecording() {
 
 function stopShortcutRecording() {
   recordingShortcut.value = false
+  heldSuperKey = false
   liveShortcutModifiers.value = []
 }
 
@@ -78,30 +105,39 @@ function handleShortcutKeyDown(event: KeyboardEvent) {
   event.preventDefault()
   event.stopPropagation()
 
+  if (isSuperKeyEvent(event)) {
+    heldSuperKey = true
+  }
+
   if (event.key === 'Escape') {
     stopShortcutRecording()
     return
   }
 
-  if (event.key === 'Backspace' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+  if (event.key === 'Backspace' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && !heldSuperKey) {
     draft.value.globalShortcut = DEFAULT_GLOBAL_SHORTCUT
     stopShortcutRecording()
     return
   }
 
-  const captured = shortcutFromKeyboardEvent(event)
+  const captured = shortcutFromKeyboardEvent(event, { forceSuper: heldSuperKey })
   if (captured) {
     draft.value.globalShortcut = captured
     stopShortcutRecording()
     return
   }
 
-  liveShortcutModifiers.value = activeModifiersFromKeyboardEvent(event)
+  liveShortcutModifiers.value = activeModifiersFromKeyboardEvent(event, { forceSuper: heldSuperKey })
+    .map(mod => formatShortcutKeyCap(mod, displayServer.value))
 }
 
 function handleShortcutKeyUp(event: KeyboardEvent) {
   if (!recordingShortcut.value) return
-  liveShortcutModifiers.value = activeModifiersFromKeyboardEvent(event)
+  if (isSuperKeyEvent(event)) {
+    heldSuperKey = false
+  }
+  liveShortcutModifiers.value = activeModifiersFromKeyboardEvent(event, { forceSuper: heldSuperKey })
+    .map(mod => formatShortcutKeyCap(mod, displayServer.value))
 }
 
 const open = computed({
@@ -250,8 +286,8 @@ function handleProviderChange(provider: AiProvider) {
 
 async function copyHyprlandConfig() {
   try {
-    await writeSystemClipboard(HYPRLAND_CONFIG_SNIPPET)
-    toast.add({ title: 'Copied Hyprland config' })
+    await writeSystemClipboard(activeWaylandSnippet.value)
+    toast.add({ title: waylandSnippetFormat.value === 'omarchy-lua' ? 'Copied Omarchy config' : 'Copied Hyprland config' })
   }
   catch (err) {
     toast.add({
@@ -295,7 +331,7 @@ async function copyHyprlandConfig() {
               size="xs"
               color="neutral"
               variant="ghost"
-              icon="i-lucide-x"
+              icon="i-coolicons-close-round"
               class="shrink-0"
               aria-label="Close settings"
               @click="open = false"
@@ -404,17 +440,19 @@ async function copyHyprlandConfig() {
               <span
                 v-if="store.health.value"
                 class="tote-meta-mono min-w-0 max-w-[200px] truncate font-mono text-[11px]"
-                :class="store.health.value.shortcutRegistered ? 'text-[var(--tote-text-muted)]' : 'text-[var(--tote-danger)]'"
+                :class="isWayland || store.health.value.shortcutRegistered ? 'text-[var(--tote-text-muted)]' : 'text-[var(--tote-danger)]'"
               >
                 {{
-                  store.health.value.shortcutRegistered
-                    ? `Active: ${store.health.value.globalShortcut}`
-                    : 'Not active'
+                  isWayland
+                    ? 'Managed by desktop'
+                    : store.health.value.shortcutRegistered
+                      ? `Active: ${formatShortcutLabel(store.health.value.globalShortcut, displayServer)}`
+                      : 'Not active'
                 }}
               </span>
             </div>
 
-            <div class="flex flex-col gap-1.5">
+            <div v-if="!isWayland" class="flex flex-col gap-1.5">
               <div
                 ref="shortcutRecorderRef"
                 role="button"
@@ -459,12 +497,16 @@ async function copyHyprlandConfig() {
                     : 'border-[var(--tote-border)] bg-[var(--tote-bg)] text-[var(--tote-text-muted)] hover:border-[var(--tote-border-strong)] hover:text-[var(--tote-text)]'"
                   @click="() => { draft.globalShortcut = preset; stopShortcutRecording() }"
                 >
-                  {{ preset }}
+                  {{ formatShortcutLabel(preset, displayServer) }}
                 </button>
               </div>
 
               <span class="text-[11px] text-[var(--tote-text-muted)]">
-                Applies right away. Overridden if <span class="font-mono">TOTE_SHORTCUT</span> is set.
+                {{
+                  isWindows
+                    ? 'Applies right away. Avoid reserved Windows keys like Win+V or Win+L.'
+                    : 'Applies right away. Overridden if '
+                }}<template v-if="!isWindows"><span class="font-mono">TOTE_SHORTCUT</span> is set.</template>
               </span>
               <span
                 v-if="store.health.value?.shortcutOverriddenByEnv"
@@ -481,26 +523,48 @@ async function copyHyprlandConfig() {
             </div>
 
             <div
-              v-if="store.health.value?.displayServer === 'wayland'"
-              class="flex min-w-0 flex-col gap-1.5 rounded-md bg-[var(--tote-bg)] p-3"
+              v-if="isWayland"
+              class="flex min-w-0 flex-col gap-2 rounded-md bg-[var(--tote-bg)] p-3"
             >
               <div class="flex min-w-0 items-start justify-between gap-2">
                 <p class="min-w-0 text-[11px] leading-snug text-[var(--tote-text-muted)] [overflow-wrap:anywhere]">
-                  Wayland uses your desktop shortcut settings. On Hyprland or Omarchy, paste this into your config:
+                  Wayland handles global shortcuts in your compositor. Bind a key to <span class="font-mono text-[var(--tote-text)]">tote --toggle</span>:
                 </p>
                 <UButton
                   type="button"
                   size="xs"
                   color="neutral"
                   variant="ghost"
-                  icon="i-lucide-copy"
+                  icon="i-coolicons-copy-round"
                   class="shrink-0"
                   @click="void copyHyprlandConfig()"
                 >
                   Copy
                 </UButton>
               </div>
-              <pre class="tote-meta-mono max-w-full overflow-x-auto font-mono text-[11px] leading-relaxed text-[var(--tote-text)]">{{ HYPRLAND_CONFIG_SNIPPET }}</pre>
+              <div class="flex items-center gap-1">
+                <button
+                  type="button"
+                  class="cursor-pointer rounded px-2 py-0.5 text-[11px] font-medium transition-colors"
+                  :class="waylandSnippetFormat === 'omarchy-lua'
+                    ? 'bg-[var(--tote-accent-soft)] text-[var(--tote-accent-text)]'
+                    : 'text-[var(--tote-text-muted)] hover:text-[var(--tote-text)]'"
+                  @click="waylandSnippetFormat = 'omarchy-lua'"
+                >
+                  Omarchy (Lua)
+                </button>
+                <button
+                  type="button"
+                  class="cursor-pointer rounded px-2 py-0.5 text-[11px] font-medium transition-colors"
+                  :class="waylandSnippetFormat === 'hyprland-conf'
+                    ? 'bg-[var(--tote-accent-soft)] text-[var(--tote-accent-text)]'
+                    : 'text-[var(--tote-text-muted)] hover:text-[var(--tote-text)]'"
+                  @click="waylandSnippetFormat = 'hyprland-conf'"
+                >
+                  Hyprland (.conf)
+                </button>
+              </div>
+              <pre class="tote-meta-mono max-w-full overflow-x-auto font-mono text-[11px] leading-relaxed text-[var(--tote-text)]">{{ activeWaylandSnippet }}</pre>
             </div>
           </div>
 

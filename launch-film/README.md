@@ -19,7 +19,7 @@
 | `23.8 - 30.2 s` | Context Bundle multi-select (`Ctrl+B`, 3 clips) clicking real **Create bundle** to compile a redacted `# Context Bundle` clip with `- Image path:` and `### OCR text` | Bundle clips into one prompt. |
 | `30.2 - 34.4 s` | Local MCP tab (`From agent`, `Shared with agents`, `Clients`, `Setup`, `Audit log`, `Log verified`) | Share only what you pick. |
 | `34.4 - 37.4 s` | Live diagonal `Ctrl+Shift+T` wipe from Carbon Graphite dark mode to Archival Paper light mode and back | Dark graphite. Archival paper. |
-| `37.4 - 40.0 s` | Mauve 4th pill glides home into Tote's 4-pill `T` mark (`1.6 s` stationary hold) | Tote: Local-first clipboard, annotator, and MCP bridge / Linux and macOS, zero cloud |
+| `37.4 - 40.0 s` | Mauve 4th pill glides home into Tote's 4-pill `T` mark (`1.6 s` stationary hold) | Tote: Local-first clipboard, annotator, and MCP bridge / Linux & Windows, zero cloud |
 
 ## Rebuild from Source
 1. **Generate the 4 `Loom & Carry` screenshots** (`launch-film/assets/shots/*.png`):

@@ -50,7 +50,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
     <div class="flex min-w-0 flex-wrap items-center gap-2 text-[11px] font-medium text-[var(--tote-text-muted)]">
       <UIcon
         :name="clipTypeIcon(props.clip)"
-        class="size-3.5 shrink-0 text-[var(--tote-text)]"
+        class="size-[18px] shrink-0 text-[var(--tote-text)]"
         :title="clipTypeLabel(props.clip)"
       />
       <template v-if="props.clip.kind === 'code' && props.clip.language">
@@ -82,7 +82,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
         size="sm"
         color="neutral"
         variant="ghost"
-        :icon="props.markdownPreview ? 'i-lucide-code-2' : 'i-lucide-eye'"
+        :icon="props.markdownPreview ? 'i-coolicons-code-round' : 'i-coolicons-eye-round'"
         @click="emit('toggleMarkdownPreview')"
       >
         {{ props.markdownPreview ? 'Raw' : 'Preview' }}
@@ -92,7 +92,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
           size="sm"
           color="neutral"
           variant="ghost"
-          icon="i-lucide-wrap-text"
+          icon="i-coolicons-text-wrap-round"
           @click="emit('transform', 'fix-wrapped-lines')"
         >
           Unwrap
@@ -103,7 +103,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
         size="sm"
         color="neutral"
         variant="ghost"
-        icon="i-lucide-braces"
+        icon="i-coolicons-braces-round"
         @click="emit('transform', 'json-pretty')"
       >
         Format JSON
@@ -113,7 +113,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
         size="sm"
         color="neutral"
         variant="ghost"
-        icon="i-lucide-file-text"
+        icon="i-coolicons-file-text-round"
         @click="emit('transform', 'html-to-markdown')"
       >
         To Markdown
@@ -123,7 +123,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
         size="sm"
         color="neutral"
         variant="ghost"
-        icon="i-lucide-shield-check"
+        icon="i-coolicons-shield-check-round"
         @click="emit('transform', 'redact-secrets')"
       >
         Redact
@@ -133,7 +133,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
         size="sm"
         color="neutral"
         variant="ghost"
-        icon="i-lucide-sparkles"
+        icon="i-coolicons-sparkles-round"
         :loading="props.aiRunning"
         :disabled="props.aiRunning"
         @click="emit('cleanup')"
@@ -149,8 +149,8 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
           @click="emit('copy')"
         >
           <Transition name="tote-icon-swap" mode="out-in">
-            <UIcon v-if="props.copied" key="check" name="i-lucide-check" class="size-3.5" />
-            <UIcon v-else key="copy" name="i-lucide-copy" class="size-3.5" />
+            <UIcon v-if="props.copied" key="check" name="i-coolicons-check-round" class="size-[18px]" />
+            <UIcon v-else key="copy" name="i-coolicons-copy-round" class="size-[18px]" />
           </Transition>
         </UButton>
       </UTooltip>
@@ -162,7 +162,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
           size="xs"
           :color="props.editing ? 'primary' : 'neutral'"
           :variant="props.editing ? 'soft' : 'ghost'"
-          icon="i-lucide-pencil"
+          icon="i-coolicons-pencil-round"
           :aria-pressed="props.editing"
           :aria-label="props.editing ? 'Exit edit mode (Ctrl+E)' : 'Edit clip inline (Ctrl+E)'"
           @click="emit('toggleEdit')"
@@ -173,7 +173,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
           size="xs"
           :color="props.clip.collection ? 'primary' : 'neutral'"
           :variant="props.clip.collection ? 'soft' : 'ghost'"
-          icon="i-lucide-folder"
+          :icon="props.clip.collection ? 'i-coolicons-folder-duotone-round' : 'i-coolicons-folder-round'"
           :aria-label="props.clip.collection ? `Collection: ${formatCollectionBreadcrumb(props.clip.collection)}` : 'Set collection'"
           @click="emit('pickCollection')"
         />
@@ -183,7 +183,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
           size="xs"
           :color="props.clip.pinned ? 'primary' : 'neutral'"
           :variant="props.clip.pinned ? 'soft' : 'ghost'"
-          icon="i-lucide-pin"
+          :icon="props.clip.pinned ? 'i-coolicons-pin-duotone-round' : 'i-coolicons-pin-round'"
           :aria-pressed="props.clip.pinned"
           :aria-label="props.clip.pinned ? 'Unpin clip (Ctrl+P)' : 'Pin clip (Ctrl+P)'"
           @click="emit('togglePin')"
@@ -194,7 +194,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
           size="xs"
           :color="props.clip.mcpShared ? 'primary' : 'neutral'"
           :variant="props.clip.mcpShared ? 'soft' : 'ghost'"
-          icon="i-lucide-plug"
+          :icon="props.clip.mcpShared ? 'i-coolicons-plug-connected-duotone-round' : 'i-coolicons-plug-connected-round'"
           :aria-pressed="props.clip.mcpShared"
           :aria-label="props.clip.mcpShared ? 'Stop sharing with agents' : 'Share with agents'"
           @click="emit('toggleMcp')"

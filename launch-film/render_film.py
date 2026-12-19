@@ -260,7 +260,7 @@ def main() -> None:
     # Closing signature lockup patches
     brand_title = render_text_patch('Tote', FONT_SEMI, 86, DARK_TEXT)
     brand_sub = render_text_patch('Local-first clipboard, annotator, and MCP bridge', FONT_REG, 30, DARK_MUTED)
-    brand_meta = render_text_patch('Linux and macOS, zero cloud', FONT_MONO, 22, MAUVE_BRIGHT)
+    brand_meta = render_text_patch('Linux & Windows, zero cloud', FONT_MONO, 22, MAUVE_BRIGHT)
     mark_static = render_tote_mark_rgba(128, 0.0, 0.0)
 
     # Keycap indicator badges (subtle, crisp, appear right at shortcut moment)

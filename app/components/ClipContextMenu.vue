@@ -96,7 +96,7 @@ function run(fn: () => void) {
         @click="run(() => emit('paste', props.clip!))"
       >
         <span class="flex items-center gap-2">
-          <UIcon name="i-lucide-clipboard-paste" class="size-3.5 text-[var(--tote-text-muted)]" />
+          <UIcon name="i-coolicons-paste-round" class="size-3.5 text-[var(--tote-text-muted)]" />
           <span>Paste</span>
         </span>
         <UKbd value="enter" size="sm" />
@@ -108,7 +108,7 @@ function run(fn: () => void) {
         @click="run(() => emit('pastePlain', props.clip!))"
       >
         <span class="flex items-center gap-2">
-          <UIcon name="i-lucide-remove-formatting" class="size-3.5 text-[var(--tote-text-muted)]" />
+          <UIcon name="i-coolicons-eraser-round" class="size-3.5 text-[var(--tote-text-muted)]" />
           <span>{{ props.clip.kind === 'image' ? 'Paste file path' : 'Paste as plain text' }}</span>
         </span>
         <span class="inline-flex items-center gap-0.5">
@@ -122,7 +122,7 @@ function run(fn: () => void) {
         class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left transition-colors hover:bg-[var(--ui-bg-elevated)]"
         @click="run(() => emit('copyOnly', props.clip!))"
       >
-        <UIcon name="i-lucide-copy" class="size-3.5 text-[var(--tote-text-muted)]" />
+        <UIcon name="i-coolicons-copy-round" class="size-3.5 text-[var(--tote-text-muted)]" />
         <span>Copy only</span>
       </button>
 
@@ -135,7 +135,7 @@ function run(fn: () => void) {
         @click="run(() => emit('togglePreview', props.clip!))"
       >
         <span class="flex items-center gap-2">
-          <UIcon name="i-lucide-panel-right" class="size-3.5 text-[var(--tote-text-muted)]" />
+          <UIcon name="i-coolicons-panel-right-round" class="size-3.5 text-[var(--tote-text-muted)]" />
           <span>{{ props.previewOpen ? 'Hide preview' : 'Show preview' }}</span>
         </span>
         <span class="inline-flex items-center gap-0.5">
@@ -151,7 +151,7 @@ function run(fn: () => void) {
         @click="run(() => emit('transform', props.clip!))"
       >
         <span class="flex items-center gap-2">
-          <UIcon name="i-lucide-wand-sparkles" class="size-3.5 text-[var(--tote-text-muted)]" />
+          <UIcon name="i-coolicons-magic-wand-round" class="size-3.5 text-[var(--tote-text-muted)]" />
           <span>Transform...</span>
         </span>
         <span class="inline-flex items-center gap-0.5">
@@ -167,7 +167,7 @@ function run(fn: () => void) {
         @click="run(() => emit('redactAndCopy', props.clip!))"
       >
         <span class="flex items-center gap-2">
-          <UIcon name="i-lucide-shield-check" class="size-3.5 text-[var(--tote-text-muted)]" />
+          <UIcon name="i-coolicons-shield-check-round" class="size-3.5 text-[var(--tote-text-muted)]" />
           <span>Redact and copy</span>
         </span>
         <span class="inline-flex items-center gap-0.5">
@@ -185,7 +185,7 @@ function run(fn: () => void) {
         @click="run(() => emit('pickCollection', props.clip!))"
       >
         <span class="flex min-w-0 items-center gap-2">
-          <UIcon name="i-lucide-folder" class="size-3.5 shrink-0 text-[var(--tote-text-muted)]" />
+          <UIcon name="i-coolicons-folder-round" class="size-3.5 shrink-0 text-[var(--tote-text-muted)]" />
           <span class="truncate">
             {{ props.clip.collection ? `Collection: ${formatCollectionBreadcrumb(props.clip.collection)}` : 'Set collection...' }}
           </span>
@@ -198,7 +198,7 @@ function run(fn: () => void) {
         @click="run(() => emit('togglePin', props.clip!))"
       >
         <span class="flex items-center gap-2">
-          <UIcon :name="props.clip.pinned ? 'i-lucide-pin-off' : 'i-lucide-pin'" class="size-3.5 text-[var(--tote-text-muted)]" />
+          <UIcon :name="props.clip.pinned ? 'i-coolicons-pin-off-round' : 'i-coolicons-pin-round'" class="size-3.5 text-[var(--tote-text-muted)]" />
           <span>{{ props.clip.pinned ? 'Unpin' : 'Pin' }}</span>
         </span>
         <span class="inline-flex items-center gap-0.5">
@@ -213,7 +213,7 @@ function run(fn: () => void) {
         @click="run(() => emit('toggleBundle', props.clip!))"
       >
         <span class="flex items-center gap-2">
-          <UIcon name="i-lucide-layers" class="size-3.5 text-[var(--tote-text-muted)]" />
+          <UIcon name="i-coolicons-layers-round" class="size-3.5 text-[var(--tote-text-muted)]" />
           <span>{{ props.inBundle ? 'Remove from bundle' : 'Add to bundle' }}</span>
         </span>
         <span class="inline-flex items-center gap-0.5">
@@ -227,7 +227,7 @@ function run(fn: () => void) {
         class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left transition-colors hover:bg-[var(--ui-bg-elevated)]"
         @click="run(() => emit('toggleMcp', props.clip!))"
       >
-        <UIcon name="i-lucide-plug" class="size-3.5 text-[var(--tote-text-muted)]" />
+        <UIcon name="i-coolicons-plug-round" class="size-3.5 text-[var(--tote-text-muted)]" />
         <span>{{ props.clip.mcpShared ? 'Stop sharing with agents' : 'Share with agents' }}</span>
       </button>
 
@@ -239,7 +239,7 @@ function run(fn: () => void) {
         class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-red-500 transition-colors hover:bg-red-500/10"
         @click="run(() => emit('delete', props.clip!))"
       >
-        <UIcon name="i-lucide-trash-2" class="size-3.5" />
+        <UIcon name="i-coolicons-trash-round" class="size-3.5" />
         <span>Delete</span>
       </button>
     </div>

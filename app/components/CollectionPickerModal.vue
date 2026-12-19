@@ -94,7 +94,7 @@ function submitNew() {
             size="xs"
             color="neutral"
             variant="ghost"
-            icon="i-lucide-x"
+            icon="i-coolicons-close-round"
             class="shrink-0"
             aria-label="Close collection picker"
             @click="open = false"
@@ -160,7 +160,7 @@ function submitNew() {
                 size="xs"
                 color="primary"
                 variant="soft"
-                icon="i-lucide-folder-plus"
+                icon="i-coolicons-folder-plus-round"
                 :disabled="!canSubmitNew || saving"
                 :loading="saving"
               >
@@ -188,14 +188,14 @@ function submitNew() {
               >
                 <span class="flex min-w-0 items-center gap-1.5 truncate">
                   <UIcon
-                    :name="node.depth > 0 ? 'i-lucide-corner-down-right' : 'i-lucide-folder'"
+                    :name="node.depth > 0 ? 'i-coolicons-arrow-down-right-round' : 'i-coolicons-folder-round'"
                     class="size-3.5 shrink-0 opacity-75"
                   />
                   <span class="truncate">{{ node.name }}</span>
                 </span>
                 <UIcon
                   v-if="clip?.collection === node.path"
-                  name="i-lucide-check"
+                  name="i-coolicons-check-round"
                   class="size-3.5 shrink-0"
                 />
               </button>
@@ -209,7 +209,7 @@ function submitNew() {
             size="sm"
             color="neutral"
             variant="ghost"
-            icon="i-lucide-folder-x"
+            icon="i-coolicons-folder-close-round"
             :disabled="saving"
             @click="void assign(null)"
           >

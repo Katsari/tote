@@ -51,31 +51,57 @@ const FILE_CODE_EXTS = new Set([
 ])
 const FILE_ARCHIVE_EXTS = new Set(['ZIP', 'TAR', 'GZ', 'TGZ', 'BZ2', 'XZ', '7Z', 'RAR', 'DEB', 'RPM', 'DMG'])
 
-export function clipTypeIcon(clip: Clip): string {
-  if (clip.kind === 'image') return 'i-lucide-image'
+// Literal icon pairs so @nuxt/icon's static client-bundle scanner includes both variants.
+const CLIP_ICON_PAIRS = {
+  image: ['i-coolicons-image-round', 'i-coolicons-image-duotone-round'],
+  folder: ['i-coolicons-folder-round', 'i-coolicons-folder-duotone-round'],
+  files: ['i-coolicons-files-round', 'i-coolicons-files-duotone-round'],
+  fileCode: ['i-coolicons-file-code-round', 'i-coolicons-file-code-duotone-round'],
+  fileArchive: ['i-coolicons-file-archive-round', 'i-coolicons-file-archive-duotone-round'],
+  fileText: ['i-coolicons-file-text-round', 'i-coolicons-file-text-duotone-round'],
+  file: ['i-coolicons-file-round', 'i-coolicons-file-duotone-round'],
+  link: ['i-coolicons-link-round', 'i-coolicons-link-duotone-round'],
+  color: ['i-coolicons-eyedropper-round', 'i-coolicons-eyedropper-duotone-round'],
+  terminal: ['i-coolicons-terminal-round', 'i-coolicons-terminal-duotone-round'],
+  braces: ['i-coolicons-braces-round', 'i-coolicons-braces-duotone-round'],
+  database: ['i-coolicons-database-round', 'i-coolicons-database-duotone-round'],
+  code: ['i-coolicons-code-round', 'i-coolicons-code-duotone-round'],
+  palette: ['i-coolicons-palette-round', 'i-coolicons-palette-duotone-round'],
+  key: ['i-coolicons-key-round', 'i-coolicons-key-duotone-round'],
+} as const
+
+type ClipIconKey = keyof typeof CLIP_ICON_PAIRS
+
+function resolveClipIconKey(clip: Clip): ClipIconKey {
+  if (clip.kind === 'image') return 'image'
   if (clip.kind === 'file') {
     const ext = clip.language?.trim().toUpperCase() || ''
-    if (ext === 'DIR') return 'i-lucide-folder'
-    if (ext === 'FILES') return 'i-lucide-files'
-    if (FILE_CODE_EXTS.has(ext)) return 'i-lucide-file-code-2'
-    if (FILE_ARCHIVE_EXTS.has(ext)) return 'i-lucide-file-archive'
-    if (ext === 'PDF' || ext === 'MD' || ext === 'TXT' || ext === 'DOC' || ext === 'DOCX') return 'i-lucide-file-text'
-    return 'i-lucide-file'
+    if (ext === 'DIR') return 'folder'
+    if (ext === 'FILES') return 'files'
+    if (FILE_CODE_EXTS.has(ext)) return 'fileCode'
+    if (FILE_ARCHIVE_EXTS.has(ext)) return 'fileArchive'
+    if (ext === 'PDF' || ext === 'MD' || ext === 'TXT' || ext === 'DOC' || ext === 'DOCX') return 'fileText'
+    return 'file'
   }
-  if (clip.kind === 'link') return 'i-lucide-link-2'
-  if (clip.kind === 'color') return 'i-lucide-pipette'
+  if (clip.kind === 'link') return 'link'
+  if (clip.kind === 'color') return 'color'
   if (clip.kind === 'code') {
     const lang = clip.language?.trim().toUpperCase() || ''
-    if (lang === 'SH' || lang === 'BASH' || lang === 'ZSH') return 'i-lucide-terminal'
-    if (lang === 'JSON') return 'i-lucide-braces'
-    if (lang === 'SQL') return 'i-lucide-database'
-    if (lang === 'HTML' || lang === 'XML') return 'i-lucide-code-xml'
-    if (lang === 'CSS') return 'i-lucide-palette'
-    if (lang === 'MD') return 'i-lucide-file-text'
-    return 'i-lucide-file-code-2'
+    if (lang === 'SH' || lang === 'BASH' || lang === 'ZSH') return 'terminal'
+    if (lang === 'JSON') return 'braces'
+    if (lang === 'SQL') return 'database'
+    if (lang === 'HTML' || lang === 'XML') return 'code'
+    if (lang === 'CSS') return 'palette'
+    if (lang === 'MD') return 'fileText'
+    return 'fileCode'
   }
-  if (clip.expiresAt != null && !clip.pinned) return 'i-lucide-key-round'
-  return 'i-lucide-file-text'
+  if (clip.expiresAt != null && !clip.pinned) return 'key'
+  return 'fileText'
+}
+
+export function clipTypeIcon(clip: Clip, active = false): string {
+  const pair = CLIP_ICON_PAIRS[resolveClipIconKey(clip)]
+  return active ? pair[1] : pair[0]
 }
 
 const UUID_FILENAME_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]+$/i
@@ -160,12 +186,29 @@ export function splitShortcutKeys(shortcut: string | null | undefined): string[]
   return parts.length > 0 ? parts : ['Super', 'Alt', 'V']
 }
 
+export function formatShortcutKeyCap(key: string, displayServer?: string | null): string {
+  if (displayServer === 'windows' && key.toLowerCase() === 'super') {
+    return 'Win'
+  }
+  return key
+}
+
+export function formatShortcutLabel(shortcut: string | null | undefined, displayServer?: string | null): string {
+  return splitShortcutKeys(shortcut)
+    .map(key => formatShortcutKeyCap(key, displayServer))
+    .join('+')
+}
+
 const MODIFIER_CODES = new Set([
   'ControlLeft', 'ControlRight',
   'AltLeft', 'AltRight',
   'ShiftLeft', 'ShiftRight',
   'MetaLeft', 'MetaRight',
   'OSLeft', 'OSRight',
+])
+
+const MODIFIER_KEYS = new Set([
+  'Control', 'Alt', 'AltGraph', 'Shift', 'Meta', 'OS', 'Super', 'Hyper',
 ])
 
 const CODE_TO_SHORTCUT_KEY: Record<string, string> = {
@@ -203,14 +246,35 @@ export interface ShortcutKeyLikeEvent {
   altKey: boolean
   shiftKey: boolean
   metaKey: boolean
+  getModifierState?: (key: string) => boolean
 }
 
-export function activeModifiersFromKeyboardEvent(event: ShortcutKeyLikeEvent): string[] {
+export function isSuperKeyEvent(event: Pick<ShortcutKeyLikeEvent, 'code' | 'key'>): boolean {
+  return event.code === 'MetaLeft'
+    || event.code === 'MetaRight'
+    || event.code === 'OSLeft'
+    || event.code === 'OSRight'
+    || event.key === 'Meta'
+    || event.key === 'OS'
+    || event.key === 'Super'
+}
+
+export function activeModifiersFromKeyboardEvent(
+  event: ShortcutKeyLikeEvent,
+  options?: { forceSuper?: boolean },
+): string[] {
   const mods: string[] = []
   if (event.ctrlKey) mods.push('Ctrl')
   if (event.altKey) mods.push('Alt')
   if (event.shiftKey) mods.push('Shift')
-  if (event.metaKey) mods.push('Super')
+  const hasSuper = Boolean(
+    options?.forceSuper
+    || event.metaKey
+    || event.getModifierState?.('Meta')
+    || event.getModifierState?.('OS')
+    || event.getModifierState?.('Super'),
+  )
+  if (hasSuper) mods.push('Super')
   return mods
 }
 
@@ -219,11 +283,14 @@ export function activeModifiersFromKeyboardEvent(event: ShortcutKeyLikeEvent): s
  * (e.g. `Ctrl+Shift+X`, `Super+Alt+V`). Returns `null` for modifier-only presses
  * or keys without at least one modifier.
  */
-export function shortcutFromKeyboardEvent(event: ShortcutKeyLikeEvent): string | null {
+export function shortcutFromKeyboardEvent(
+  event: ShortcutKeyLikeEvent,
+  options?: { forceSuper?: boolean },
+): string | null {
   if (MODIFIER_CODES.has(event.code)) return null
-  if (event.key === 'Control' || event.key === 'Alt' || event.key === 'Shift' || event.key === 'Meta') return null
+  if (MODIFIER_KEYS.has(event.key)) return null
 
-  const mods = activeModifiersFromKeyboardEvent(event)
+  const mods = activeModifiersFromKeyboardEvent(event, options)
   if (mods.length === 0) return null
 
   let mainKey: string | null = null

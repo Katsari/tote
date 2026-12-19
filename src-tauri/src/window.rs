@@ -560,6 +560,15 @@ pub fn register_global_shortcut(
     shortcut: &str,
 ) -> bool {
     let trimmed = shortcut.trim();
+    #[cfg(target_os = "linux")]
+    if crate::clipboard::is_wayland_session() {
+        // Wayland compositors (Hyprland, Sway, GNOME, KDE) own global shortcuts;
+        // X11 XGrabKey only fires inside XWayland windows and misleads users.
+        state.set_shortcut_status(Some(trimmed.to_string()), false, None);
+        info!(shortcut = trimmed, "skipping X11 global shortcut registration on Wayland (managed by compositor)");
+        return false;
+    }
+
     match bind_shortcut_handler(app, state, trimmed) {
         Ok(()) => {
             state.set_shortcut_status(Some(trimmed.to_string()), true, None);
@@ -587,6 +596,12 @@ pub fn rebind_global_shortcut(
         return Err(ToteError::InvalidInput(
             "global shortcut cannot be empty".to_string(),
         ));
+    }
+
+    #[cfg(target_os = "linux")]
+    if crate::clipboard::is_wayland_session() {
+        state.set_shortcut_status(Some(trimmed.to_string()), false, None);
+        return Ok(trimmed.to_string());
     }
 
     let previous = state.active_shortcut.lock().ok().and_then(|g| g.clone());

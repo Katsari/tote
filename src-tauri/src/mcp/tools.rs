@@ -591,7 +591,7 @@ fn tool_bundle(server: &McpServer, _args: &Value) -> Value {
         }
         Ok(_) => {
             server.audit("tote_bundle", "success", 0, None);
-            tool_text("No active Context Bundle. Select 2 to 4 clips in Tote and press Ctrl+B to compile one.")
+            tool_text("No active Context Bundle. Select 2 or more clips in Tote and press Ctrl+B to compile one.")
         }
         Err(err) => {
             let msg = err.to_string();

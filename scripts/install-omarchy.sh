@@ -5,7 +5,7 @@ set -euo pipefail
 #
 # Usage:
 #   ./install-omarchy.sh              # Install from current extracted tarball, or fetch latest release
-#   ./install-omarchy.sh --version v0.4.0
+#   ./install-omarchy.sh --version v0.5.0
 #   ./install-omarchy.sh --no-hypr    # Skip Hyprland bindings.conf update
 #   ./install-omarchy.sh --uninstall  # Remove binaries, desktop entry, and Hyprland block
 
@@ -41,8 +41,10 @@ done
 
 MARKER_START="# >>> Tote >>>"
 MARKER_END="# <<< Tote <<<"
+LUA_MARKER_START="-- >>> Tote >>>"
+LUA_MARKER_END="-- <<< Tote <<<"
 
-detect_hypr_config() {
+detect_hypr_conf() {
   if [[ -f "${HOME}/.config/hypr/bindings.conf" ]]; then
     echo "${HOME}/.config/hypr/bindings.conf"
   elif [[ -f "${HOME}/.config/hypr/hyprland.conf" ]]; then
@@ -52,15 +54,21 @@ detect_hypr_config() {
   fi
 }
 
-remove_hypr_block() {
+is_omarchy_lua_hypr() {
+  [[ -f "${HOME}/.config/hypr/hyprland.lua" || -f "${HOME}/.config/hypr/bindings.lua" ]]
+}
+
+remove_marked_block() {
   local cfg="$1"
+  local start="$2"
+  local end="$3"
   [[ -f "${cfg}" ]] || return 0
-  if ! grep -qF "${MARKER_START}" "${cfg}"; then
+  if ! grep -qF "${start}" "${cfg}"; then
     return 0
   fi
   local tmp
   tmp="$(mktemp)"
-  awk -v s="${MARKER_START}" -v e="${MARKER_END}" '
+  awk -v s="${start}" -v e="${end}" '
     $0 == s { skip = 1; next }
     $0 == e { skip = 0; next }
     !skip { print }
@@ -68,19 +76,40 @@ remove_hypr_block() {
   mv "${tmp}" "${cfg}"
 }
 
+append_lua_block() {
+  local cfg="$1"
+  local body="$2"
+  cp "${cfg}" "${cfg}.tote.bak"
+  remove_marked_block "${cfg}" "${LUA_MARKER_START}" "${LUA_MARKER_END}"
+  cat >> "${cfg}" <<EOF
+
+${LUA_MARKER_START}
+${body}
+${LUA_MARKER_END}
+EOF
+  echo "Updated ${cfg} (backup at ${cfg}.tote.bak)."
+}
+
 if [[ "${UNINSTALL}" -eq 1 ]]; then
   echo "Removing Tote..."
+  pkill -x tote >/dev/null 2>&1 || true
   sudo rm -f /usr/local/bin/tote /usr/local/bin/tote-mcp \
     /usr/share/applications/Tote.desktop \
     /usr/share/icons/hicolor/256x256/apps/tote.png \
     /usr/share/icons/hicolor/128x128/apps/tote.png \
     /usr/share/icons/hicolor/32x32/apps/tote.png
-  hypr_cfg="$(detect_hypr_config)"
+  for lua_cfg in \
+    "${HOME}/.config/hypr/autostart.lua" \
+    "${HOME}/.config/hypr/bindings.lua" \
+    "${HOME}/.config/hypr/hyprland.lua"; do
+    remove_marked_block "${lua_cfg}" "${LUA_MARKER_START}" "${LUA_MARKER_END}"
+  done
+  hypr_cfg="$(detect_hypr_conf)"
   if [[ -n "${hypr_cfg}" ]]; then
-    remove_hypr_block "${hypr_cfg}"
-    if command -v hyprctl >/dev/null 2>&1; then
-      hyprctl reload >/dev/null 2>&1 || true
-    fi
+    remove_marked_block "${hypr_cfg}" "${MARKER_START}" "${MARKER_END}"
+  fi
+  if command -v hyprctl >/dev/null 2>&1; then
+    hyprctl reload >/dev/null 2>&1 || true
   fi
   echo "Tote uninstalled."
   exit 0
@@ -111,7 +140,7 @@ else
       | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
   fi
   if [[ -z "${VERSION}" ]]; then
-    echo "Could not determine latest Tote release tag. Pass --version v0.4.0 explicitly." >&2
+    echo "Could not determine latest Tote release tag. Pass --version v0.5.0 explicitly." >&2
     exit 1
   fi
 
@@ -160,12 +189,40 @@ if command -v pacman >/dev/null 2>&1 && ! command -v wtype >/dev/null 2>&1; then
   sudo pacman -S --needed --noconfirm wtype
 fi
 
+HYPR_CONFIGURED=0
 if [[ "${CONFIGURE_HYPR}" -eq 1 ]]; then
-  HYPR_CFG="$(detect_hypr_config)"
-  if [[ -n "${HYPR_CFG}" ]]; then
-    cp "${HYPR_CFG}" "${HYPR_CFG}.tote.bak"
-    remove_hypr_block "${HYPR_CFG}"
-    cat >> "${HYPR_CFG}" <<EOF
+  if is_omarchy_lua_hypr; then
+    AUTOSTART_LUA="${HOME}/.config/hypr/autostart.lua"
+    BINDINGS_LUA="${HOME}/.config/hypr/bindings.lua"
+    HYPRLAND_LUA="${HOME}/.config/hypr/hyprland.lua"
+
+    if [[ -f "${AUTOSTART_LUA}" ]]; then
+      append_lua_block "${AUTOSTART_LUA}" 'o.launch_on_start("tote --hidden")'
+    fi
+    if [[ -f "${BINDINGS_LUA}" ]]; then
+      append_lua_block "${BINDINGS_LUA}" 'o.bind("SUPER + ALT + V", "Tote", "tote --toggle")'
+    fi
+    if [[ -f "${HYPRLAND_LUA}" ]]; then
+      LUA_EXTRA=""
+      if [[ ! -f "${AUTOSTART_LUA}" ]]; then
+        LUA_EXTRA+='o.launch_on_start("tote --hidden")'$'\n'
+      fi
+      if [[ ! -f "${BINDINGS_LUA}" ]]; then
+        LUA_EXTRA+='o.bind("SUPER + ALT + V", "Tote", "tote --toggle")'$'\n'
+      fi
+      LUA_EXTRA+='o.window("tote", { float = true, center = true, size = { 860, 540 } })'
+      append_lua_block "${HYPRLAND_LUA}" "${LUA_EXTRA}"
+    fi
+    HYPR_CONFIGURED=1
+    if command -v hyprctl >/dev/null 2>&1; then
+      hyprctl reload >/dev/null 2>&1 || true
+    fi
+  else
+    HYPR_CFG="$(detect_hypr_conf)"
+    if [[ -n "${HYPR_CFG}" ]]; then
+      cp "${HYPR_CFG}" "${HYPR_CFG}.tote.bak"
+      remove_marked_block "${HYPR_CFG}" "${MARKER_START}" "${MARKER_END}"
+      cat >> "${HYPR_CFG}" <<EOF
 
 ${MARKER_START}
 exec-once = tote --hidden
@@ -173,15 +230,23 @@ bindd = SUPER ALT, V, Tote, exec, tote --toggle
 windowrule = float on, move onscreen cursor -120 -142, size 860 540, match:class ^(tote|Tote)\$
 ${MARKER_END}
 EOF
-    echo "Updated ${HYPR_CFG} (backup at ${HYPR_CFG}.tote.bak)."
-    if command -v hyprctl >/dev/null 2>&1; then
-      hyprctl reload >/dev/null 2>&1 || true
+      echo "Updated ${HYPR_CFG} (backup at ${HYPR_CFG}.tote.bak)."
+      HYPR_CONFIGURED=1
+      if command -v hyprctl >/dev/null 2>&1; then
+        hyprctl reload >/dev/null 2>&1 || true
+      fi
+    else
+      echo "No Hyprland config found at ~/.config/hypr/{bindings,hyprland}.{lua,conf}; skipping keybind setup."
     fi
-  else
-    echo "No Hyprland config found at ~/.config/hypr/{bindings,hyprland}.conf; skipping keybind setup."
   fi
 fi
 
 echo "Starting Tote quietly in the tray..."
+pkill -x tote >/dev/null 2>&1 || true
+sleep 0.2
 nohup /usr/local/bin/tote --hidden >/dev/null 2>&1 &
-echo "Done! Press Super+Alt+V to open Tote."
+if [[ "${HYPR_CONFIGURED}" -eq 1 ]]; then
+  echo "Done! Press Super+Alt+V to open Tote."
+else
+  echo "Done! Bind a shortcut to 'tote --toggle' in your desktop settings to open Tote."
+fi

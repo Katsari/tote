@@ -242,7 +242,7 @@ def main() -> None:
 
     brand_title = render_multiline_patch(['Tote'], FONT_SEMI, 94, DARK_TEXT)
     brand_sub = render_multiline_patch(['Local-first clipboard,', 'annotator, and MCP bridge'], FONT_REG, 34, DARK_MUTED)
-    brand_meta = render_multiline_patch(['Linux and macOS, zero cloud'], FONT_MONO, 24, MAUVE_BRIGHT)
+    brand_meta = render_multiline_patch(['Linux & Windows, zero cloud'], FONT_MONO, 24, MAUVE_BRIGHT)
     mark_static = render_tote_mark_rgba(144, 0.0, 0.0)
     footer_tag = render_multiline_patch(['Tote'], FONT_SEMI, 28, DARK_MUTED)
 

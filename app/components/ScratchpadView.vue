@@ -123,14 +123,14 @@ const languageButtonLabel = computed(() =>
 const languageMenuItems = computed<DropdownMenuItem[][]>(() => {
   const autoItem: DropdownMenuItem = {
     label: `Auto (${EDITOR_LANG_LABELS[detectedLanguage.value]})`,
-    icon: activeLanguageMode.value === 'auto' ? 'i-lucide-check' : 'i-lucide-sparkles',
+    icon: activeLanguageMode.value === 'auto' ? 'i-coolicons-check-round' : 'i-coolicons-sparkles-round',
     onSelect: () => {
       if (activePadId.value) tabLanguageModes[activePadId.value] = 'auto'
     },
   }
   const explicitItems: DropdownMenuItem[] = EDITOR_LANG_ORDER.map(lang => ({
     label: EDITOR_LANG_LABELS[lang],
-    icon: activeLanguageMode.value === lang ? 'i-lucide-check' : undefined,
+    icon: activeLanguageMode.value === lang ? 'i-coolicons-check-round' : undefined,
     onSelect: () => {
       if (activePadId.value) tabLanguageModes[activePadId.value] = lang
     },
@@ -407,7 +407,7 @@ async function cleanupActiveTab() {
               aria-label="Rename tab"
               @click.stop="startRename(pad.id)"
             >
-              <UIcon name="i-lucide-pencil" class="size-3" />
+              <UIcon name="i-coolicons-pencil-round" class="size-3" />
             </button>
 
             <button
@@ -420,7 +420,7 @@ async function cleanupActiveTab() {
               aria-label="Close tab"
               @click.stop="void removeTab(pad.id)"
             >
-              <UIcon name="i-lucide-x" class="size-3" />
+              <UIcon name="i-coolicons-close-round" class="size-3" />
             </button>
           </template>
         </div>
@@ -430,7 +430,7 @@ async function cleanupActiveTab() {
             size="xs"
             color="neutral"
             variant="ghost"
-            icon="i-lucide-plus"
+            icon="i-coolicons-plus-round"
             :disabled="addingTab"
             class="shrink-0"
             aria-label="New tab"
@@ -449,7 +449,7 @@ async function cleanupActiveTab() {
           size="sm"
           color="neutral"
           variant="ghost"
-          :icon="previewingMarkdown ? 'i-lucide-code-2' : 'i-lucide-eye'"
+          :icon="previewingMarkdown ? 'i-coolicons-code-round' : 'i-coolicons-eye-round'"
           @click="previewingMarkdown = !previewingMarkdown"
         >
           {{ previewingMarkdown ? 'Edit' : 'Preview' }}
@@ -460,7 +460,7 @@ async function cleanupActiveTab() {
             size="sm"
             color="neutral"
             variant="ghost"
-            trailing-icon="i-lucide-chevron-down"
+            trailing-icon="i-coolicons-chevron-down-round"
             aria-label="Select editor language"
           >
             {{ languageButtonLabel }}
@@ -472,7 +472,7 @@ async function cleanupActiveTab() {
           size="sm"
           :color="copiedTab ? 'primary' : 'neutral'"
           :variant="copiedTab ? 'soft' : 'ghost'"
-          :icon="copiedTab ? 'i-lucide-check' : 'i-lucide-copy'"
+          :icon="copiedTab ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
           :disabled="!editorContent"
           @click="void copyActiveTab()"
         >
@@ -484,7 +484,7 @@ async function cleanupActiveTab() {
           size="sm"
           color="neutral"
           variant="ghost"
-          icon="i-lucide-sparkles"
+          icon="i-coolicons-sparkles-round"
           :loading="store.aiRunning.value"
           :disabled="store.aiRunning.value"
           @click="void cleanupActiveTab()"
