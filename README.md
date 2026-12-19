@@ -1,8 +1,27 @@
-# Tote
+<p align="center">
+  <img src="docs/assets/tote-readme-hero.png" alt="Tote: Carry everything you copy. Local-first clipboard, screenshot annotator, and MCP bridge in Carbon Graphite dark mode" width="100%" />
+</p>
 
-A fast, local-first clipboard manager, screenshot annotator, and scratchpad for Linux and macOS, with an optional local MCP server for coding agents.
+<p align="center">
+  <strong>A fast, local-first clipboard manager, screenshot annotator, and scratchpad for Linux and macOS.</strong><br />
+  Everything stays on your device. No account, no cloud sync, no subscription.
+</p>
 
-Everything stays on your device. No account, no cloud sync, no subscription.
+<p align="center">
+  <a href="#install">Install</a> &nbsp;|&nbsp;
+  <a href="#watch-it-in-action">Launch film</a> &nbsp;|&nbsp;
+  <a href="#keyboard-shortcuts">Shortcuts</a> &nbsp;|&nbsp;
+  <a href="#connect-a-coding-agent-mcp">MCP for agents</a> &nbsp;|&nbsp;
+  <a href="https://github.com/Katsari/tote/releases">Releases</a>
+</p>
+
+## Watch it in action
+
+<p align="center">
+  <a href="launch-film/tote-launch-film.mp4">
+    <img src="docs/assets/tote-launch-poster.png" alt="Watch the 40-second Tote launch film" width="88%" />
+  </a>
+</p>
 
 ## What Tote does
 
