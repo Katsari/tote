@@ -1,6 +1,6 @@
 [package]
 name = "tote"
-version = "0.5.1"
+version = "0.5.2"
 description = "Fast, local-first clipboard shelf, scratchpad, and local MCP bridge."
 edition = "2024"
 rust-version = "1.95"

@@ -1,6 +1,6 @@
 {
   "name": "tote",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -45,12 +45,13 @@
     "@vueuse/nuxt": "^15.1.0",
     "ai": "^7.1.6",
     "codemirror": "^6.0.2",
-    "evlog": "^2.40.1",
+    "evlog": "^2.41.0",
     "nuxt": "^4.7.1",
     "perfect-freehand": "^1.2.3",
     "turndown": "^7.2.5"
   },
   "devDependencies": {
+    "@evlog/cli": "^0.14.0",
     "@iconify-json/coolicons": "^1.2.6",
     "@tanstack/intent": "latest",
     "@tauri-apps/cli": "^2.10.0",
