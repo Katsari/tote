@@ -700,6 +700,22 @@ export function useToteBridge() {
     return invoke<string | null>('detect_language', { content })
   }
 
+  async function getDiagnosticLog(maxLines = 200): Promise<string> {
+    if (!isTauri()) {
+      return `Tote Diagnostics\nRuntime: browser preview\n\n--- Recent logs (last ${maxLines} lines) ---\n(browser preview has no local log file)\n`
+    }
+    const { invoke } = await loadTauriCore()
+    return invoke<string>('get_diagnostic_log', { maxLines })
+  }
+
+  async function openLogsFolder(): Promise<string> {
+    if (!isTauri()) {
+      return ''
+    }
+    const { invoke } = await loadTauriCore()
+    return invoke<string>('open_logs_folder')
+  }
+
   return {
     getHealth,
     listClips,
@@ -746,6 +762,8 @@ export function useToteBridge() {
     hideWindow,
     setEditorExpanded,
     detectLanguage,
+    getDiagnosticLog,
+    openLogsFolder,
     onClipAdded,
     onWindowShown,
     onWindowModeChanged,

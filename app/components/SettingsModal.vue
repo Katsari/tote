@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AiProvider, AppSettings, ClipSortOrder } from '~/types/tote'
-import { writeSystemClipboard } from '~/composables/useToteBridge'
+import { isTauri, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
 import {
   activeModifiersFromKeyboardEvent,
   formatShortcutKeyCap,
@@ -48,7 +48,10 @@ const isWindows = computed(() => store.health.value?.displayServer === 'windows'
 const displayServer = computed(() => store.health.value?.displayServer ?? null)
 
 const store = useToteStore()
+const bridge = useToteBridge()
 const toast = useToast()
+const copiedLogs = ref(false)
+let copiedLogsTimer: ReturnType<typeof setTimeout> | null = null
 const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
 const draft = ref<AppSettings>({ ...DEFAULT_APP_SETTINGS })
 const recordingShortcut = ref(false)
@@ -69,6 +72,10 @@ function clearTimers() {
   if (savedBadgeTimer) {
     clearTimeout(savedBadgeTimer)
     savedBadgeTimer = null
+  }
+  if (copiedLogsTimer) {
+    clearTimeout(copiedLogsTimer)
+    copiedLogsTimer = null
   }
 }
 
@@ -293,6 +300,40 @@ async function copyHyprlandConfig() {
     toast.add({
       title: 'Copy failed',
       description: formatUserError(err, 'Try copying it again.'),
+      color: 'error',
+    })
+  }
+}
+
+async function copyDiagnosticLog() {
+  try {
+    const report = await bridge.getDiagnosticLog(200)
+    await writeSystemClipboard(report)
+    copiedLogs.value = true
+    store.announce('Copied diagnostic log')
+    if (copiedLogsTimer) clearTimeout(copiedLogsTimer)
+    copiedLogsTimer = setTimeout(() => {
+      copiedLogs.value = false
+      copiedLogsTimer = null
+    }, 1500)
+  }
+  catch (err) {
+    toast.add({
+      title: 'Could not copy diagnostic log',
+      description: formatUserError(err, 'Try again in a moment.'),
+      color: 'error',
+    })
+  }
+}
+
+async function openLogsFolder() {
+  try {
+    await bridge.openLogsFolder()
+  }
+  catch (err) {
+    toast.add({
+      title: 'Could not open logs folder',
+      description: formatUserError(err, 'Try opening it from your file manager.'),
       color: 'error',
     })
   }
@@ -684,6 +725,40 @@ async function copyHyprlandConfig() {
                 </div>
                 <USwitch v-model="draft.mcpAllowReadLatest" size="sm" class="shrink-0" />
               </label>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-2.5 border-t border-[var(--tote-border)] pt-5">
+            <div>
+              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
+                Troubleshooting
+              </h3>
+              <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">
+                Logs stay on this device and strip secrets before writing to disk.
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <UButton
+                type="button"
+                size="xs"
+                :color="copiedLogs ? 'primary' : 'neutral'"
+                variant="soft"
+                :icon="copiedLogs ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
+                @click="void copyDiagnosticLog()"
+              >
+                {{ copiedLogs ? 'Copied log' : 'Copy diagnostic log' }}
+              </UButton>
+              <UButton
+                v-if="isTauri()"
+                type="button"
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                icon="i-coolicons-folder-open-round"
+                @click="void openLogsFolder()"
+              >
+                Open logs folder
+              </UButton>
             </div>
           </div>
         </form>

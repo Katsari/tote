@@ -59,18 +59,35 @@ export function logClientEvent(
   forwardToTauri(level, operation, fields)
 }
 
-/** Emits a structured client error event without raw user content. */
+export interface ClientErrorFields extends Record<string, unknown> {
+  why?: string
+  fix?: string
+}
+
+function readErrorMeta(error: unknown): { why?: string, fix?: string } {
+  if (!error || typeof error !== 'object') return {}
+  const record = error as Record<string, unknown>
+  return {
+    why: typeof record.why === 'string' && record.why ? record.why : undefined,
+    fix: typeof record.fix === 'string' && record.fix ? record.fix : undefined,
+  }
+}
+
+/** Emits a structured client error event with optional why/fix context and no raw user content. */
 export function logClientError(
   operation: string,
   error: unknown,
-  fields: Record<string, unknown> = {},
+  fields: ClientErrorFields = {},
 ): void {
   const message = error instanceof Error ? error.message : String(error)
   const name = error instanceof Error ? error.name : 'Error'
-  const payload = {
+  const meta = readErrorMeta(error)
+  const payload: Record<string, unknown> = {
     error: { name, message },
     ...fields,
   }
+  if (meta.why && !payload.why) payload.why = meta.why
+  if (meta.fix && !payload.fix) payload.fix = meta.fix
   log.error({
     operation,
     ...payload,

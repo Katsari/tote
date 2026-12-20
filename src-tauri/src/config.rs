@@ -3,6 +3,7 @@
 pub const BUNDLE_ID: &str = "dev.tote.desktop";
 pub const DB_FILENAME: &str = "tote.db";
 pub const IMAGES_DIRNAME: &str = "images";
+pub const LOGS_DIRNAME: &str = "logs";
 
 pub const DEFAULT_SHORTCUT: &str = "Super+Alt+V";
 pub const DEFAULT_HISTORY_LIMIT: usize = 1000;

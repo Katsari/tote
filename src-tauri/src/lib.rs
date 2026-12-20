@@ -214,6 +214,8 @@ pub fn run() {
             commands::set_editor_expanded,
             commands::detect_language,
             commands::log_client_event,
+            commands::get_diagnostic_log,
+            commands::open_logs_folder,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tote");

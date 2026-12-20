@@ -1030,3 +1030,86 @@ pub fn log_client_event(level: String, operation: String, fields: Option<serde_j
         }
     }
 }
+
+fn read_os_label() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(content) = std::fs::read_to_string("/etc/os-release") {
+            for line in content.lines() {
+                if let Some(val) = line.strip_prefix("PRETTY_NAME=") {
+                    let clean = val.trim().trim_matches('"');
+                    if !clean.is_empty() {
+                        return format!("{clean} ({})", std::env::consts::ARCH);
+                    }
+                }
+            }
+        }
+    }
+    format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+#[tauri::command]
+pub fn get_diagnostic_log(
+    state: State<'_, AppState>,
+    max_lines: Option<usize>,
+) -> ToteResult<String> {
+    let limit = max_lines.unwrap_or(200).clamp(1, 1000);
+    let logs_dir = crate::log_fmt::active_logs_dir().ok_or_else(|| {
+        ToteError::InvalidInput("Could not resolve logs directory".to_string())
+    })?;
+    let recent = crate::log_fmt::read_recent_logs(&logs_dir, limit);
+
+    let mut report = String::new();
+    report.push_str(&format!(
+        "Tote Diagnostics\nVersion: {}\nOS: {}\nDisplay server: {}\nWatcher active: {}\nShortcut: {} (registered: {})\nLogs folder: {}\n",
+        env!("CARGO_PKG_VERSION"),
+        read_os_label(),
+        current_session_type(),
+        state.watcher_active,
+        state.window_state.active_shortcut(),
+        state.window_state.is_shortcut_registered(),
+        crate::log_fmt::display_sanitized_path(&logs_dir),
+    ));
+    if let Some(err) = state.window_state.shortcut_error() {
+        report.push_str(&format!("Shortcut error: {err}\n"));
+    }
+    report.push_str(&format!("\n--- Recent logs (last {limit} lines) ---\n"));
+    if recent.is_empty() {
+        report.push_str("(no log entries yet)\n");
+    } else {
+        report.push_str(&recent);
+        report.push('\n');
+    }
+    Ok(report)
+}
+
+#[tauri::command]
+pub fn open_logs_folder() -> ToteResult<String> {
+    let logs_dir = crate::log_fmt::active_logs_dir().ok_or_else(|| {
+        ToteError::InvalidInput("Could not resolve logs directory".to_string())
+    })?;
+    std::fs::create_dir_all(&logs_dir)?;
+
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(&logs_dir);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(&logs_dir);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("explorer");
+        c.arg(&logs_dir);
+        c
+    };
+
+    cmd.spawn()
+        .map_err(|err| ToteError::InvalidInput(format!("Could not open logs folder: {err}")))?;
+    Ok(logs_dir.to_string_lossy().into_owned())
+}
