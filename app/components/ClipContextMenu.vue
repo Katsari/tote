@@ -85,7 +85,7 @@ function run(fn: () => void) {
       v-if="props.clip"
       ref="menuRef"
       role="menu"
-      class="fixed z-50 min-w-[216px] rounded-md border border-[var(--tote-border-strong)] bg-[var(--tote-surface)] p-1 text-xs text-[var(--tote-text)] shadow-lg"
+      class="fixed z-50 min-w-[216px] rounded-md border border-[var(--tote-border-strong)] bg-[var(--tote-surface)] p-1 text-xs text-[var(--tote-text)] shadow-[var(--tote-shadow-popover)]"
       :style="{ left: `${pos.left}px`, top: `${pos.top}px` }"
       @contextmenu.prevent
     >
@@ -236,7 +236,7 @@ function run(fn: () => void) {
       <button
         type="button"
         role="menuitem"
-        class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-red-500 transition-colors hover:bg-red-500/10"
+        class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-[var(--tote-danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--tote-danger)_12%,transparent)]"
         @click="run(() => emit('delete', props.clip!))"
       >
         <UIcon name="i-coolicons-trash-round" class="size-3.5" />

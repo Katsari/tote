@@ -14,7 +14,8 @@ const ClipPreviewPane = defineAsyncComponent(() => import('~/components/ClipPrev
 const ImageAnnotationModal = defineAsyncComponent(() => import('~/components/ImageAnnotationModal.vue'))
 
 const ROW_HEIGHT = 36
-const HEADER_HEIGHT = 28
+const HEADER_HEIGHT = 26
+const HEADER_HEIGHT_SPACED = 36
 const store = useToteStore()
 
 const searchInputRef = ref<{ inputRef?: HTMLInputElement | null } | null>(null)
@@ -249,7 +250,7 @@ function gridColumnCount(): number {
 }
 
 type DisplayRow
-  = | { kind: 'header', key: string, label: string, count: number }
+  = | { kind: 'header', key: string, label: string, count: number, spaced?: boolean }
     | { kind: 'clip', key: string, clip: Clip, index: number }
 
 const displayRows = computed<DisplayRow[]>(() => {
@@ -278,7 +279,7 @@ const displayRows = computed<DisplayRow[]>(() => {
     }
     if (!clip.pinned && !insertedRecentHeader) {
       insertedRecentHeader = true
-      out.push({ kind: 'header', key: 'hdr-recent', label: 'Most recent', count: recentCount })
+      out.push({ kind: 'header', key: 'hdr-recent', label: 'Most recent', count: recentCount, spaced: true })
     }
     out.push({ kind: 'clip', key: clip.id, clip, index: i })
   }
@@ -300,7 +301,13 @@ const clipIndexToVirtualIndex = computed(() => {
 const virtualizerOptions = computed(() => ({
   count: displayRows.value.length,
   getScrollElement: () => listContainerRef.value,
-  estimateSize: (idx: number) => displayRows.value[idx]?.kind === 'header' ? HEADER_HEIGHT : ROW_HEIGHT,
+  estimateSize: (idx: number) => {
+    const row = displayRows.value[idx]
+    if (row?.kind === 'header') {
+      return row.spaced ? HEADER_HEIGHT_SPACED : HEADER_HEIGHT
+    }
+    return ROW_HEIGHT
+  },
   paddingStart: 6,
   paddingEnd: 6,
   overscan: 8,
@@ -324,6 +331,13 @@ const visibleVirtualRows = computed(() => {
 
 const hasPinnedSection = computed(() => displayRows.value[0]?.kind === 'header')
 const hidePinIconInRows = computed(() => hasPinnedSection.value || quickFilter.value === 'pins')
+const isFirstRunEmpty = computed(() =>
+  !store.loadingClips.value
+  && store.clips.value.length === 0
+  && !store.searchQuery.value
+  && store.quickFilter.value === 'all'
+  && !store.selectedCollection.value,
+)
 
 const bundlePosById = computed(() => {
   const map = new Map<string, number>()
@@ -584,7 +598,7 @@ function closeRowContextMenu() {
         </template>
       </UInput>
 
-      <div class="flex shrink-0 items-center gap-1.5">
+      <div v-if="!isFirstRunEmpty" class="flex shrink-0 items-center gap-1.5">
         <UPopover
           v-model:open="typeMenuOpen"
           mode="hover"
@@ -613,12 +627,16 @@ function closeRowContextMenu() {
                 type="button"
                 class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors duration-100 hover:bg-[var(--ui-bg-elevated)]"
                 :class="quickFilter === value
-                  ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent)]'
+                  ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent-text)]'
                   : 'text-[var(--tote-text)]'"
                 @click="selectQuickFilter(value)"
               >
                 <span class="flex items-center gap-2">
-                  <UIcon :name="FILTER_ICONS[value]" class="size-3.5 shrink-0 opacity-80" />
+                  <UIcon
+                    :name="FILTER_ICONS[value]"
+                    class="size-3.5 shrink-0"
+                    :class="quickFilter === value ? 'text-[var(--tote-accent-text)]' : 'text-[var(--tote-text-muted)]'"
+                  />
                   <span>{{ FILTER_LABELS[value] }}</span>
                 </span>
                 <UIcon v-if="quickFilter === value" name="i-coolicons-check-round" class="size-3.5 shrink-0" />
@@ -681,12 +699,16 @@ function closeRowContextMenu() {
                       type="button"
                       class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--ui-bg-elevated)]"
                       :class="!store.selectedCollection.value
-                        ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent)]'
+                        ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent-text)]'
                         : 'text-[var(--tote-text)]'"
                       @click="selectCollectionFilter(null)"
                     >
                       <span class="flex items-center gap-1.5">
-                        <UIcon name="i-coolicons-folder-round" class="size-3.5 shrink-0 opacity-75" />
+                        <UIcon
+                          name="i-coolicons-folder-round"
+                          class="size-3.5 shrink-0"
+                          :class="!store.selectedCollection.value ? 'text-[var(--tote-accent-text)]' : 'text-[var(--tote-text-muted)]'"
+                        />
                         <span>All collections</span>
                       </span>
                       <UIcon v-if="!store.selectedCollection.value" name="i-coolicons-check-round" class="size-3.5 shrink-0" />
@@ -754,7 +776,7 @@ function closeRowContextMenu() {
                       type="button"
                       class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--ui-bg-elevated)]"
                       :class="store.selectedCollection.value === node.path
-                        ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent)]'
+                        ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent-text)]'
                         : 'text-[var(--tote-text)]'"
                       :style="{ paddingLeft: `${8 + node.depth * 14}px` }"
                       @click="selectCollectionFilter(node.path)"
@@ -762,7 +784,8 @@ function closeRowContextMenu() {
                       <span class="flex min-w-0 items-center gap-1.5 truncate">
                         <UIcon
                           :name="node.depth > 0 ? 'i-coolicons-arrow-down-right-round' : 'i-coolicons-folder-round'"
-                          class="size-3.5 shrink-0 opacity-75"
+                          class="size-3.5 shrink-0"
+                          :class="store.selectedCollection.value === node.path ? 'text-[var(--tote-accent-text)]' : 'text-[var(--tote-text-muted)]'"
                         />
                         <span class="truncate">{{ node.name }}</span>
                       </span>
@@ -885,6 +908,9 @@ function closeRowContextMenu() {
             </p>
           </template>
           <template v-else>
+            <span class="mb-2 flex size-10 items-center justify-center rounded-lg bg-[var(--tote-surface-subtle)] text-[var(--tote-accent-text)]">
+              <UIcon name="i-coolicons-clipboard-list-duotone-round" class="size-5" />
+            </span>
             <p class="text-sm font-medium text-[var(--tote-text)]">
               Copy anything to fill the shelf
             </p>
@@ -933,11 +959,12 @@ function closeRowContextMenu() {
             <div
               v-if="row.kind === 'header'"
               role="presentation"
-              class="absolute left-0 right-0 top-0 flex h-7 items-center justify-between px-3.5 text-[11px] font-medium text-[var(--tote-text-muted)]"
+              class="absolute left-0 right-0 top-0 flex items-end justify-between px-3.5 pb-1 text-[11px] font-medium text-[var(--tote-text-muted)]"
+              :class="row.spaced ? 'h-9' : 'h-[26px]'"
               :style="{ transform: `translateY(${row.start}px)` }"
             >
               <span>{{ row.label }}</span>
-              <span class="tote-meta-mono font-mono tabular-nums opacity-75">{{ row.count }}</span>
+              <span class="tote-meta-mono font-mono tabular-nums text-[var(--tote-text-dimmed)]">{{ row.count }}</span>
             </div>
             <ClipListRow
               v-else
@@ -1006,7 +1033,7 @@ function closeRowContextMenu() {
           Pick at least 2 clips
         </span>
       </div>
-      <div class="flex shrink-0 items-center gap-1.5">
+      <div v-if="!isFirstRunEmpty" class="flex shrink-0 items-center gap-1.5">
         <UButton
           size="xs"
           color="primary"

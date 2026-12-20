@@ -154,7 +154,7 @@ watch(() => props.selectedIndex, (idx) => {
         @contextmenu.prevent.stop="emit('contextmenu', clip, $event)"
         @dragstart="handleClipDragStart(clip, $event)"
       >
-        <div class="relative aspect-[16/10] w-full overflow-hidden bg-[var(--tote-surface-subtle)]">
+        <div class="relative aspect-[16/10] w-full overflow-hidden bg-[var(--tote-surface-subtle)] after:pointer-events-none after:absolute after:inset-0 after:shadow-[inset_0_0_0_1px_rgba(0,0,0,0.08)] dark:after:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.10)]">
           <img
             v-if="getImageSrc(clip)"
             :src="getImageSrc(clip)!"
@@ -176,7 +176,7 @@ watch(() => props.selectedIndex, (idx) => {
           <button
             v-if="props.bundleActive"
             type="button"
-            class="tote-meta-mono absolute left-1.5 top-1.5 flex h-5 w-5 cursor-pointer items-center justify-center rounded-sm border font-mono text-[11px] tabular-nums"
+            class="tote-meta-mono absolute left-1.5 top-1.5 z-10 flex h-5 w-5 cursor-pointer items-center justify-center rounded-sm border font-mono text-[11px] tabular-nums shadow-sm backdrop-blur-xs"
             :class="
               props.bundlePosition(clip.id) > 0
                 ? 'border-[var(--tote-accent)] bg-[var(--tote-accent)] text-[var(--tote-surface)]'
@@ -189,7 +189,7 @@ watch(() => props.selectedIndex, (idx) => {
           </button>
           <span
             v-else-if="idx < 9"
-            class="tote-meta-mono absolute left-1.5 top-1.5 flex h-4 min-w-4 items-center justify-center rounded-xs border border-[var(--tote-border)] bg-[var(--tote-surface)]/90 px-1 font-mono text-[10px] tabular-nums transition-opacity duration-100"
+            class="tote-meta-mono absolute left-1.5 top-1.5 z-10 flex h-4 min-w-4 items-center justify-center rounded-xs border border-[var(--tote-border)] bg-[var(--tote-surface)]/90 px-1 font-mono text-[11px] tabular-nums shadow-sm backdrop-blur-xs transition-opacity duration-100"
             :class="props.selectedIndex === idx
               ? 'font-semibold text-[var(--tote-accent-text)] opacity-100'
               : 'text-[var(--tote-text-muted)] opacity-0 group-hover:opacity-100'"
@@ -199,7 +199,7 @@ watch(() => props.selectedIndex, (idx) => {
 
           <span
             v-if="clip.pinned"
-            class="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-xs border border-[var(--tote-border)] bg-[var(--tote-surface)]/90 text-[var(--tote-accent-text)]"
+            class="absolute right-1.5 top-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-xs border border-[var(--tote-border)] bg-[var(--tote-surface)]/90 text-[var(--tote-accent-text)] shadow-sm backdrop-blur-xs"
             title="Pinned"
           >
             <UIcon name="i-coolicons-pin-round" class="size-3" />
@@ -212,7 +212,7 @@ watch(() => props.selectedIndex, (idx) => {
           </span>
           <span
             v-if="clip.width && clip.height"
-            class="tote-meta-mono shrink-0 font-mono text-[10px] tabular-nums text-[var(--tote-text-muted)]"
+            class="tote-meta-mono shrink-0 font-mono text-[11px] tabular-nums text-[var(--tote-text-dimmed)]"
           >
             {{ clip.width }}×{{ clip.height }}
           </span>

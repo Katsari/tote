@@ -340,12 +340,12 @@ async function copyHyprlandConfig() {
         </div>
 
         <form class="flex max-h-[75vh] flex-col gap-6 overflow-y-auto px-5 py-4 text-xs" @submit.prevent="void persistDraft()">
-          <div class="flex flex-col gap-2.5">
+          <div class="flex flex-col gap-3.5">
             <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
               Optional AI
             </h3>
 
-            <label class="flex flex-col gap-1">
+            <label class="flex flex-col gap-1.5">
               <span class="font-medium text-[var(--tote-text)]">Provider</span>
               <USelect
                 :model-value="draft.aiProvider"
@@ -359,7 +359,7 @@ async function copyHyprlandConfig() {
             </label>
 
             <template v-if="draft.aiProvider !== 'disabled'">
-              <label class="flex flex-col gap-1">
+              <label class="flex flex-col gap-1.5">
                 <span class="font-medium text-[var(--tote-text)]">
                   API key
                   <span v-if="activeDefaults && !activeDefaults.requiresKey" class="font-normal text-[var(--tote-text-muted)]">
@@ -377,7 +377,7 @@ async function copyHyprlandConfig() {
                 />
               </label>
 
-              <label class="flex flex-col gap-1">
+              <label class="flex flex-col gap-1.5">
                 <span class="font-medium text-[var(--tote-text)]">Base URL</span>
                 <UInput
                   v-model="draft.aiBaseUrl"
@@ -389,7 +389,7 @@ async function copyHyprlandConfig() {
                 />
               </label>
 
-              <label class="flex flex-col gap-1">
+              <label class="flex flex-col gap-1.5">
                 <span class="font-medium text-[var(--tote-text)]">Model</span>
                 <UInput
                   v-model="draft.aiModel"
@@ -401,39 +401,41 @@ async function copyHyprlandConfig() {
                 />
               </label>
 
-              <div class="grid grid-cols-2 gap-2.5">
-                <label class="flex flex-col gap-1">
-                  <span class="font-medium text-[var(--tote-text)]">Quick tasks effort</span>
-                  <UInput
-                    v-model="draft.aiEffortQuick"
-                    size="sm"
-                    autocomplete="off"
-                    spellcheck="false"
-                    :placeholder="DEFAULT_AI_EFFORT_QUICK"
-                    class="w-full font-mono"
-                  />
-                </label>
+              <div class="flex flex-col gap-1.5">
+                <div class="grid grid-cols-2 gap-2.5">
+                  <label class="flex flex-col gap-1.5">
+                    <span class="font-medium text-[var(--tote-text)]">Quick tasks effort</span>
+                    <UInput
+                      v-model="draft.aiEffortQuick"
+                      size="sm"
+                      autocomplete="off"
+                      spellcheck="false"
+                      :placeholder="DEFAULT_AI_EFFORT_QUICK"
+                      class="w-full font-mono"
+                    />
+                  </label>
 
-                <label class="flex flex-col gap-1">
-                  <span class="font-medium text-[var(--tote-text)]">Complex tasks effort</span>
-                  <UInput
-                    v-model="draft.aiEffortComplex"
-                    size="sm"
-                    autocomplete="off"
-                    spellcheck="false"
-                    :placeholder="DEFAULT_AI_EFFORT_COMPLEX"
-                    class="w-full font-mono"
-                  />
-                </label>
+                  <label class="flex flex-col gap-1.5">
+                    <span class="font-medium text-[var(--tote-text)]">Complex tasks effort</span>
+                    <UInput
+                      v-model="draft.aiEffortComplex"
+                      size="sm"
+                      autocomplete="off"
+                      spellcheck="false"
+                      :placeholder="DEFAULT_AI_EFFORT_COMPLEX"
+                      class="w-full font-mono"
+                    />
+                  </label>
+                </div>
+                <span class="text-[11px] leading-snug text-[var(--tote-text-muted)]">
+                  Quick: clean up, summarize, translate. Complex: explain error, agent prompt, screenshot, bundle. Values: provider-default, none, minimal, low, medium, high, xhigh, max.
+                </span>
               </div>
-              <span class="text-[11px] text-[var(--tote-text-muted)]">
-                Quick: clean up, summarize, translate. Complex: explain error, agent prompt, screenshot, bundle. Values: provider-default, none, minimal, low, medium, high, xhigh, max.
-              </span>
             </template>
           </div>
 
-          <div class="flex flex-col gap-2.5 border-t border-[var(--tote-border)] pt-5">
-            <div class="flex items-center justify-between gap-2">
+          <div class="flex flex-col gap-3 border-t border-[var(--tote-border)] pt-5">
+            <div class="flex items-baseline justify-between gap-2">
               <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
                 Global shortcut
               </h3>
@@ -568,117 +570,121 @@ async function copyHyprlandConfig() {
             </div>
           </div>
 
-          <div class="flex flex-col gap-2.5 border-t border-[var(--tote-border)] pt-5">
+          <div class="flex flex-col gap-4 border-t border-[var(--tote-border)] pt-5">
             <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
               Clipboard and MCP
             </h3>
 
-            <label class="flex flex-col gap-1">
-              <span class="font-medium text-[var(--tote-text)]">History limit</span>
-              <USelect
-                :model-value="draft.historyLimit"
-                :items="historyLimitOptions"
-                value-key="value"
-                label-key="label"
-                size="sm"
-                class="w-full"
-                @update:model-value="(v) => { draft.historyLimit = Number(v) }"
-              />
-              <span class="text-[11px] text-[var(--tote-text-muted)]">
-                Pinned, collected, and agent-shared clips are always kept.
-              </span>
-            </label>
+            <div class="flex flex-col gap-3.5">
+              <label class="flex flex-col gap-1.5">
+                <span class="font-medium text-[var(--tote-text)]">History limit</span>
+                <USelect
+                  :model-value="draft.historyLimit"
+                  :items="historyLimitOptions"
+                  value-key="value"
+                  label-key="label"
+                  size="sm"
+                  class="w-full"
+                  @update:model-value="(v) => { draft.historyLimit = Number(v) }"
+                />
+                <span class="text-[11px] text-[var(--tote-text-muted)]">
+                  Pinned, collected, and agent-shared clips are always kept.
+                </span>
+              </label>
 
-            <label class="flex flex-col gap-1">
-              <span class="font-medium text-[var(--tote-text)]">All types order</span>
-              <USelect
-                :model-value="draft.clipSortOrder"
-                :items="clipSortOrderOptions"
-                value-key="value"
-                label-key="label"
-                size="sm"
-                class="w-full"
-                @update:model-value="(v) => { draft.clipSortOrder = v as ClipSortOrder }"
-              />
-              <span class="text-[11px] text-[var(--tote-text-muted)]">
-                Choose whether pinned clips stay at the top or appear in chronological order.
-              </span>
-            </label>
+              <label class="flex flex-col gap-1.5">
+                <span class="font-medium text-[var(--tote-text)]">All types order</span>
+                <USelect
+                  :model-value="draft.clipSortOrder"
+                  :items="clipSortOrderOptions"
+                  value-key="value"
+                  label-key="label"
+                  size="sm"
+                  class="w-full"
+                  @update:model-value="(v) => { draft.clipSortOrder = v as ClipSortOrder }"
+                />
+                <span class="text-[11px] text-[var(--tote-text-muted)]">
+                  Choose whether pinned clips stay at the top or appear in chronological order.
+                </span>
+              </label>
 
-            <label class="flex flex-col gap-1">
-              <span class="font-medium text-[var(--tote-text)]">Extra ignored apps</span>
-              <UInput
-                v-model="draft.ignoredApps"
-                size="sm"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="signal, telegram"
-                class="w-full font-mono"
-              />
-              <span class="text-[11px] text-[var(--tote-text-muted)]">
-                Password managers and system keyrings are ignored automatically. Comma-separate extra app names.
-              </span>
-            </label>
+              <label class="flex flex-col gap-1.5">
+                <span class="font-medium text-[var(--tote-text)]">Extra ignored apps</span>
+                <UInput
+                  v-model="draft.ignoredApps"
+                  size="sm"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="signal, telegram"
+                  class="w-full font-mono"
+                />
+                <span class="text-[11px] text-[var(--tote-text-muted)]">
+                  Password managers and system keyrings are ignored automatically. Comma-separate extra app names.
+                </span>
+              </label>
+            </div>
 
-            <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
-              <div class="min-w-0">
-                <p class="font-medium text-[var(--tote-text)]">
-                  Start on login
-                </p>
-                <p class="text-[11px] text-[var(--tote-text-muted)]">
-                  Launch Tote quietly in the tray when you sign in.
-                </p>
-              </div>
-              <USwitch v-model="draft.autostart" size="sm" class="shrink-0" />
-            </label>
+            <div class="flex flex-col gap-1 border-t border-[var(--tote-border)] pt-3.5">
+              <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
+                <div class="min-w-0">
+                  <p class="font-medium text-[var(--tote-text)]">
+                    Start on login
+                  </p>
+                  <p class="text-[11px] text-[var(--tote-text-muted)]">
+                    Launch Tote quietly in the tray when you sign in.
+                  </p>
+                </div>
+                <USwitch v-model="draft.autostart" size="sm" class="shrink-0" />
+              </label>
 
-            <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
-              <div class="min-w-0">
-                <p class="font-medium text-[var(--tote-text)]">
-                  Open at cursor
-                </p>
-                <p class="text-[11px] text-[var(--tote-text-muted)]">
-                  Place the top clip under your pointer when Tote opens.
-                </p>
-              </div>
-              <USwitch v-model="draft.openAtCursor" size="sm" class="shrink-0" />
-            </label>
+              <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
+                <div class="min-w-0">
+                  <p class="font-medium text-[var(--tote-text)]">
+                    Open at cursor
+                  </p>
+                  <p class="text-[11px] text-[var(--tote-text-muted)]">
+                    Place the top clip under your pointer when Tote opens.
+                  </p>
+                </div>
+                <USwitch v-model="draft.openAtCursor" size="sm" class="shrink-0" />
+              </label>
 
-            <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
-              <div class="min-w-0">
-                <p class="font-medium text-[var(--tote-text)]">
-                  Show shortcut bar
-                </p>
-                <p class="text-[11px] text-[var(--tote-text-muted)]">
-                  Show keyboard hints at the bottom of the Clips list.
-                </p>
-              </div>
-              <USwitch v-model="draft.showShortcutBar" size="sm" class="shrink-0" />
-            </label>
+              <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
+                <div class="min-w-0">
+                  <p class="font-medium text-[var(--tote-text)]">
+                    Show shortcut bar
+                  </p>
+                  <p class="text-[11px] text-[var(--tote-text-muted)]">
+                    Show keyboard hints at the bottom of the Clips list.
+                  </p>
+                </div>
+                <USwitch v-model="draft.showShortcutBar" size="sm" class="shrink-0" />
+              </label>
 
-            <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
-              <div class="min-w-0">
-                <p class="font-medium text-[var(--tote-text)]">
-                  Single-click copies clip
-                </p>
-                <p class="text-[11px] text-[var(--tote-text-muted)]">
-                  Click a row to copy right away. Double-click or press Ctrl+Space to preview.
-                </p>
-              </div>
-              <USwitch v-model="draft.clickToCopy" size="sm" class="shrink-0" />
-            </label>
+              <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
+                <div class="min-w-0">
+                  <p class="font-medium text-[var(--tote-text)]">
+                    Single-click copies clip
+                  </p>
+                  <p class="text-[11px] text-[var(--tote-text-muted)]">
+                    Click a row to copy right away. Double-click or press Ctrl+Space to preview.
+                  </p>
+                </div>
+                <USwitch v-model="draft.clickToCopy" size="sm" class="shrink-0" />
+              </label>
 
-            <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
-              <div class="min-w-0">
-                <p class="font-medium text-[var(--tote-text)]">
-                  Allow latest clip
-                </p>
-                <p class="text-[11px] text-[var(--tote-text-muted)]">
-                  Lets approved agents read your most recent clip. When off, they can only read pinned or shared clips.
-                </p>
-              </div>
-              <USwitch v-model="draft.mcpAllowReadLatest" size="sm" class="shrink-0" />
-            </label>
+              <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
+                <div class="min-w-0">
+                  <p class="font-medium text-[var(--tote-text)]">
+                    Allow latest clip
+                  </p>
+                  <p class="text-[11px] text-[var(--tote-text-muted)]">
+                    Lets approved agents read your most recent clip. When off, they can only read pinned or shared clips.
+                  </p>
+                </div>
+                <USwitch v-model="draft.mcpAllowReadLatest" size="sm" class="shrink-0" />
+              </label>
+            </div>
           </div>
         </form>
       </div>

@@ -52,6 +52,12 @@ const allowReadLatest = computed<boolean>({
   },
 })
 
+const isMcpFirstRun = computed(() =>
+  store.mcpClients.value.length === 0
+  && store.allAgentClips.value.length === 0
+  && store.mcpAuditLog.value.length === 0,
+)
+
 const clientConfigSnippet = computed(() => {
   const command = store.mcpSettings.value.binaryPath || 'tote-mcp'
   return JSON.stringify(
@@ -92,12 +98,9 @@ async function copyConfigSnippet() {
 <template>
   <section class="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--tote-bg)]">
     <div class="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 bg-[var(--tote-bg)] px-5 py-2 text-xs">
-      <div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
-        <span class="font-medium text-[var(--tote-text)]">
-          {{ store.health.value?.displayServer === 'browser' ? 'Local MCP server: Preview mode' : 'Local MCP server: Configured (stdio)' }}
-        </span>
-        <span class="text-[var(--tote-text-muted)]">Approval: Ask once per client</span>
-      </div>
+      <span class="font-semibold text-[var(--tote-text)]">
+        {{ store.health.value?.displayServer === 'browser' ? 'Preview mode' : 'Local MCP (stdio)' }}
+      </span>
       <div class="flex items-center gap-3">
         <UTooltip text="When off, agents can only read pinned or shared clips.">
           <label class="inline-flex cursor-pointer items-center gap-2 text-[var(--tote-text-muted)]">
@@ -133,7 +136,7 @@ async function copyConfigSnippet() {
           </span>
         </div>
 
-        <p v-if="store.allAgentClips.value.length === 0" class="py-1 text-xs text-[var(--tote-text-muted)]/80">
+        <p v-if="store.allAgentClips.value.length === 0" class="py-1 text-xs text-[var(--tote-text-dimmed)]">
           None yet. Items pushed by an agent appear here.
         </p>
 
@@ -396,20 +399,20 @@ async function copyConfigSnippet() {
         </div>
       </section>
 
-      <section>
-        <div class="mb-2 flex items-center justify-between">
+      <section :class="isMcpFirstRun ? 'order-first' : ''">
+        <div class="mb-2 flex items-baseline justify-between gap-2">
           <div>
             <h2 class="text-[13px] font-semibold text-[var(--tote-text)]">
               Setup
             </h2>
             <p class="mt-0.5 text-xs text-[var(--tote-text-muted)]">
-              Add this to any MCP client.
+              Add this to any MCP client to connect Tote.
             </p>
           </div>
           <UButton
             size="xs"
-            color="neutral"
-            variant="ghost"
+            :color="isMcpFirstRun || copiedConfig ? 'primary' : 'neutral'"
+            :variant="isMcpFirstRun || copiedConfig ? 'soft' : 'ghost'"
             :icon="copiedConfig ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
             @click="void copyConfigSnippet()"
           >
@@ -420,7 +423,7 @@ async function copyConfigSnippet() {
       </section>
 
       <section>
-        <div class="mb-2.5 flex items-center justify-between gap-2">
+        <div class="mb-2.5 flex items-baseline justify-between gap-2">
           <h2 class="text-[13px] font-semibold text-[var(--tote-text)]">
             Audit log
           </h2>

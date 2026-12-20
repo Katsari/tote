@@ -394,9 +394,10 @@ async function handlePointerUp(event: PointerEvent) {
                       <UButton
                         size="xs"
                         square
-                        color="error"
+                        color="neutral"
                         variant="ghost"
                         icon="i-coolicons-trash-round"
+                        class="hover:text-[var(--tote-danger)]"
                         :aria-label="`Delete ${node.name}`"
                         @click="startDelete(node.path)"
                       />
@@ -457,7 +458,7 @@ async function handlePointerUp(event: PointerEvent) {
                     <UButton
                       size="xs"
                       color="error"
-                      variant="soft"
+                      variant="solid"
                       :loading="busy"
                       @click="void confirmDelete(node.path)"
                     >

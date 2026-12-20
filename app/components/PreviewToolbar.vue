@@ -50,7 +50,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
     <div class="flex min-w-0 flex-wrap items-center gap-2 text-[11px] font-medium text-[var(--tote-text-muted)]">
       <UIcon
         :name="clipTypeIcon(props.clip)"
-        class="size-[18px] shrink-0 text-[var(--tote-text)]"
+        class="size-[18px] shrink-0 text-[var(--tote-text-muted)]"
         :title="clipTypeLabel(props.clip)"
       />
       <template v-if="props.clip.kind === 'code' && props.clip.language">
@@ -76,10 +76,10 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
       <span class="tote-meta-mono font-mono tabular-nums">{{ formatRelativeAge(props.clip.updatedAt, props.nowMs) }} ago</span>
     </div>
 
-    <div class="-ml-2 flex min-w-0 flex-wrap items-center gap-1">
+    <div class="flex min-w-0 flex-wrap items-center gap-1">
       <UButton
         v-if="props.markdownCapable && !props.editing"
-        size="sm"
+        size="xs"
         color="neutral"
         variant="ghost"
         :icon="props.markdownPreview ? 'i-coolicons-code-round' : 'i-coolicons-eye-round'"
@@ -89,7 +89,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
       </UButton>
       <UTooltip v-if="isWrappedTerminalClip" text="Unwrap lines and copy">
         <UButton
-          size="sm"
+          size="xs"
           color="neutral"
           variant="ghost"
           icon="i-coolicons-text-wrap-round"
@@ -100,7 +100,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
       </UTooltip>
       <UButton
         v-if="isJsonClip"
-        size="sm"
+        size="xs"
         color="neutral"
         variant="ghost"
         icon="i-coolicons-braces-round"
@@ -110,7 +110,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
       </UButton>
       <UButton
         v-if="isHtmlClip"
-        size="sm"
+        size="xs"
         color="neutral"
         variant="ghost"
         icon="i-coolicons-file-text-round"
@@ -120,7 +120,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
       </UButton>
       <UButton
         v-if="props.clip.kind !== 'image' && props.clip.kind !== 'file'"
-        size="sm"
+        size="xs"
         color="neutral"
         variant="ghost"
         icon="i-coolicons-shield-check-round"
@@ -130,7 +130,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
       </UButton>
       <UButton
         v-if="props.clip.kind !== 'image' && props.clip.kind !== 'file' && props.aiConfigured"
-        size="sm"
+        size="xs"
         color="neutral"
         variant="ghost"
         icon="i-coolicons-sparkles-round"
@@ -143,17 +143,21 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
       <UTooltip :text="props.copied ? 'Copied' : 'Copy clip (Ctrl+Enter)'">
         <UButton
           size="xs"
-          :color="props.copied ? 'primary' : 'neutral'"
-          :variant="props.copied ? 'soft' : 'ghost'"
+          color="primary"
+          variant="soft"
           :aria-label="props.copied ? 'Copied' : 'Copy clip (Ctrl+Enter)'"
           @click="emit('copy')"
         >
-          <Transition name="tote-icon-swap" mode="out-in">
-            <UIcon v-if="props.copied" key="check" name="i-coolicons-check-round" class="size-[18px]" />
-            <UIcon v-else key="copy" name="i-coolicons-copy-round" class="size-[18px]" />
-          </Transition>
+          <template #leading>
+            <Transition name="tote-icon-swap" mode="out-in">
+              <UIcon v-if="props.copied" key="check" name="i-coolicons-check-round" class="size-[16px]" />
+              <UIcon v-else key="copy" name="i-coolicons-copy-round" class="size-[16px]" />
+            </Transition>
+          </template>
+          {{ props.copied ? 'Copied' : 'Copy' }}
         </UButton>
       </UTooltip>
+      <span class="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--tote-border)]" aria-hidden="true" />
       <UTooltip
         v-if="props.clip.kind !== 'image' && props.clip.kind !== 'file'"
         :text="props.editing ? 'Exit edit mode (Ctrl+E)' : 'Edit clip inline (Ctrl+E)'"

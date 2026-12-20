@@ -71,8 +71,8 @@ watch(imageSrc, () => {
     </button>
     <span
       v-else
-      class="tote-meta-mono w-3.5 shrink-0 text-right font-mono text-[11px] tabular-nums transition-opacity duration-100"
-      :class="props.selected ? 'font-semibold text-[var(--tote-accent-text)] opacity-100' : 'text-[var(--tote-text-muted)] opacity-45 group-hover:opacity-100'"
+      class="tote-meta-mono w-3.5 shrink-0 text-right font-mono text-[11px] tabular-nums transition-colors duration-100"
+      :class="props.selected ? 'font-semibold text-[var(--tote-accent-text)]' : 'text-[var(--tote-text-dimmed)] group-hover:text-[var(--tote-text-muted)]'"
     >
       {{ props.index < 9 ? props.index + 1 : '' }}
     </span>
@@ -114,7 +114,7 @@ watch(imageSrc, () => {
     <span
       dir="auto"
       class="min-w-0 flex-1 truncate"
-      :class="props.clip.kind === 'code' || props.clip.kind === 'color' ? 'font-mono text-[12.5px]' : ''"
+      :class="props.clip.kind === 'code' || props.clip.kind === 'color' ? 'font-mono text-[13px]' : ''"
     >
       {{ props.clip.kind === 'image' ? imageClipLabel(props.clip) : props.clip.preview }}
     </span>
@@ -128,13 +128,13 @@ watch(imageSrc, () => {
       </span>
       <span
         v-else-if="props.clip.kind === 'image' && props.clip.width && props.clip.height"
-        class="tote-meta-mono hidden font-mono text-[11px] tabular-nums opacity-75 sm:inline"
+        class="tote-meta-mono hidden font-mono text-[11px] tabular-nums text-[var(--tote-text-dimmed)] sm:inline"
       >
         {{ props.clip.width }}×{{ props.clip.height }}
       </span>
       <span
         v-else-if="props.clip.kind === 'file' && props.clip.language"
-        class="tote-meta-mono hidden font-mono text-[11px] opacity-75 sm:inline"
+        class="tote-meta-mono hidden font-mono text-[11px] text-[var(--tote-text-dimmed)] sm:inline"
       >
         {{ props.clip.language }}
       </span>

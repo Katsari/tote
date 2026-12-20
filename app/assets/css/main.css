@@ -30,10 +30,12 @@
   --tote-border-strong: #c8ccd0;
   --tote-text: #18191b;
   --tote-text-muted: #5a5f66;
+  --tote-text-dimmed: #727882;
   --tote-accent: #6d47b8;
   --tote-accent-soft: #ece6f8;
   --tote-accent-text: #543299;
   --tote-danger: #b91c1c;
+  --tote-shadow-popover: 0 1px 2px rgba(24, 25, 27, 0.08), 0 8px 24px rgba(24, 25, 27, 0.12);
 
   /* Syntax colors (Archival Paper, >= 4.5:1) */
   --tote-syntax-comment: #646972;
@@ -66,7 +68,7 @@
   --ui-text: var(--tote-text);
   --ui-text-highlighted: var(--tote-text);
   --ui-text-muted: var(--tote-text-muted);
-  --ui-text-dimmed: var(--tote-text-muted);
+  --ui-text-dimmed: var(--tote-text-dimmed);
   --ui-primary: var(--tote-accent);
   color-scheme: light;
 }
@@ -82,10 +84,12 @@
   --tote-border-strong: #373d45;
   --tote-text: #f0f1f2;
   --tote-text-muted: #9399a2;
+  --tote-text-dimmed: #737a85;
   --tote-accent: #a985e6;
   --tote-accent-soft: #261d36;
   --tote-accent-text: #cbb0f7;
   --tote-danger: #f06e6e;
+  --tote-shadow-popover: 0 1px 2px rgba(0, 0, 0, 0.45), 0 10px 28px rgba(0, 0, 0, 0.55);
 
   /* Syntax colors (Carbon Graphite, >= 4.5:1) */
   --tote-syntax-comment: #7d8490;
@@ -112,7 +116,7 @@
   --ui-text: var(--tote-text);
   --ui-text-highlighted: var(--tote-text);
   --ui-text-muted: var(--tote-text-muted);
-  --ui-text-dimmed: var(--tote-text-muted);
+  --ui-text-dimmed: var(--tote-text-dimmed);
   --ui-primary: var(--tote-accent);
   color-scheme: dark;
 }

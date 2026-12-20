@@ -522,16 +522,20 @@ async function runTextCleanup() {
       </div>
 
       <div v-else-if="clip.kind === 'image'" class="flex flex-col gap-3 p-3">
-        <div class="overflow-hidden rounded-md bg-[var(--tote-surface-subtle)] p-2.5">
-          <img
+        <div class="flex items-center justify-center overflow-hidden rounded-md bg-[var(--tote-surface-subtle)] p-2.5">
+          <div
             v-if="imageSrc && !imageFailed"
-            :src="imageSrc"
-            :alt="clip.preview"
-            :width="clip.width ?? undefined"
-            :height="clip.height ?? undefined"
-            class="max-h-[240px] w-full rounded-sm object-contain"
-            @error="imageFailed = true"
+            class="relative inline-flex max-w-full overflow-hidden rounded-sm after:pointer-events-none after:absolute after:inset-0 after:rounded-sm after:shadow-[inset_0_0_0_1px_rgba(0,0,0,0.08)] dark:after:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.10)]"
           >
+            <img
+              :src="imageSrc"
+              :alt="clip.preview"
+              :width="clip.width ?? undefined"
+              :height="clip.height ?? undefined"
+              class="block max-h-[240px] max-w-full object-contain"
+              @error="imageFailed = true"
+            >
+          </div>
           <div
             v-else
             class="flex min-h-[120px] flex-col items-center justify-center gap-1.5 px-4 py-6 text-center text-xs text-[var(--tote-text-muted)]"
@@ -636,8 +640,8 @@ async function runTextCleanup() {
       </div>
 
       <div v-else-if="clip.kind === 'file'" class="flex flex-col gap-3 p-4">
-        <div class="flex items-center gap-3 rounded-md bg-[var(--tote-bg)] p-3">
-          <span class="flex size-10 shrink-0 items-center justify-center rounded-md bg-[var(--tote-surface-subtle)] text-[var(--tote-accent-text)]">
+        <div class="flex items-center gap-3 rounded-md bg-[var(--tote-surface-subtle)] p-3">
+          <span class="flex size-10 shrink-0 items-center justify-center rounded-md bg-[var(--tote-surface)] text-[var(--tote-accent-text)]">
             <UIcon :name="clipTypeIcon(clip)" class="size-5" />
           </span>
           <div class="min-w-0 flex-1">
@@ -683,7 +687,7 @@ async function runTextCleanup() {
             <li
               v-for="filePath in clip.content.split('\n').filter(Boolean)"
               :key="filePath"
-              class="tote-meta-mono break-all rounded-md bg-[var(--tote-bg)] px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-[var(--tote-text)]"
+              class="tote-meta-mono break-all rounded-md bg-[var(--tote-surface-subtle)] px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-[var(--tote-text)]"
             >
               {{ filePath }}
             </li>
@@ -742,7 +746,7 @@ async function runTextCleanup() {
           </div>
         </div>
 
-        <div class="rounded-md border border-[var(--tote-border)] bg-[var(--tote-surface)] p-2.5">
+        <div class="rounded-md bg-[var(--tote-surface-subtle)] p-2.5">
           <UColorPicker
             v-model="pickedColor"
             format="hex"
@@ -756,15 +760,39 @@ async function runTextCleanup() {
           class="grid grid-cols-2 gap-3 rounded-md bg-[var(--tote-surface-subtle)] px-3 py-2 text-[11px] font-medium"
         >
           <div class="flex min-w-0 items-center justify-between gap-2">
-            <span class="truncate text-[var(--tote-text-muted)]">Dark surface</span>
-            <span class="tote-meta-mono shrink-0 font-mono tabular-nums text-[var(--tote-text)]">
-              {{ colorContrast.obsidian.formatted }} {{ colorContrast.obsidian.grade }}
+            <span class="truncate text-[var(--tote-text-muted)]">Dark</span>
+            <span class="tote-meta-mono inline-flex shrink-0 items-center gap-1.5 font-mono tabular-nums text-[var(--tote-text)]">
+              <span>{{ colorContrast.obsidian.formatted }}</span>
+              <span
+                class="inline-flex items-center gap-0.5 rounded-sm px-1.5 py-0.5 text-[11px] leading-none"
+                :class="colorContrast.obsidian.grade === 'Fail'
+                  ? 'bg-[color-mix(in_srgb,var(--tote-danger)_14%,transparent)] text-[var(--tote-danger)]'
+                  : 'bg-[var(--tote-accent-soft)] text-[var(--tote-accent-text)]'"
+              >
+                <UIcon
+                  :name="colorContrast.obsidian.grade === 'Fail' ? 'i-coolicons-close-round' : 'i-coolicons-check-round'"
+                  class="size-3 shrink-0"
+                />
+                {{ colorContrast.obsidian.grade }}
+              </span>
             </span>
           </div>
           <div class="flex min-w-0 items-center justify-between gap-2">
-            <span class="truncate text-[var(--tote-text-muted)]">Light surface</span>
-            <span class="tote-meta-mono shrink-0 font-mono tabular-nums text-[var(--tote-text)]">
-              {{ colorContrast.paper.formatted }} {{ colorContrast.paper.grade }}
+            <span class="truncate text-[var(--tote-text-muted)]">Light</span>
+            <span class="tote-meta-mono inline-flex shrink-0 items-center gap-1.5 font-mono tabular-nums text-[var(--tote-text)]">
+              <span>{{ colorContrast.paper.formatted }}</span>
+              <span
+                class="inline-flex items-center gap-0.5 rounded-sm px-1.5 py-0.5 text-[11px] leading-none"
+                :class="colorContrast.paper.grade === 'Fail'
+                  ? 'bg-[color-mix(in_srgb,var(--tote-danger)_14%,transparent)] text-[var(--tote-danger)]'
+                  : 'bg-[var(--tote-accent-soft)] text-[var(--tote-accent-text)]'"
+              >
+                <UIcon
+                  :name="colorContrast.paper.grade === 'Fail' ? 'i-coolicons-close-round' : 'i-coolicons-check-round'"
+                  class="size-3 shrink-0"
+                />
+                {{ colorContrast.paper.grade }}
+              </span>
             </span>
           </div>
         </div>
@@ -875,7 +903,7 @@ async function runTextCleanup() {
           <UButton
             size="xs"
             color="neutral"
-            variant="soft"
+            variant="ghost"
             icon="i-coolicons-link-break-round"
             @click="void store.applyTransform(clip, 'strip-tracking', 'copy')"
           >

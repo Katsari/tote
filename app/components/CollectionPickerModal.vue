@@ -181,7 +181,7 @@ function submitNew() {
                 :disabled="saving"
                 class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--ui-bg-elevated)]"
                 :class="clip?.collection === node.path
-                  ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent)]'
+                  ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent-text)]'
                   : 'text-[var(--tote-text)]'"
                 :style="{ paddingLeft: `${8 + node.depth * 14}px` }"
                 @click="void assign(node.path)"
@@ -189,7 +189,8 @@ function submitNew() {
                 <span class="flex min-w-0 items-center gap-1.5 truncate">
                   <UIcon
                     :name="node.depth > 0 ? 'i-coolicons-arrow-down-right-round' : 'i-coolicons-folder-round'"
-                    class="size-3.5 shrink-0 opacity-75"
+                    class="size-3.5 shrink-0"
+                    :class="clip?.collection === node.path ? 'text-[var(--tote-accent-text)]' : 'text-[var(--tote-text-muted)]'"
                   />
                   <span class="truncate">{{ node.name }}</span>
                 </span>
