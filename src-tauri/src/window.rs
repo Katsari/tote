@@ -31,12 +31,25 @@ pub struct WindowModePayload {
     pub mode: &'static str,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowShownPayload {
+    pub target_app: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PreviousWindow {
+    pub x11_window_id: Option<String>,
+    pub windows_hwnd: Option<isize>,
+    pub app_name: Option<String>,
+}
+
 pub struct WindowState {
     docked: AtomicBool,
     open_at_cursor: AtomicBool,
     dragging: AtomicBool,
     last_shown_ms: AtomicU64,
-    previous_x11_window: Mutex<Option<String>>,
+    previous_window: Mutex<PreviousWindow>,
     saved_editor_bounds: Mutex<Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>>,
     #[cfg(not(target_os = "linux"))]
     dock_menu_item: Mutex<Option<CheckMenuItem<Wry>>>,
@@ -76,7 +89,7 @@ impl Default for WindowState {
             open_at_cursor: AtomicBool::new(true),
             dragging: AtomicBool::new(false),
             last_shown_ms: AtomicU64::new(current_ms()),
-            previous_x11_window: Mutex::new(None),
+            previous_window: Mutex::new(PreviousWindow::default()),
             saved_editor_bounds: Mutex::new(None),
             #[cfg(not(target_os = "linux"))]
             dock_menu_item: Mutex::new(None),
@@ -118,14 +131,30 @@ impl WindowState {
         self.dragging.store(dragging, Ordering::SeqCst);
     }
 
-    pub fn set_previous_x11_window(&self, win_id: Option<String>) {
-        if let Ok(mut guard) = self.previous_x11_window.lock() {
-            *guard = win_id;
+    pub fn set_previous_window(&self, prev: PreviousWindow) {
+        if let Ok(mut guard) = self.previous_window.lock() {
+            *guard = prev;
         }
     }
 
+    pub fn previous_window(&self) -> PreviousWindow {
+        self.previous_window
+            .lock()
+            .ok()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
     pub fn previous_x11_window(&self) -> Option<String> {
-        self.previous_x11_window.lock().ok().and_then(|g| g.clone())
+        self.previous_window().x11_window_id
+    }
+
+    pub fn previous_windows_hwnd(&self) -> Option<isize> {
+        self.previous_window().windows_hwnd
+    }
+
+    pub fn target_app_name(&self) -> Option<String> {
+        self.previous_window().app_name
     }
 
     pub fn mark_shown(&self) {
@@ -252,26 +281,314 @@ pub fn compute_cursor_window_position(
     (desired_x.clamp(min_x, max_x), desired_y.clamp(min_y, max_y))
 }
 
-fn capture_active_x11_window_id() -> Option<String> {
+pub fn is_ignorable_windows_class(class_name: &str) -> bool {
+    matches!(
+        class_name.trim(),
+        "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "NotifyIconOverflowWindow"
+            | "TopLevelWindowForOverflowXamlIsland"
+            | "TaskListThumbnailWnd"
+            | "XamlExplorerHostIslandWindow"
+            | "Progman"
+            | "WorkerW"
+    )
+}
+
+/// Converts raw executable or WM_CLASS identifiers into clean, human-readable
+/// app names for paste target hints. Returns `None` for Tote itself or blank values.
+pub fn humanize_app_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let stripped = trimmed
+        .strip_suffix(".exe")
+        .or_else(|| trimmed.strip_suffix(".EXE"))
+        .unwrap_or(trimmed)
+        .trim();
+    if stripped.is_empty() {
+        return None;
+    }
+
+    let lower = stripped.to_ascii_lowercase();
+    if matches!(lower.as_str(), "tote" | "dev.tote.desktop" | "tote.desktop") {
+        return None;
+    }
+
+    let known = match lower.as_str() {
+        "chrome" | "google-chrome" | "google-chrome-stable" | "chromium" | "chromium-browser" => {
+            Some("Chrome")
+        }
+        "msedge" | "microsoft-edge" => Some("Edge"),
+        "firefox" | "firefox-esr" | "navigator" => Some("Firefox"),
+        "brave" | "brave-browser" => Some("Brave"),
+        "vivaldi" | "vivaldi-bin" => Some("Vivaldi"),
+        "arc" => Some("Arc"),
+        "code" | "code-oss" | "codium" | "vscodium" => Some("VS Code"),
+        "cursor" => Some("Cursor"),
+        "zed" => Some("Zed"),
+        "winword" => Some("Word"),
+        "excel" => Some("Excel"),
+        "powerpnt" => Some("PowerPoint"),
+        "outlook" | "olk" => Some("Outlook"),
+        "onenote" => Some("OneNote"),
+        "notepad" => Some("Notepad"),
+        "notepad++" => Some("Notepad++"),
+        "windowsterminal" | "wt" | "org.gnome.terminal" | "gnome-terminal-server" => {
+            Some("Terminal")
+        }
+        "powershell" | "pwsh" => Some("PowerShell"),
+        "cmd" => Some("Command Prompt"),
+        "wezterm-gui" | "org.wezfurlong.wezterm" => Some("WezTerm"),
+        "com.mitchellh.ghostty" | "ghostty" => Some("Ghostty"),
+        "alacritty" => Some("Alacritty"),
+        "kitty" => Some("Kitty"),
+        "slack" => Some("Slack"),
+        "discord" => Some("Discord"),
+        "whatsapp" | "whatsapp.root" => Some("WhatsApp"),
+        "telegram" | "telegram-desktop" | "org.telegram.desktop" => Some("Telegram"),
+        "ms-teams" | "teams" => Some("Teams"),
+        "notion" => Some("Notion"),
+        "obsidian" => Some("Obsidian"),
+        "figma" => Some("Figma"),
+        "explorer" => Some("File Explorer"),
+        "nautilus" | "org.gnome.nautilus" => Some("Files"),
+        _ => None,
+    };
+    if let Some(name) = known {
+        return Some(name.to_string());
+    }
+
+    // Strip reverse-DNS prefixes like `org.gnome.TextEditor` or `com.slack.Slack`.
+    let base = if stripped.contains('.') && !stripped.contains(' ') {
+        stripped.rsplit('.').next().unwrap_or(stripped)
+    } else {
+        stripped
+    };
+
+    let cleaned = base.replace(['-', '_'], " ");
+    let mut words = Vec::new();
+    for word in cleaned.split_whitespace() {
+        let mut chars = word.chars();
+        if let Some(first) = chars.next() {
+            if word.chars().any(|c| c.is_uppercase()) && word.chars().any(|c| c.is_lowercase()) {
+                words.push(word.to_string());
+            } else {
+                let mut titled = first.to_uppercase().to_string();
+                titled.push_str(&chars.as_str().to_ascii_lowercase());
+                words.push(titled);
+            }
+        }
+    }
+    let result = words.join(" ");
+    if result.is_empty() {
+        None
+    } else {
+        Some(result)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_hwnd_class_name(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
+
+    let mut buf = [0u16; 256];
+    let len = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    if len <= 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+#[cfg(target_os = "windows")]
+fn windows_hwnd_title(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowTextW;
+
+    let mut buf = [0u16; 256];
+    let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    if len <= 0 {
+        return None;
+    }
+    let title = String::from_utf16_lossy(&buf[..len as usize])
+        .trim()
+        .to_string();
+    if title.is_empty() { None } else { Some(title) }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_hwnd_app_name(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+    unsafe {
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 {
+            return None;
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len);
+        CloseHandle(handle);
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        let exe = crate::clipboard::parse_windows_exe_name(&path)?;
+        if exe.eq_ignore_ascii_case("ApplicationFrameHost") {
+            return windows_hwnd_title(hwnd).and_then(|title| {
+                let segment = title.rsplit(" - ").next().unwrap_or(&title).trim();
+                if segment.is_empty() {
+                    None
+                } else {
+                    Some(segment.to_string())
+                }
+            });
+        }
+        humanize_app_name(&exe)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn is_valid_windows_paste_target(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    own_pid: u32,
+) -> Option<windows_sys::Win32::Foundation::HWND> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GA_ROOT, GetAncestor, GetWindowThreadProcessId, IsWindow,
+    };
+
+    unsafe {
+        if hwnd.is_null() || IsWindow(hwnd) == 0 {
+            return None;
+        }
+        let root = GetAncestor(hwnd, GA_ROOT);
+        let candidate = if !root.is_null() { root } else { hwnd };
+        if IsWindow(candidate) == 0 {
+            return None;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(candidate, &mut pid);
+        if pid == 0 || pid == own_pid {
+            return None;
+        }
+        if let Some(class_name) = windows_hwnd_class_name(candidate) {
+            if is_ignorable_windows_class(&class_name) {
+                return None;
+            }
+        }
+        Some(candidate)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn capture_windows_previous_window() -> Option<PreviousWindow> {
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+    unsafe {
+        let own_pid = GetCurrentProcessId();
+        let target = is_valid_windows_paste_target(GetForegroundWindow(), own_pid)?;
+        Some(PreviousWindow {
+            x11_window_id: None,
+            windows_hwnd: Some(target as isize),
+            app_name: windows_hwnd_app_name(target),
+        })
+    }
+}
+
+/// Grants foreground permission to the target window's process while Tote still
+/// owns the foreground lock, before hiding Tote or running `SendInput`.
+pub fn prepare_windows_focus_handoff(_target_hwnd: Option<isize>) {
+    #[cfg(target_os = "windows")]
+    if let Some(raw_hwnd) = _target_hwnd {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            ASFW_ANY, AllowSetForegroundWindow, GetWindowThreadProcessId, IsWindow,
+        };
+
+        let hwnd = raw_hwnd as HWND;
+        unsafe {
+            if !hwnd.is_null() && IsWindow(hwnd) != 0 {
+                let mut pid: u32 = 0;
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                if pid != 0 {
+                    AllowSetForegroundWindow(pid);
+                } else {
+                    AllowSetForegroundWindow(ASFW_ANY);
+                }
+            }
+        }
+    }
+}
+
+fn capture_previous_window() -> Option<PreviousWindow> {
+    #[cfg(target_os = "windows")]
+    {
+        capture_windows_previous_window()
+    }
+
     #[cfg(target_os = "linux")]
     {
-        if crate::paste::current_session_type() != "x11" {
-            return None;
+        if crate::paste::current_session_type() == "x11" {
+            let output = std::process::Command::new("xdotool")
+                .arg("getactivewindow")
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let id = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            let raw_class = crate::clipboard::x11_window_class(&id);
+            if let Some(ref cls) = raw_class {
+                if cls.eq_ignore_ascii_case("tote") || cls.eq_ignore_ascii_case("dev.tote.desktop")
+                {
+                    return None;
+                }
+            }
+            let app_name = raw_class.as_deref().and_then(humanize_app_name);
+            return Some(PreviousWindow {
+                x11_window_id: Some(id),
+                windows_hwnd: None,
+                app_name,
+            });
         }
-        let output = std::process::Command::new("xdotool")
-            .arg("getactivewindow")
-            .output()
-            .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        let id = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
-            return Some(id);
-        }
-        None
+
+        let app_name = crate::clipboard::detect_active_app()
+            .as_deref()
+            .and_then(humanize_app_name);
+        app_name.map(|name| PreviousWindow {
+            x11_window_id: None,
+            windows_hwnd: None,
+            app_name: Some(name),
+        })
     }
-    #[cfg(not(target_os = "linux"))]
+
+    #[cfg(target_os = "macos")]
+    {
+        let app_name = crate::clipboard::detect_active_app()
+            .as_deref()
+            .and_then(humanize_app_name);
+        app_name.map(|name| PreviousWindow {
+            x11_window_id: None,
+            windows_hwnd: None,
+            app_name: Some(name),
+        })
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     {
         None
     }
@@ -324,8 +641,8 @@ pub fn show_main_window(app: &AppHandle, state: &WindowState) -> ToteResult<()> 
         .ok_or_else(|| ToteError::Window("main window not found".to_string()))?;
     let already_focused = window.is_focused().unwrap_or(false);
     if !already_focused {
-        if let Some(prev_win) = capture_active_x11_window_id() {
-            state.set_previous_x11_window(Some(prev_win));
+        if let Some(prev_win) = capture_previous_window() {
+            state.set_previous_window(prev_win);
         }
         if state.is_open_at_cursor() && !state.is_docked() {
             position_window_at_cursor(app, &window);
@@ -337,7 +654,12 @@ pub fn show_main_window(app: &AppHandle, state: &WindowState) -> ToteResult<()> 
         .show()
         .map_err(|e| ToteError::Window(e.to_string()))?;
     let _ = window.set_focus();
-    let _ = app.emit(WINDOW_SHOWN_EVENT, ());
+    let _ = app.emit(
+        WINDOW_SHOWN_EVENT,
+        WindowShownPayload {
+            target_app: state.target_app_name(),
+        },
+    );
     Ok(())
 }
 
@@ -789,5 +1111,52 @@ mod tests {
             compute_expanded_editor_bounds(800, 400, 1720, 1080, 0, 56, 3840, 2104, 2.0),
             (420, 120, 2480, 1640)
         );
+    }
+
+    #[test]
+    fn humanizes_app_names_and_ignores_tote_and_shell_classes() {
+        assert_eq!(humanize_app_name("chrome.exe"), Some("Chrome".to_string()));
+        assert_eq!(humanize_app_name("Google-chrome"), Some("Chrome".to_string()));
+        assert_eq!(humanize_app_name("msedge"), Some("Edge".to_string()));
+        assert_eq!(humanize_app_name("Code"), Some("VS Code".to_string()));
+        assert_eq!(humanize_app_name("WINWORD.EXE"), Some("Word".to_string()));
+        assert_eq!(
+            humanize_app_name("WindowsTerminal"),
+            Some("Terminal".to_string())
+        );
+        assert_eq!(
+            humanize_app_name("org.gnome.TextEditor"),
+            Some("TextEditor".to_string())
+        );
+        assert_eq!(
+            humanize_app_name("my-custom-app"),
+            Some("My Custom App".to_string())
+        );
+        assert_eq!(humanize_app_name("tote"), None);
+        assert_eq!(humanize_app_name("dev.tote.desktop"), None);
+        assert_eq!(humanize_app_name("   "), None);
+
+        assert!(is_ignorable_windows_class("Shell_TrayWnd"));
+        assert!(is_ignorable_windows_class("NotifyIconOverflowWindow"));
+        assert!(is_ignorable_windows_class("Progman"));
+        assert!(!is_ignorable_windows_class("Chrome_WidgetWin_1"));
+        assert!(!is_ignorable_windows_class("Notepad"));
+    }
+
+    #[test]
+    fn stores_and_reads_previous_window_target() {
+        let state = WindowState::default();
+        assert_eq!(state.previous_x11_window(), None);
+        assert_eq!(state.previous_windows_hwnd(), None);
+        assert_eq!(state.target_app_name(), None);
+
+        state.set_previous_window(PreviousWindow {
+            x11_window_id: Some("12345".to_string()),
+            windows_hwnd: Some(0x1020),
+            app_name: Some("Chrome".to_string()),
+        });
+        assert_eq!(state.previous_x11_window(), Some("12345".to_string()));
+        assert_eq!(state.previous_windows_hwnd(), Some(0x1020));
+        assert_eq!(state.target_app_name(), Some("Chrome".to_string()));
     }
 }

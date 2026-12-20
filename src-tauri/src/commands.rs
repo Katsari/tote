@@ -20,8 +20,8 @@ use crate::ocr::{OcrStatus, get_ocr_status as probe_ocr_status, run_ocr};
 use crate::paste::{PasteBackend, PasteOptions, PasteResult, current_session_type};
 use crate::url_preview::{UrlPreview, fetch_url_preview as load_url_preview};
 use crate::window::{
-    WindowState, hide_main_window, rebind_global_shortcut, set_docked, set_editor_window_expanded,
-    shortcut_from_env,
+    WindowState, hide_main_window, prepare_windows_focus_handoff, rebind_global_shortcut,
+    set_docked, set_editor_window_expanded, shortcut_from_env,
 };
 
 pub struct AppState {
@@ -69,6 +69,7 @@ pub struct HealthStatus {
     pub shortcut_overridden_by_env: bool,
     pub watcher_active: bool,
     pub clip_count: i64,
+    pub target_app: Option<String>,
 }
 
 #[tauri::command]
@@ -85,6 +86,7 @@ pub fn get_health(state: State<'_, AppState>) -> ToteResult<HealthStatus> {
         shortcut_overridden_by_env: shortcut_from_env().is_some(),
         watcher_active: state.watcher_active,
         clip_count,
+        target_app: state.window_state.target_app_name(),
     })
 }
 
@@ -136,17 +138,19 @@ pub fn get_clip(state: State<'_, AppState>, id: String) -> ToteResult<Option<Cli
 }
 
 #[tauri::command]
-pub fn paste_clip(
+pub async fn paste_clip(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
     options: Option<PasteOptions>,
 ) -> ToteResult<PasteResult> {
     let mut opts = options.unwrap_or_default();
-    let clip = state
-        .lock_db()?
-        .get_clip(&id)?
-        .ok_or_else(|| ToteError::NotFound(format!("clip {id}")))?;
+    let clip = {
+        state
+            .lock_db()?
+            .get_clip(&id)?
+            .ok_or_else(|| ToteError::NotFound(format!("clip {id}")))?
+    };
 
     if clip.kind == ClipKind::Image && !opts.plain_text {
         let Some(ref img_path) = clip.image_path else {
@@ -167,16 +171,36 @@ pub fn paste_clip(
         state.paste_backend.copy_text(&text)?;
     }
 
-    if !opts.copy_only {
-        if opts.target_x11_window.is_none() {
-            opts.target_x11_window = state.window_state.previous_x11_window();
-        }
-        if !state.window_state.is_docked() {
-            let _ = hide_main_window(&app);
-        }
+    if opts.copy_only {
+        return Ok(PasteResult {
+            pasted: false,
+            copied: true,
+            reason: Some("copy-only".to_string()),
+        });
     }
 
-    Ok(state.paste_backend.trigger_paste(&opts))
+    let prev_window = state.window_state.previous_window();
+    if opts.target_x11_window.is_none() {
+        opts.target_x11_window = prev_window.x11_window_id;
+    }
+    if opts.target_windows_hwnd.is_none() {
+        opts.target_windows_hwnd = prev_window.windows_hwnd;
+    }
+
+    // Grant foreground handoff while Tote still owns focus, then hide on the UI
+    // thread and run the focus wait + synthetic paste off the main thread so
+    // Win32 / WebView2 finishes hiding and releasing focus before SendInput fires.
+    prepare_windows_focus_handoff(opts.target_windows_hwnd);
+    if !state.window_state.is_docked() {
+        let _ = hide_main_window(&app);
+    }
+
+    let paste_backend = Arc::clone(&state.paste_backend);
+    let result = tokio::task::spawn_blocking(move || paste_backend.trigger_paste(&opts))
+        .await
+        .map_err(|err| ToteError::Clipboard(format!("paste task failed: {err}")))?;
+
+    Ok(result)
 }
 
 fn plain_text_payload(clip: &Clip, images_dir: &Path) -> ToteResult<String> {
@@ -792,7 +816,7 @@ pub fn read_clip_image_bytes(state: State<'_, AppState>, clip_id: String) -> Tot
 }
 
 #[tauri::command]
-pub fn save_annotated_image(
+pub async fn save_annotated_image(
     app: AppHandle,
     state: State<'_, AppState>,
     clip_id: String,
@@ -818,30 +842,36 @@ pub fn save_annotated_image(
     let content_hash = hash_bytes(&png_bytes);
     let byte_size = png_bytes.len() as i64;
 
-    let updated = state.lock_db()?.update_clip_image(
-        &clip_id,
-        &new_path_str,
-        width,
-        height,
-        byte_size,
-        &content_hash,
-    )?;
+    let updated = {
+        state.lock_db()?.update_clip_image(
+            &clip_id,
+            &new_path_str,
+            width,
+            height,
+            byte_size,
+            &content_hash,
+        )?
+    };
 
     if copy_to_clipboard || paste_after {
         state.paste_backend.copy_image(&new_path)?;
     }
 
     if paste_after {
+        let prev_window = state.window_state.previous_window();
         let opts = PasteOptions {
             plain_text: false,
             shift_paste: false,
             copy_only: false,
-            target_x11_window: state.window_state.previous_x11_window(),
+            target_x11_window: prev_window.x11_window_id,
+            target_windows_hwnd: prev_window.windows_hwnd,
         };
+        prepare_windows_focus_handoff(opts.target_windows_hwnd);
         if !state.window_state.is_docked() {
             let _ = hide_main_window(&app);
         }
-        let _ = state.paste_backend.trigger_paste(&opts);
+        let paste_backend = Arc::clone(&state.paste_backend);
+        let _ = tokio::task::spawn_blocking(move || paste_backend.trigger_paste(&opts)).await;
     }
 
     Ok(updated)

@@ -152,6 +152,7 @@ export interface HealthStatus {
   shortcutOverriddenByEnv: boolean
   watcherActive: boolean
   clipCount: number
+  targetApp?: string | null
 }
 
 export type ToteTab = 'clips' | 'scratchpad' | 'mcp'

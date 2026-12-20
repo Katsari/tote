@@ -386,6 +386,8 @@ const shortcutKeys = computed(() =>
   splitShortcutKeys(store.health.value?.globalShortcut || store.appSettings.value.globalShortcut),
 )
 
+const targetApp = computed(() => store.targetApp.value?.trim() || null)
+
 function isTypingInInput(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   if (target.tagName === 'TEXTAREA' || target.isContentEditable) return true
@@ -1061,7 +1063,12 @@ function closeRowContextMenu() {
     >
       <div class="flex min-w-0 items-center gap-3.5 overflow-x-auto">
         <span class="inline-flex items-center gap-1 whitespace-nowrap">
-          <UKbd value="enter" size="sm" /> Paste
+          <UKbd value="enter" size="sm" />
+          <span>Paste</span>
+          <template v-if="targetApp">
+            <span>to</span>
+            <span class="max-w-[110px] truncate font-medium text-[var(--tote-text)]">{{ targetApp }}</span>
+          </template>
         </span>
         <span class="inline-flex items-center gap-1 whitespace-nowrap">
           <UKbd value="Ctrl" size="sm" /><UKbd value="enter" size="sm" /> Copy

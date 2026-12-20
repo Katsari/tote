@@ -175,6 +175,7 @@ export function useToteBridge() {
       shortcutOverriddenByEnv: false,
       watcherActive: false,
       clipCount: clips.length,
+      targetApp: null,
     }
   }
 
@@ -674,10 +675,18 @@ export function useToteBridge() {
     return listen<Clip>('tote://clip-added', event => handler(event.payload))
   }
 
-  async function onWindowShown(handler: () => void): Promise<() => void> {
+  async function onWindowShown(handler: (payload?: { targetApp?: string | null }) => void): Promise<() => void> {
     if (!isTauri()) return () => {}
     const { listen } = await loadTauriEvent()
-    return listen('tote://window-shown', () => handler())
+    return listen<{ targetApp?: string | null } | null>('tote://window-shown', (event) => {
+      const payload = event.payload
+      if (payload && typeof payload === 'object') {
+        handler(payload)
+      }
+      else {
+        handler(undefined)
+      }
+    })
   }
 
   async function onWindowModeChanged(handler: (docked: boolean) => void): Promise<() => void> {

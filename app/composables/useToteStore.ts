@@ -12,6 +12,7 @@ export const useToteStore = createSharedComposable(() => {
 
   const activeTab = ref<ToteTab>('clips')
   const docked = ref(false)
+  const targetApp = ref<string | null>(null)
   const health = ref<HealthStatus | null>(null)
   const previewOpen = ref(false)
   const paletteOpen = ref(false)
@@ -111,6 +112,7 @@ export const useToteStore = createSharedComposable(() => {
     if (h) {
       health.value = h
       docked.value = h.docked
+      targetApp.value = h.targetApp ?? null
     }
     if (settings) {
       settingsStore.appSettings.value = settings
@@ -142,7 +144,10 @@ export const useToteStore = createSharedComposable(() => {
           void settingsStore.refreshMcpData()
         }
       }),
-      bridge.onWindowShown(() => {
+      bridge.onWindowShown((payload) => {
+        if (payload && 'targetApp' in payload) {
+          targetApp.value = payload.targetApp ?? null
+        }
         revealTick.value += 1
         void clipsStore.refreshClips()
       }),
@@ -197,6 +202,7 @@ export const useToteStore = createSharedComposable(() => {
   return {
     activeTab,
     docked,
+    targetApp,
     health,
     previewOpen,
     paletteOpen,

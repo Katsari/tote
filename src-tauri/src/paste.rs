@@ -28,6 +28,10 @@ pub struct PasteOptions {
     /// focus to the target app before issuing `ctrl+v`.
     #[serde(default)]
     pub target_x11_window: Option<String>,
+    /// Optional Win32 HWND captured before Tote revealed, used to restore
+    /// focus to the target app on Windows before issuing `SendInput`.
+    #[serde(default)]
+    pub target_windows_hwnd: Option<isize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -274,10 +278,7 @@ impl PasteBackend for SystemPasteBackend {
                     }
                 }
             }
-            PasteStrategy::Windows => {
-                std::thread::sleep(Duration::from_millis(FOCUS_SETTLE_MS));
-                send_windows_paste(opts.shift_paste)
-            }
+            PasteStrategy::Windows => send_windows_paste(opts),
             PasteStrategy::ClipboardOnly => PasteResult {
                 pasted: false,
                 copied: true,
@@ -297,13 +298,144 @@ pub enum PasteStrategy {
 }
 
 #[cfg(target_os = "windows")]
-fn send_windows_paste(shift_paste: bool) -> PasteResult {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL,
-        VK_SHIFT,
+fn is_own_process_foreground(own_pid: u32) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId,
     };
 
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_null() {
+            return false;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(fg, &mut pid);
+        pid == own_pid
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn restore_windows_foreground(target_hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        ASFW_ANY, AllowSetForegroundWindow, GetForegroundWindow, GetWindowThreadProcessId,
+        IsIconic, IsWindow, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
+
+    unsafe {
+        if target_hwnd.is_null() || IsWindow(target_hwnd) == 0 {
+            return false;
+        }
+        if IsIconic(target_hwnd) != 0 {
+            let _ = ShowWindow(target_hwnd, SW_RESTORE);
+        }
+        if GetForegroundWindow() == target_hwnd {
+            return true;
+        }
+        let mut target_pid: u32 = 0;
+        GetWindowThreadProcessId(target_hwnd, &mut target_pid);
+        if target_pid != 0 {
+            let _ = AllowSetForegroundWindow(target_pid);
+        } else {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
+        SetForegroundWindow(target_hwnd) != 0 && GetForegroundWindow() == target_hwnd
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn wait_for_conflicting_windows_modifiers_released() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_LMENU, VK_LWIN, VK_MENU, VK_RMENU, VK_RWIN,
+    };
+
+    // Wait briefly so Alt (from Alt+1..9) or Win (from global shortcut) is released
+    // physically rather than injecting a bare Alt keyup that activates app menu bars.
+    for _ in 0..12 {
+        let held = unsafe {
+            GetAsyncKeyState(VK_MENU as i32) < 0
+                || GetAsyncKeyState(VK_LMENU as i32) < 0
+                || GetAsyncKeyState(VK_RMENU as i32) < 0
+                || GetAsyncKeyState(VK_LWIN as i32) < 0
+                || GetAsyncKeyState(VK_RWIN as i32) < 0
+        };
+        if !held {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn send_windows_paste(opts: &PasteOptions) -> PasteResult {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
+        VK_CONTROL, VK_LSHIFT, VK_RSHIFT, VK_SHIFT,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindow};
+
     const VK_V: u16 = 0x56;
+    const POLL_INTERVAL_MS: u64 = 15;
+    const POST_FOCUS_SETTLE_MS: u64 = 45;
+
+    let own_pid = unsafe { GetCurrentProcessId() };
+    let target_hwnd = opts
+        .target_windows_hwnd
+        .map(|raw| raw as HWND)
+        .filter(|hwnd| !hwnd.is_null() && unsafe { IsWindow(*hwnd) != 0 });
+
+    // Give the main UI thread time to finish hiding Tote (in auto-hide mode).
+    // When Tote is docked (stays visible), restore target_hwnd directly after one brief tick.
+    for _ in 0..12 {
+        if !is_own_process_foreground(own_pid) {
+            break;
+        }
+        if let Some(target) = target_hwnd {
+            if restore_windows_foreground(target) {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));
+    }
+
+    // Even if Tote already left foreground, ensure our captured target window is active
+    // rather than the taskbar or desktop.
+    if let Some(target) = target_hwnd {
+        if unsafe { GetForegroundWindow() != target } {
+            let _ = restore_windows_foreground(target);
+            for _ in 0..10 {
+                if unsafe { GetForegroundWindow() == target } {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));
+            }
+        }
+    }
+
+    // Never fire Ctrl+V while Tote still owns foreground focus (prevents pasting
+    // into Tote's own search bar if no previous window could be activated).
+    if is_own_process_foreground(own_pid) {
+        warn!("Skipping Win32 SendInput paste because Tote still holds foreground focus");
+        return PasteResult {
+            pasted: false,
+            copied: true,
+            reason: Some("windows-focus-not-restored".to_string()),
+        };
+    }
+
+    wait_for_conflicting_windows_modifiers_released();
+    std::thread::sleep(Duration::from_millis(POST_FOCUS_SETTLE_MS));
+
+    // Re-check right before injecting keystrokes.
+    if is_own_process_foreground(own_pid) {
+        warn!("Skipping Win32 SendInput paste because Tote regained foreground focus");
+        return PasteResult {
+            pasted: false,
+            copied: true,
+            reason: Some("windows-focus-not-restored".to_string()),
+        };
+    }
 
     fn key_input(vk: u16, flags: u32) -> INPUT {
         INPUT {
@@ -320,14 +452,24 @@ fn send_windows_paste(shift_paste: bool) -> PasteResult {
         }
     }
 
-    let mut inputs = Vec::with_capacity(6);
+    let mut inputs = Vec::with_capacity(8);
+    if !opts.shift_paste {
+        unsafe {
+            if GetAsyncKeyState(VK_LSHIFT as i32) < 0 {
+                inputs.push(key_input(VK_LSHIFT, KEYEVENTF_KEYUP));
+            }
+            if GetAsyncKeyState(VK_RSHIFT as i32) < 0 {
+                inputs.push(key_input(VK_RSHIFT, KEYEVENTF_KEYUP));
+            }
+        }
+    }
     inputs.push(key_input(VK_CONTROL, 0));
-    if shift_paste {
+    if opts.shift_paste {
         inputs.push(key_input(VK_SHIFT, 0));
     }
     inputs.push(key_input(VK_V, 0));
     inputs.push(key_input(VK_V, KEYEVENTF_KEYUP));
-    if shift_paste {
+    if opts.shift_paste {
         inputs.push(key_input(VK_SHIFT, KEYEVENTF_KEYUP));
     }
     inputs.push(key_input(VK_CONTROL, KEYEVENTF_KEYUP));
@@ -347,7 +489,11 @@ fn send_windows_paste(shift_paste: bool) -> PasteResult {
             reason: None,
         }
     } else {
-        warn!(sent, expected = inputs.len(), "Win32 SendInput paste was blocked or incomplete");
+        warn!(
+            sent,
+            expected = inputs.len(),
+            "Win32 SendInput paste was blocked or incomplete"
+        );
         PasteResult {
             pasted: false,
             copied: true,
@@ -357,7 +503,7 @@ fn send_windows_paste(shift_paste: bool) -> PasteResult {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn send_windows_paste(_shift_paste: bool) -> PasteResult {
+fn send_windows_paste(_opts: &PasteOptions) -> PasteResult {
     PasteResult {
         pasted: false,
         copied: true,

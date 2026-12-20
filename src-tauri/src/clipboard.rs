@@ -138,6 +138,52 @@ pub fn is_wayland_session() -> bool {
         .unwrap_or(false)
 }
 
+/// Parses `xprop -id <id> WM_CLASS` output such as
+/// `WM_CLASS(STRING) = "antigravity", "Antigravity"` and returns the class name.
+pub fn parse_xprop_wm_class(raw: &str) -> Option<String> {
+    let (_, rhs) = raw.split_once('=')?;
+    let mut values = Vec::new();
+    let mut rest = rhs;
+    while let Some(start) = rest.find('"') {
+        let after_start = &rest[start + 1..];
+        let Some(end) = after_start.find('"') else {
+            break;
+        };
+        let token = after_start[..end].trim();
+        if !token.is_empty() {
+            values.push(token.to_string());
+        }
+        rest = &after_start[end + 1..];
+    }
+    // Prefer WM_CLASS res_class (second value) over res_name (first value).
+    values.pop()
+}
+
+/// Reads the X11 WM_CLASS for a given window ID via `xprop` (compatible with
+/// Ubuntu/Pop!_OS 22.04's older `xdotool` which lacks `getwindowclassname`),
+/// falling back to `xdotool getwindowclassname`.
+#[cfg(target_os = "linux")]
+pub fn x11_window_class(win_id: &str) -> Option<String> {
+    if let Ok(output) = Command::new("xprop")
+        .args(["-id", win_id, "WM_CLASS"])
+        .output()
+    {
+        if output.status.success() {
+            if let Some(cls) = parse_xprop_wm_class(&String::from_utf8_lossy(&output.stdout)) {
+                return Some(cls);
+            }
+        }
+    }
+    let output = Command::new("xdotool")
+        .args(["getwindowclassname", win_id])
+        .output()
+        .ok()?;
+    if output.status.success() {
+        return non_empty_trimmed(Some(&String::from_utf8_lossy(&output.stdout)));
+    }
+    None
+}
+
 pub fn detect_active_app() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
@@ -170,11 +216,14 @@ pub fn detect_active_app() -> Option<String> {
             .to_ascii_lowercase();
         if session == "x11" || env_var_non_empty("DISPLAY") {
             let output = Command::new("xdotool")
-                .args(["getactivewindow", "getwindowclassname"])
+                .arg("getactivewindow")
                 .output()
                 .ok()?;
             if output.status.success() {
-                return non_empty_trimmed(Some(&String::from_utf8_lossy(&output.stdout)));
+                let win_id = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !win_id.is_empty() && win_id.chars().all(|c| c.is_ascii_digit()) {
+                    return x11_window_class(&win_id);
+                }
             }
         }
         None
@@ -1106,5 +1155,22 @@ mod tests {
             Some("Bitwarden".to_string())
         );
         assert_eq!(parse_windows_exe_name("   "), None);
+    }
+
+    #[test]
+    fn parses_xprop_wm_class_output() {
+        assert_eq!(
+            parse_xprop_wm_class(r#"WM_CLASS(STRING) = "antigravity", "Antigravity""#),
+            Some("Antigravity".to_string())
+        );
+        assert_eq!(
+            parse_xprop_wm_class(r#"WM_CLASS(STRING) = "google-chrome", "Google-chrome""#),
+            Some("Google-chrome".to_string())
+        );
+        assert_eq!(
+            parse_xprop_wm_class(r#"WM_CLASS(STRING) = "Navigator", "firefox""#),
+            Some("firefox".to_string())
+        );
+        assert_eq!(parse_xprop_wm_class("WM_CLASS:  not found."), None);
     }
 }

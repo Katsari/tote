@@ -456,6 +456,11 @@ export function useToteClips({ bridge, toast, previewOpen, clipSortOrder, announ
         triggerClipCopied(clip.id)
         toast.add({ title: 'Copied. Press Ctrl+V to paste on Wayland.' })
       }
+      else if (res.reason === 'windows-focus-not-restored') {
+        triggerClipPulse(clip.id)
+        triggerClipCopied(clip.id)
+        toast.add({ title: 'Copied. Switch to your app and press Ctrl+V.' })
+      }
       else if (res.reason === 'windows-clipboard-only') {
         triggerClipPulse(clip.id)
         triggerClipCopied(clip.id)
