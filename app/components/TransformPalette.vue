@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import type { CommandPaletteGroup } from '@nuxt/ui'
-import type { TransformGroup } from '~/types/tote'
-import { AI_CLIP_TRANSFORMS } from '~/utils/aiConfig'
+import type { AiActionId, Clip, TransformGroup } from '~/types/tote'
+import { writeSystemClipboard } from '~/composables/useToteBridge'
+import { resolveModelForAction, suggestAiActionOrder } from '~/utils/aiConfig'
+import { formatUserError } from '~/utils/format'
 import { TRANSFORMS } from '~/utils/transforms'
 
 const store = useToteStore()
 const toast = useToast()
-const NEW_CLIP_AI_ACTIONS: Record<string, { sourceApp: string, toastTitle: string }> = {
-  'explain-error': { sourceApp: 'AI Explanation', toastTitle: 'Explanation saved' },
-  'summarize-clip': { sourceApp: 'AI Summary', toastTitle: 'Summary saved' },
-}
 
 const open = computed({
   get: () => store.paletteOpen.value,
@@ -19,6 +17,151 @@ const open = computed({
 })
 
 const GROUP_ORDER: TransformGroup[] = ['Format', 'Privacy', 'Text & Code', 'Encode']
+
+const customPromptText = ref('')
+const previewOpen = ref(false)
+const previewTitle = ref('')
+const previewModelLabel = ref('')
+const previewOutput = ref('')
+const previewError = ref<string | null>(null)
+const previewRunning = ref(false)
+const previewTargetClip = ref<Clip | null>(null)
+const previewActionIcon = ref('i-coolicons-sparkles-round')
+
+let activeAbort: AbortController | null = null
+let lastRequest: {
+  actionId: AiActionId
+  label: string
+  icon: string
+  clip: Clip
+  customPrompt?: string
+} | null = null
+
+function cancelActiveAi() {
+  if (activeAbort) {
+    activeAbort.abort()
+    activeAbort = null
+  }
+}
+
+onBeforeUnmount(cancelActiveAi)
+
+async function launchAiPreview(
+  actionId: AiActionId,
+  label: string,
+  icon: string,
+  clip: Clip,
+  customPrompt?: string,
+) {
+  if (!store.aiConfigured.value) {
+    open.value = false
+    store.settingsOpen.value = true
+    toast.add({ title: 'Set up an AI provider in Settings to run AI transforms' })
+    return
+  }
+
+  cancelActiveAi()
+  const controller = new AbortController()
+  activeAbort = controller
+  lastRequest = { actionId, label, icon, clip, customPrompt }
+
+  open.value = false
+  previewTitle.value = label
+  previewActionIcon.value = icon
+  previewTargetClip.value = clip
+  previewModelLabel.value = resolveModelForAction(actionId, store.appSettings.value)
+  previewOutput.value = ''
+  previewError.value = null
+  previewRunning.value = true
+  previewOpen.value = true
+
+  try {
+    const finalOutput = await store.runAiAction(
+      actionId,
+      { text: clip.content, customPrompt },
+      {
+        signal: controller.signal,
+        silentError: true,
+        onChunk: (accumulated) => {
+          previewOutput.value = accumulated
+        },
+      },
+    )
+    if (finalOutput !== null && !previewOutput.value) {
+      previewOutput.value = finalOutput
+    }
+  }
+  catch (err) {
+    previewError.value = formatUserError(err, 'Check your API key, model, and connection in Settings.')
+  }
+  finally {
+    if (activeAbort === controller) {
+      activeAbort = null
+    }
+    previewRunning.value = false
+  }
+}
+
+function runCustomPromptFromBar() {
+  const instruction = customPromptText.value.trim()
+  const clip = store.selectedClip.value
+  if (!instruction || !clip || clip.kind === 'image' || clip.kind === 'file') return
+  customPromptText.value = ''
+  void launchAiPreview(
+    'custom-prompt',
+    instruction.length > 42 ? `${instruction.slice(0, 39)}...` : instruction,
+    'i-coolicons-sparkles-round',
+    clip,
+    instruction,
+  )
+}
+
+async function handlePreviewReplace() {
+  const clip = previewTargetClip.value
+  const output = previewOutput.value.trim()
+  if (!clip || !output) return
+  previewOpen.value = false
+  await store.replaceClipWithUndo(clip, output, {
+    label: `${previewTitle.value} applied and copied`,
+    icon: previewActionIcon.value,
+    copy: true,
+  })
+}
+
+async function handlePreviewCopy() {
+  const output = previewOutput.value.trim()
+  if (!output) return
+  try {
+    await writeSystemClipboard(output)
+    previewOpen.value = false
+    toast.add({ title: 'AI result copied' })
+  }
+  catch (err) {
+    toast.add({
+      title: 'Copy failed',
+      description: formatUserError(err, 'Try copying it again.'),
+      color: 'error',
+    })
+  }
+}
+
+async function handlePreviewSaveAsClip() {
+  const output = previewOutput.value.trim()
+  if (!output) return
+  previewOpen.value = false
+  await store.saveGeneratedClip(output, 'AI Result', 'AI result saved')
+}
+
+function handlePreviewRetry() {
+  if (!lastRequest) return
+  void launchAiPreview(
+    lastRequest.actionId,
+    lastRequest.label,
+    lastRequest.icon,
+    lastRequest.clip,
+    lastRequest.customPrompt,
+  )
+}
 
 const groups = computed<CommandPaletteGroup[]>(() => {
   const base: CommandPaletteGroup[] = GROUP_ORDER.map(groupName => ({
@@ -40,43 +183,51 @@ const groups = computed<CommandPaletteGroup[]>(() => {
   }))
 
   const aiConfigured = store.aiConfigured.value
+  const selectedClip = store.selectedClip.value
+  const orderedAi = selectedClip && selectedClip.kind !== 'image' && selectedClip.kind !== 'file'
+    ? suggestAiActionOrder(selectedClip.content)
+    : suggestAiActionOrder('')
+
+  const aiItems = orderedAi.map(action => ({
+    id: `ai-${action.id}`,
+    label: action.label,
+    suffix: aiConfigured ? action.description : `${action.description} (Settings)`,
+    icon: action.icon,
+    disabled: aiConfigured && store.aiRunning.value,
+    onSelect: () => {
+      const clip = store.selectedClip.value
+      if (!clip || clip.kind === 'image' || clip.kind === 'file') return
+      void launchAiPreview(action.id, action.label, action.icon, clip)
+    },
+  }))
+
+  for (const preset of store.appSettings.value.aiCustomActions) {
+    aiItems.push({
+      id: `ai-custom-${preset.id}`,
+      label: preset.label,
+      suffix: aiConfigured ? preset.prompt : `${preset.prompt} (Settings)`,
+      icon: 'i-coolicons-sparkles-round',
+      disabled: aiConfigured && store.aiRunning.value,
+      onSelect: () => {
+        const clip = store.selectedClip.value
+        if (!clip || clip.kind === 'image' || clip.kind === 'file') return
+        void launchAiPreview('custom-prompt', preset.label, 'i-coolicons-sparkles-round', clip, preset.prompt)
+      },
+    })
+  }
+
   base.push({
     id: 'ai-byok',
     label: 'AI',
-    items: AI_CLIP_TRANSFORMS.map(action => ({
-      id: `ai-${action.id}`,
-      label: action.label,
-      suffix: aiConfigured ? action.description : `${action.description} (Settings)`,
-      icon: action.icon,
-      disabled: aiConfigured && store.aiRunning.value,
-      onSelect: async () => {
-        if (!store.aiConfigured.value) {
-          open.value = false
-          store.settingsOpen.value = true
-          toast.add({ title: 'Set up an AI provider in Settings to run AI transforms' })
-          return
-        }
-        const clip = store.selectedClip.value
-        if (!clip || clip.kind === 'image' || clip.kind === 'file') return
-        open.value = false
-        const output = await store.runAiAction(action.id, { text: clip.content })
-        if (!output) return
-        const generatedMeta = NEW_CLIP_AI_ACTIONS[action.id]
-        if (generatedMeta) {
-          await store.saveGeneratedClip(output, generatedMeta.sourceApp, generatedMeta.toastTitle)
-        }
-        else {
-          await store.replaceClipWithUndo(clip, output, {
-            label: `${action.label} and copied`,
-            icon: action.icon,
-            copy: true,
-          })
-        }
-      },
-    })),
+    items: aiItems,
   })
 
   return base
+})
+
+const canRunTextAi = computed(() => {
+  const clip = store.selectedClip.value
+  return Boolean(clip && clip.kind !== 'image' && clip.kind !== 'file')
 })
 </script>
 
@@ -93,14 +244,56 @@ const groups = computed<CommandPaletteGroup[]>(() => {
             itemLabel: 'min-w-0 truncate',
             itemLabelSuffix: 'min-w-0 truncate',
           }"
-          class="h-80"
+          class="h-72"
         />
+
+        <form
+          v-if="canRunTextAi"
+          class="flex items-center gap-2 border-t border-[var(--tote-border)] px-3 py-2"
+          @submit.prevent="runCustomPromptFromBar"
+        >
+          <label class="sr-only" for="tote-ask-ai-input">Ask AI instruction</label>
+          <UInput
+            id="tote-ask-ai-input"
+            v-model="customPromptText"
+            size="xs"
+            icon="i-coolicons-sparkles-round"
+            placeholder="Ask AI about this clip (for example, convert to Zod schema)"
+            autocomplete="off"
+            class="min-w-0 flex-1"
+          />
+          <UButton
+            type="submit"
+            size="xs"
+            color="primary"
+            variant="soft"
+            :disabled="!customPromptText.trim() || store.aiRunning.value"
+          >
+            Run prompt
+          </UButton>
+        </form>
+
         <div class="flex items-center justify-between gap-2 border-t border-[var(--tote-border)] px-3 py-2 text-xs text-[var(--tote-text-muted)]">
           <span dir="auto" class="min-w-0 truncate">
-            {{ store.selectedClip.value ? Array.from(store.selectedClip.value.preview).slice(0, 80).join('') : 'No clip selected' }}
+            {{ store.selectedClip.value ? store.selectedClip.value.preview : 'No clip selected' }}
           </span>
         </div>
       </div>
     </template>
   </UModal>
+
+  <AiPreviewModal
+    v-model:open="previewOpen"
+    :title="previewTitle"
+    :model-label="previewModelLabel"
+    :running="previewRunning"
+    :output="previewOutput"
+    :error="previewError"
+    :can-replace="Boolean(previewTargetClip)"
+    @cancel="cancelActiveAi"
+    @replace="void handlePreviewReplace()"
+    @copy="void handlePreviewCopy()"
+    @save-as-clip="void handlePreviewSaveAsClip()"
+    @retry="handlePreviewRetry"
+  />
 </template>

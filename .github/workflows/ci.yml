@@ -6,12 +6,45 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  check:
+  frontend:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Frontend unit tests
+        run: pnpm test
+
+      - name: Frontend static build
+        run: pnpm build
+
+  rust-linux:
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout
@@ -32,14 +65,35 @@ jobs:
             mold \
             pkg-config
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v5
-
-      - name: Setup Node
-        uses: actions/setup-node@v6
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.95.0
         with:
-          node-version: 26
-          cache: pnpm
+          components: rustfmt, clippy
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: ci-linux
+
+      - name: Prepare frontend dist directory
+        # tauri::generate_context!() checks that frontendDist exists at compile time.
+        run: mkdir -p .output/public
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
+
+      - name: Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib --bins
+
+  rust-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@1.95.0
@@ -48,18 +102,18 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: ci-windows
 
-      - name: Install JS dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Prepare frontend dist directory
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path .output/public | Out-Null
 
-      - name: Typecheck
-        run: pnpm typecheck
+      - name: Check Windows compilation (PR)
+        if: github.event_name == 'pull_request'
+        run: |
+          cargo check --manifest-path src-tauri/Cargo.toml --workspace --all-targets
+          cargo test --manifest-path src-tauri/Cargo.toml -p tote-core --lib --bins
 
-      - name: Frontend unit tests
-        run: pnpm test
-
-      - name: Frontend static build
-        run: pnpm build
-
-      - name: Rust unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --bins
+      - name: Run Windows unit tests (main)
+        if: github.event_name != 'pull_request'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib --bins

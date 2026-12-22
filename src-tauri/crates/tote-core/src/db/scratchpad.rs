@@ -97,13 +97,7 @@ impl Db {
                  pinned = COALESCE(?3, pinned),
                  updated_at = ?4
              WHERE id = ?5",
-            params![
-                clean_title,
-                content,
-                pinned.map(bool_to_int),
-                now_ms(),
-                id
-            ],
+            params![clean_title, content, pinned.map(bool_to_int), now_ms(), id],
         )?;
         if affected == 0 {
             return Err(ToteError::NotFound(format!("scratchpad {id}")));

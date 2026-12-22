@@ -360,10 +360,21 @@ async function copyText(text: string, keyOrLabel: string, showToast = false) {
 
 async function runScreenshotContext() {
   if (!clip.value || clip.value.kind !== 'image' || store.aiRunning.value) return
-  if (!clip.value.ocrText?.trim()) return
+  const visionEnabled = store.appSettings.value.aiVisionEnabled
+  if (!clip.value.ocrText?.trim() && !visionEnabled) return
+  let imageBytes: Uint8Array | null = null
+  if (visionEnabled) {
+    try {
+      imageBytes = await bridge.readClipImageBytes(clip.value.id)
+    }
+    catch {
+      imageBytes = null
+    }
+  }
   const result = await store.runAiAction('screenshot-to-context', {
-    ocrText: clip.value.ocrText,
+    ocrText: clip.value.ocrText ?? undefined,
     imagePath: clip.value.imagePath,
+    imageBytes,
   })
   if (result) {
     await store.saveGeneratedClip(result, 'AI Summary', 'Summary saved')

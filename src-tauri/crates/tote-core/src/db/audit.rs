@@ -3,11 +3,35 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::classifier::hash_bytes;
+use crate::db::normalize_collection_path;
 use crate::error::{ToteError, ToteResult};
 
 use super::{Db, bool_to_int, now_ms};
 
 const AUDIT_GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+const MCP_CLIENT_COLUMNS: &str =
+    "id, name, approved, can_read, can_push, can_write_scratchpad, allowed_collections, created_at";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpClientPermissions {
+    pub can_read: bool,
+    pub can_push: bool,
+    pub can_write_scratchpad: bool,
+    pub allowed_collections: Option<Vec<String>>,
+}
+
+impl Default for McpClientPermissions {
+    fn default() -> Self {
+        Self {
+            can_read: true,
+            can_push: true,
+            can_write_scratchpad: true,
+            allowed_collections: None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,7 +39,35 @@ pub struct McpClient {
     pub id: String,
     pub name: String,
     pub approved: bool,
+    pub can_read: bool,
+    pub can_push: bool,
+    pub can_write_scratchpad: bool,
+    pub allowed_collections: Option<Vec<String>>,
     pub created_at: i64,
+}
+
+impl McpClient {
+    /// Returns true when the client is allowed to access a clip in `collection`.
+    /// When `allowed_collections` is unset or empty, all collections are allowed.
+    pub fn allows_collection(&self, collection: Option<&str>) -> bool {
+        let Some(ref allowed) = self.allowed_collections else {
+            return true;
+        };
+        if allowed.is_empty() {
+            return true;
+        }
+        let Some(clip_col) = collection.and_then(normalize_collection_path) else {
+            return false;
+        };
+        let clip_lower = clip_col.to_ascii_lowercase();
+        allowed.iter().any(|entry| {
+            let Some(norm) = normalize_collection_path(entry) else {
+                return false;
+            };
+            let entry_lower = norm.to_ascii_lowercase();
+            clip_lower == entry_lower || clip_lower.starts_with(&format!("{entry_lower}/"))
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,13 +84,28 @@ pub struct McpAuditEntry {
     pub entry_hash: String,
 }
 
+fn normalize_allowed_collections(raw: Option<&[String]>) -> Option<Vec<String>> {
+    let list = raw?;
+    let mut out = Vec::new();
+    for item in list {
+        if let Some(norm) = normalize_collection_path(item)
+            && !out
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(&norm))
+        {
+            out.push(norm);
+        }
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
 impl Db {
     pub fn list_mcp_clients(&self) -> ToteResult<Vec<McpClient>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, name, approved, created_at
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {MCP_CLIENT_COLUMNS}
              FROM mcp_clients
-             ORDER BY created_at DESC",
-        )?;
+             ORDER BY created_at DESC"
+        ))?;
         let rows = stmt.query_map([], row_to_mcp_client)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
@@ -51,10 +118,12 @@ impl Db {
         let client = self
             .conn
             .query_row(
-                "SELECT id, name, approved, created_at
-                 FROM mcp_clients
-                 WHERE LOWER(name) = LOWER(?1)
-                 LIMIT 1",
+                &format!(
+                    "SELECT {MCP_CLIENT_COLUMNS}
+                     FROM mcp_clients
+                     WHERE LOWER(name) = LOWER(?1)
+                     LIMIT 1"
+                ),
                 params![clean],
                 row_to_mcp_client,
             )
@@ -71,14 +140,19 @@ impl Db {
         let id = Uuid::new_v4().to_string();
         let ts = now_ms();
         self.conn.execute(
-            "INSERT INTO mcp_clients (id, name, approved, created_at)
-             VALUES (?1, ?2, 0, ?3)",
+            "INSERT INTO mcp_clients (
+                id, name, approved, can_read, can_push, can_write_scratchpad, allowed_collections, created_at
+             ) VALUES (?1, ?2, 0, 1, 1, 1, NULL, ?3)",
             params![id, final_name, ts],
         )?;
         Ok(McpClient {
             id,
             name: final_name.to_string(),
             approved: false,
+            can_read: true,
+            can_push: true,
+            can_write_scratchpad: true,
+            allowed_collections: None,
             created_at: ts,
         })
     }
@@ -91,14 +165,51 @@ impl Db {
         if affected == 0 {
             return Err(ToteError::NotFound(format!("mcp client {id}")));
         }
-        self.conn
+        self.get_mcp_client_by_id(id)?
+            .ok_or_else(|| ToteError::NotFound(format!("mcp client {id}")))
+    }
+
+    pub fn set_mcp_client_permissions(
+        &self,
+        id: &str,
+        perms: &McpClientPermissions,
+    ) -> ToteResult<McpClient> {
+        let normalized = normalize_allowed_collections(perms.allowed_collections.as_deref());
+        let encoded = normalized
+            .as_ref()
+            .and_then(|list| serde_json::to_string(list).ok());
+        let affected = self.conn.execute(
+            "UPDATE mcp_clients
+             SET can_read = ?1,
+                 can_push = ?2,
+                 can_write_scratchpad = ?3,
+                 allowed_collections = ?4
+             WHERE id = ?5",
+            params![
+                bool_to_int(perms.can_read),
+                bool_to_int(perms.can_push),
+                bool_to_int(perms.can_write_scratchpad),
+                encoded,
+                id,
+            ],
+        )?;
+        if affected == 0 {
+            return Err(ToteError::NotFound(format!("mcp client {id}")));
+        }
+        self.get_mcp_client_by_id(id)?
+            .ok_or_else(|| ToteError::NotFound(format!("mcp client {id}")))
+    }
+
+    fn get_mcp_client_by_id(&self, id: &str) -> ToteResult<Option<McpClient>> {
+        let client = self
+            .conn
             .query_row(
-                "SELECT id, name, approved, created_at FROM mcp_clients WHERE id = ?1",
+                &format!("SELECT {MCP_CLIENT_COLUMNS} FROM mcp_clients WHERE id = ?1"),
                 params![id],
                 row_to_mcp_client,
             )
-            .optional()?
-            .ok_or_else(|| ToteError::NotFound(format!("mcp client {id}")))
+            .optional()?;
+        Ok(client)
     }
 
     pub fn append_mcp_audit(
@@ -208,11 +319,21 @@ impl Db {
 }
 
 fn row_to_mcp_client(row: &Row<'_>) -> rusqlite::Result<McpClient> {
+    let raw_collections: Option<String> = row.get(6)?;
+    let allowed_collections = raw_collections
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(raw).ok())
+        .filter(|list| !list.is_empty());
+
     Ok(McpClient {
         id: row.get(0)?,
         name: row.get(1)?,
         approved: row.get::<_, i64>(2)? != 0,
-        created_at: row.get(3)?,
+        can_read: row.get::<_, i64>(3)? != 0,
+        can_push: row.get::<_, i64>(4)? != 0,
+        can_write_scratchpad: row.get::<_, i64>(5)? != 0,
+        allowed_collections,
+        created_at: row.get(7)?,
     })
 }
 
@@ -280,5 +401,32 @@ mod tests {
             )
             .unwrap();
         assert!(!db.verify_mcp_audit_chain().unwrap());
+    }
+
+    #[test]
+    fn client_permissions_update_and_filter_collections_hierarchically() {
+        let db = Db::open_in_memory().unwrap();
+        let client = db.upsert_mcp_client("Cursor").unwrap();
+        assert!(client.can_read && client.can_push && client.can_write_scratchpad);
+        assert!(client.allows_collection(None));
+
+        let updated = db
+            .set_mcp_client_permissions(
+                &client.id,
+                &McpClientPermissions {
+                    can_read: true,
+                    can_push: false,
+                    can_write_scratchpad: false,
+                    allowed_collections: Some(vec!["Work".to_string(), "SQL".to_string()]),
+                },
+            )
+            .unwrap();
+        assert!(!updated.can_push);
+        assert!(!updated.can_write_scratchpad);
+        assert!(updated.allows_collection(Some("Work")));
+        assert!(updated.allows_collection(Some("Work/Deploy")));
+        assert!(updated.allows_collection(Some("sql")));
+        assert!(!updated.allows_collection(Some("Personal")));
+        assert!(!updated.allows_collection(None));
     }
 }

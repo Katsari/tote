@@ -1,15 +1,11 @@
-pub mod classifier;
+pub use tote_core::{backup, classifier, config, db, error, mcp, redact};
+
 pub mod clipboard;
 pub mod commands;
-pub mod config;
-pub mod db;
-pub mod error;
 pub mod ipc;
 pub mod log_fmt;
-pub mod mcp;
 pub mod ocr;
 pub mod paste;
-pub mod redact;
 #[cfg(target_os = "linux")]
 pub mod tray_linux;
 pub mod url_preview;
@@ -73,10 +69,13 @@ pub fn run() {
             let images_dir = data_dir.join(IMAGES_DIRNAME);
 
             let db_inner = Db::open(&db_path)?;
-            if let Ok(repaired) = db_inner.repair_image_paths(&images_dir) {
-                if repaired > 0 {
-                    tracing::info!(repaired, "Re-rooted legacy image paths to current images dir");
-                }
+            if let Ok(repaired) = db_inner.repair_image_paths(&images_dir)
+                && repaired > 0
+            {
+                tracing::info!(
+                    repaired,
+                    "Re-rooted legacy image paths to current images dir"
+                );
             }
             let _ = db_inner.prune_expired(crate::db::now_ms());
             let saved_shortcut = db_inner
@@ -192,10 +191,16 @@ pub fn run() {
             commands::delete_scratchpad,
             commands::list_mcp_clients,
             commands::set_mcp_client_approved,
+            commands::set_mcp_client_permissions,
             commands::list_mcp_audit_log,
             commands::verify_mcp_audit_chain,
             commands::get_mcp_settings,
             commands::set_mcp_settings,
+            commands::list_collection_rules,
+            commands::upsert_collection_rule,
+            commands::delete_collection_rule,
+            commands::export_encrypted_backup,
+            commands::import_encrypted_backup,
             commands::get_app_settings,
             commands::set_app_settings,
             commands::save_active_bundle,

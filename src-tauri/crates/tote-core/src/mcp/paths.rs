@@ -8,16 +8,18 @@ fn resolve_db_in_base(base: &Path) -> PathBuf {
 
 /// Resolves Tauri v2's default `app_data_dir` path for `dev.tote.desktop/tote.db`.
 pub fn default_db_path() -> PathBuf {
-    if let Ok(explicit) = std::env::var("TOTE_DB_PATH") {
-        if !explicit.trim().is_empty() {
-            return PathBuf::from(explicit);
-        }
+    if let Ok(explicit) = std::env::var("TOTE_DB_PATH")
+        && !explicit.trim().is_empty()
+    {
+        return PathBuf::from(explicit);
     }
 
     #[cfg(target_os = "macos")]
     {
         if let Ok(home) = std::env::var("HOME") {
-            let base = PathBuf::from(home).join("Library").join("Application Support");
+            let base = PathBuf::from(home)
+                .join("Library")
+                .join("Application Support");
             return resolve_db_in_base(&base);
         }
     }
@@ -33,16 +35,16 @@ pub fn default_db_path() -> PathBuf {
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-            if !xdg.trim().is_empty() {
-                return resolve_db_in_base(&PathBuf::from(xdg));
-            }
+        if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
+            && !xdg.trim().is_empty()
+        {
+            return resolve_db_in_base(&PathBuf::from(xdg));
         }
-        if let Ok(home) = std::env::var("HOME") {
-            if !home.trim().is_empty() {
-                let base = PathBuf::from(home).join(".local").join("share");
-                return resolve_db_in_base(&base);
-            }
+        if let Ok(home) = std::env::var("HOME")
+            && !home.trim().is_empty()
+        {
+            let base = PathBuf::from(home).join(".local").join("share");
+            return resolve_db_in_base(&base);
         }
     }
 

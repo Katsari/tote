@@ -4,12 +4,15 @@ import type {
   AppSettings,
   Clip,
   ClipSortOrder,
+  CollectionRule,
+  CollectionRuleInput,
   HealthStatus,
   McpAuditEntry,
   McpClient,
+  McpClientPermissions,
   McpSettings,
 } from '~/types/tote'
-import type { AiActionInput } from '~/utils/aiActions'
+import type { AiActionInput, RunAiActionOptions } from '~/utils/aiActions'
 import { DEFAULT_APP_SETTINGS, isAiConfigured } from '~/utils/aiConfig'
 import { recordMcpAudit } from '~/utils/audit'
 import { formatUserError } from '~/utils/format'
@@ -43,19 +46,21 @@ export function useToteSettings({
     dbPath: '',
     binaryPath: 'tote-mcp',
   })
+  const collectionRules = ref<CollectionRule[]>([])
   const appSettings = ref<AppSettings>({ ...DEFAULT_APP_SETTINGS })
   const settingsOpen = ref(false)
   const helpOpen = ref(false)
   const settingsError = ref<string | null>(null)
   const aiRunning = ref(false)
   let togglingDocked = false
+  let seenAgentClipIds: Set<string> | null = null
 
   const aiConfigured = computed(() => isAiConfigured(appSettings.value))
   const historyLimit = computed(() => appSettings.value.historyLimit)
   const clipSortOrder = computed<ClipSortOrder>(() => appSettings.value.clipSortOrder)
   const showShortcutBar = computed(() => appSettings.value.showShortcutBar)
 
-  async function refreshMcpData() {
+  async function refreshMcpData(options: { notifyNewAgentClips?: boolean } = {}) {
     try {
       const [shared, agent, clients, auditLog, chainValid, settings] = await Promise.all([
         bridge.listClips({ mcpShared: true, limit: 100 }),
@@ -65,6 +70,16 @@ export function useToteSettings({
         bridge.verifyMcpAuditChain(),
         bridge.getMcpSettings(),
       ])
+      if (options.notifyNewAgentClips && seenAgentClipIds) {
+        const newest = agent.find(clip => !seenAgentClipIds!.has(clip.id))
+        if (newest) {
+          toast.add({
+            title: 'Agent pushed a clip',
+            description: newest.preview,
+          })
+        }
+      }
+      seenAgentClipIds = new Set(agent.map(c => c.id))
       allMcpSharedClips.value = shared
       allAgentClips.value = agent
       mcpClients.value = clients
@@ -72,6 +87,15 @@ export function useToteSettings({
       mcpAuditChainValid.value = chainValid
       mcpSettings.value = settings
       appSettings.value.mcpAllowReadLatest = settings.allowReadLatest
+    }
+    catch {
+      // Non-fatal metadata fetch.
+    }
+  }
+
+  async function refreshCollectionRules() {
+    try {
+      collectionRules.value = await bridge.listCollectionRules()
     }
     catch {
       // Non-fatal metadata fetch.
@@ -225,7 +249,59 @@ export function useToteSettings({
     }
   }
 
-  async function runAiAction(actionId: AiActionId, input: AiActionInput): Promise<string | null> {
+  async function setMcpClientPermissions(id: string, permissions: McpClientPermissions) {
+    try {
+      const updated = await bridge.setMcpClientPermissions(id, permissions)
+      mcpClients.value = mcpClients.value.map(c => (c.id === id ? updated : c))
+      toast.add({ title: `Permissions updated for ${updated.name}` })
+      void refreshMcpData()
+    }
+    catch (err) {
+      toast.add({
+        title: 'Could not update client permissions',
+        description: formatUserError(err, 'Try again in a moment.'),
+        color: 'error',
+      })
+    }
+  }
+
+  async function saveCollectionRule(input: CollectionRuleInput): Promise<CollectionRule | null> {
+    try {
+      const saved = await bridge.upsertCollectionRule(input)
+      await refreshCollectionRules()
+      toast.add({ title: `Rule "${saved.name}" saved` })
+      return saved
+    }
+    catch (err) {
+      toast.add({
+        title: 'Could not save rule',
+        description: formatUserError(err, 'Check the rule fields and try again.'),
+        color: 'error',
+      })
+      return null
+    }
+  }
+
+  async function deleteCollectionRule(id: string) {
+    try {
+      await bridge.deleteCollectionRule(id)
+      collectionRules.value = collectionRules.value.filter(r => r.id !== id)
+      toast.add({ title: 'Rule deleted' })
+    }
+    catch (err) {
+      toast.add({
+        title: 'Could not delete rule',
+        description: formatUserError(err, 'Try again in a moment.'),
+        color: 'error',
+      })
+    }
+  }
+
+  async function runAiAction(
+    actionId: AiActionId,
+    input: AiActionInput,
+    options: Pick<RunAiActionOptions, 'signal' | 'onChunk'> & { silentError?: boolean } = {},
+  ): Promise<string | null> {
     if (!aiConfigured.value) {
       toast.add({ title: 'AI is not configured', description: 'Add a provider and API key in Settings.' })
       return null
@@ -234,15 +310,21 @@ export function useToteSettings({
     aiRunning.value = true
     try {
       const { runAiAction: executeAiAction } = await import('~/utils/aiActions')
-      const result = await executeAiAction(actionId, input, { ...appSettings.value })
+      const result = await executeAiAction(actionId, input, { ...appSettings.value }, {
+        signal: options.signal,
+        onChunk: options.onChunk,
+      })
       return result.output
     }
     catch (err) {
-      toast.add({
-        title: 'AI action failed',
-        description: formatUserError(err, 'Check your API key, model, and connection in Settings.'),
-        color: 'error',
-      })
+      if (!options.silentError) {
+        toast.add({
+          title: 'AI action failed',
+          description: formatUserError(err, 'Check your API key, model, and connection in Settings.'),
+          color: 'error',
+        })
+      }
+      if (options.silentError) throw err
       return null
     }
     finally {
@@ -257,6 +339,7 @@ export function useToteSettings({
     mcpAuditLog,
     mcpAuditChainValid,
     mcpSettings,
+    collectionRules,
     appSettings,
     historyLimit,
     clipSortOrder,
@@ -267,8 +350,12 @@ export function useToteSettings({
     aiConfigured,
     aiRunning,
     refreshMcpData,
+    refreshCollectionRules,
     setMcpClientApproved,
+    setMcpClientPermissions,
     setMcpAllowReadLatest,
+    saveCollectionRule,
+    deleteCollectionRule,
     saveAppSettings,
     setClipSortOrder,
     setShowShortcutBar,

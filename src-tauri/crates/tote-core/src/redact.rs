@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex, RegexBuilder};
 use serde::Deserialize;
 
-const REDACTION_RULES_JSON: &str = include_str!("../../shared/redaction-rules.json");
+const REDACTION_RULES_JSON: &str = include_str!("../../../../shared/redaction-rules.json");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RedactionResult {
@@ -83,12 +83,11 @@ pub fn redact_secrets(input: &str) -> RedactionResult {
         output = rule
             .regex
             .replace_all(&output, |caps: &Captures<'_>| {
-                if let Some(ref skip) = rule.skip_if_group_starts_with {
-                    if let Some(val) = caps.get(skip.group) {
-                        if val.as_str().starts_with(&skip.prefix) {
-                            return caps[0].to_string();
-                        }
-                    }
+                if let Some(ref skip) = rule.skip_if_group_starts_with
+                    && let Some(val) = caps.get(skip.group)
+                    && val.as_str().starts_with(&skip.prefix)
+                {
+                    return caps[0].to_string();
                 }
                 count += 1;
                 matched_rule = true;

@@ -1,0 +1,650 @@
+mod paths;
+mod resources;
+mod tools;
+
+use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::db::{Db, McpClient};
+use crate::error::ToteResult;
+
+pub use crate::config::MCP_AGENT_SOURCE_APP;
+pub use crate::config::setting_keys::{
+    ACTIVE_BUNDLE as ACTIVE_BUNDLE_KEY, MCP_ALLOW_READ_LATEST as MCP_ALLOW_READ_LATEST_KEY,
+};
+pub use paths::default_db_path;
+
+pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
+
+#[derive(Debug, Deserialize)]
+struct JsonRpcRequest {
+    #[allow(dead_code)]
+    jsonrpc: Option<String>,
+    id: Option<Value>,
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+/// Local JSON-RPC 2.0 MCP stdio server sharing Tote's SQLite WAL database.
+pub struct McpServer {
+    db: Db,
+    images_dir: Option<PathBuf>,
+    client_name: String,
+}
+
+impl McpServer {
+    pub fn new(db: Db) -> Self {
+        Self {
+            db,
+            images_dir: None,
+            client_name: "unknown".to_string(),
+        }
+    }
+
+    pub fn with_images_dir(db: Db, images_dir: PathBuf) -> Self {
+        Self {
+            db,
+            images_dir: Some(images_dir),
+            client_name: "unknown".to_string(),
+        }
+    }
+
+    pub fn db(&self) -> &Db {
+        &self.db
+    }
+
+    pub fn images_dir(&self) -> Option<&std::path::Path> {
+        self.images_dir.as_deref()
+    }
+
+    pub fn handle_line(&mut self, line: &str) -> Option<String> {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+
+        let req: JsonRpcRequest = match serde_json::from_str(trimmed) {
+            Ok(r) => r,
+            Err(err) => {
+                return Some(error_response(
+                    Value::Null,
+                    -32700,
+                    &format!("Parse error: {err}"),
+                ));
+            }
+        };
+
+        let id = req.id.clone();
+        match req.method.as_str() {
+            "initialize" => {
+                let name = req
+                    .params
+                    .get("clientInfo")
+                    .and_then(|c| c.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("unknown");
+                self.client_name = name.to_string();
+                let _ = self.db.upsert_mcp_client(&self.client_name);
+
+                let protocol = req
+                    .params
+                    .get("protocolVersion")
+                    .and_then(Value::as_str)
+                    .unwrap_or(MCP_PROTOCOL_VERSION);
+
+                id.map(|req_id| {
+                    ok_response(
+                        req_id,
+                        json!({
+                            "protocolVersion": protocol,
+                            "capabilities": {
+                                "tools": {
+                                    "listChanged": false
+                                },
+                                "resources": {
+                                    "subscribe": false,
+                                    "listChanged": false
+                                },
+                                "prompts": {
+                                    "listChanged": false
+                                }
+                            },
+                            "serverInfo": {
+                                "name": "tote-mcp",
+                                "version": env!("CARGO_PKG_VERSION")
+                            },
+                            "instructions": "Tote local clipboard shelf MCP server. Only explicitly shared or pinned clips are exposed. All returned text is deterministically redacted."
+                        }),
+                    )
+                })
+            }
+            "notifications/initialized" | "initialized" => None,
+            "ping" => id.map(|req_id| ok_response(req_id, json!({}))),
+            "tools/list" => {
+                id.map(|req_id| ok_response(req_id, json!({ "tools": tools::tool_definitions() })))
+            }
+            "tools/call" => id.map(|req_id| {
+                let result = self.handle_tool_call(&req.params);
+                ok_response(req_id, result)
+            }),
+            "resources/list" => {
+                id.map(|req_id| ok_response(req_id, resources::list_resources(self)))
+            }
+            "resources/read" => id.map(|req_id| self.handle_resource_read(req_id, &req.params)),
+            "prompts/list" => id.map(|req_id| ok_response(req_id, resources::list_prompts())),
+            "prompts/get" => id.map(|req_id| self.handle_prompt_get(req_id, &req.params)),
+            other => id.map(|req_id| {
+                error_response(req_id, -32601, &format!("Method not found: {other}"))
+            }),
+        }
+    }
+
+    fn current_client(&self) -> Option<McpClient> {
+        self.db.upsert_mcp_client(&self.client_name).ok()
+    }
+
+    fn require_approved_client(&self, action: &str) -> Result<McpClient, String> {
+        let Some(client) = self.current_client() else {
+            self.audit(action, "failure", 0, Some("client lookup failed"));
+            return Err("Could not verify MCP client permissions.".to_string());
+        };
+        if !client.approved {
+            let msg = format!(
+                "Client '{}' is awaiting consent. Approve it in Tote -> MCP before calling tools.",
+                self.client_name
+            );
+            self.audit(action, "denied", 0, Some("client not approved"));
+            return Err(msg);
+        }
+        Ok(client)
+    }
+
+    pub(super) fn audit(&self, tool: &str, outcome: &str, clip_count: i64, reason: Option<&str>) {
+        let _ = self
+            .db
+            .append_mcp_audit(&self.client_name, tool, outcome, clip_count, reason);
+    }
+
+    fn handle_tool_call(&self, params: &Value) -> Value {
+        let Some(tool_name) = params.get("name").and_then(Value::as_str) else {
+            self.audit("unknown", "failure", 0, Some("missing tool name"));
+            return tools::tool_error("Missing required field: name");
+        };
+        let args = params
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+
+        let client = match self.require_approved_client(tool_name) {
+            Ok(c) => c,
+            Err(msg) => return tools::tool_error(&msg),
+        };
+
+        if let Some(scope) = tools::tool_scope(tool_name) {
+            let permitted = match scope {
+                tools::ToolScope::Read => client.can_read,
+                tools::ToolScope::Push => client.can_push,
+                tools::ToolScope::WriteScratchpad => client.can_write_scratchpad,
+            };
+            if !permitted {
+                let reason = match scope {
+                    tools::ToolScope::Read => "read permission disabled",
+                    tools::ToolScope::Push => "push permission disabled",
+                    tools::ToolScope::WriteScratchpad => "scratchpad write permission disabled",
+                };
+                self.audit(tool_name, "denied", 0, Some(reason));
+                return tools::tool_error(&format!(
+                    "Client '{}' does not have permission for {tool_name} ({reason}). Update permissions in Tote -> MCP.",
+                    self.client_name
+                ));
+            }
+        }
+
+        tools::dispatch_tool(self, &client, tool_name, &args)
+    }
+
+    fn handle_resource_read(&self, req_id: Value, params: &Value) -> String {
+        let Some(uri) = params.get("uri").and_then(Value::as_str) else {
+            return error_response(req_id, -32602, "Missing required field: uri");
+        };
+        let client = match self.require_approved_client("resources/read") {
+            Ok(c) => c,
+            Err(msg) => return error_response(req_id, -32001, &msg),
+        };
+        if !client.can_read {
+            self.audit(
+                "resources/read",
+                "denied",
+                0,
+                Some("read permission disabled"),
+            );
+            return error_response(
+                req_id,
+                -32001,
+                "Read permission is disabled for this client in Tote -> MCP.",
+            );
+        }
+        match resources::read_resource(self, &client, uri) {
+            Ok(result) => ok_response(req_id, result),
+            Err(msg) => error_response(req_id, -32602, &msg),
+        }
+    }
+
+    fn handle_prompt_get(&self, req_id: Value, params: &Value) -> String {
+        let Some(name) = params.get("name").and_then(Value::as_str) else {
+            return error_response(req_id, -32602, "Missing required field: name");
+        };
+        let args = params
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let client = match self.require_approved_client("prompts/get") {
+            Ok(c) => c,
+            Err(msg) => return error_response(req_id, -32001, &msg),
+        };
+        if !client.can_read {
+            self.audit("prompts/get", "denied", 0, Some("read permission disabled"));
+            return error_response(
+                req_id,
+                -32001,
+                "Read permission is disabled for this client in Tote -> MCP.",
+            );
+        }
+        match resources::get_prompt(self, &client, name, &args) {
+            Ok(result) => ok_response(req_id, result),
+            Err(msg) => error_response(req_id, -32602, &msg),
+        }
+    }
+}
+
+fn ok_response(id: Value, result: Value) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": result,
+    })
+    .to_string()
+}
+
+fn error_response(id: Value, code: i32, message: &str) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": code,
+            "message": message,
+        }
+    })
+    .to_string()
+}
+
+pub fn run_stdio_with_db(db: Db) -> io::Result<()> {
+    run_stdio_with_server(McpServer::new(db))
+}
+
+fn run_stdio_with_server(mut server: McpServer) -> io::Result<()> {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+
+    for line_res in stdin.lock().lines() {
+        let line = line_res?;
+        if let Some(reply) = server.handle_line(&line) {
+            writeln!(out, "{reply}")?;
+            out.flush()?;
+        }
+    }
+    Ok(())
+}
+
+pub fn run_stdio_from_args() -> ToteResult<()> {
+    let mut args = std::env::args().skip(1);
+    let mut db_path: Option<PathBuf> = None;
+    while let Some(arg) = args.next() {
+        if arg == "--db"
+            && let Some(val) = args.next()
+        {
+            db_path = Some(PathBuf::from(val));
+        }
+    }
+    let path = db_path.unwrap_or_else(default_db_path);
+    let db = Db::open(&path)?;
+    let server = match path.parent() {
+        Some(parent) => McpServer::with_images_dir(db, parent.join(crate::config::IMAGES_DIRNAME)),
+        None => McpServer::new(db),
+    };
+    run_stdio_with_server(server)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{McpClientPermissions, NewClip, now_ms};
+
+    fn call(server: &mut McpServer, req: Value) -> Value {
+        let raw = server
+            .handle_line(&req.to_string())
+            .expect("expected reply");
+        serde_json::from_str(&raw).expect("valid json reply")
+    }
+
+    fn setup_approved_server() -> McpServer {
+        let db = Db::open_in_memory().unwrap();
+        let mut server = McpServer::new(db);
+        let init = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "clientInfo": { "name": "Claude Code", "version": "1.0" }
+                }
+            }),
+        );
+        assert_eq!(init["result"]["serverInfo"]["name"], "tote-mcp");
+        assert!(init["result"]["capabilities"]["resources"].is_object());
+        assert!(init["result"]["capabilities"]["prompts"].is_object());
+        let client = server
+            .db()
+            .get_mcp_client_by_name("Claude Code")
+            .unwrap()
+            .unwrap();
+        assert!(!client.approved);
+        server
+            .db()
+            .set_mcp_client_approved(&client.id, true)
+            .unwrap();
+        server
+    }
+
+    #[test]
+    fn lists_all_tools_with_annotations_and_blocks_unapproved_clients() {
+        let mut server = McpServer::new(Db::open_in_memory().unwrap());
+        let list = call(
+            &mut server,
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+        );
+        let tools_arr = list["result"]["tools"].as_array().unwrap();
+        let names: Vec<&str> = tools_arr
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "tote_get_pinned",
+                "tote_read_latest",
+                "tote_search",
+                "tote_get_image",
+                "tote_list_collections",
+                "tote_list_scratchpads",
+                "tote_read_scratchpad",
+                "tote_write_scratchpad",
+                "tote_push",
+                "tote_push_image",
+                "tote_bundle",
+            ]
+        );
+        assert_eq!(tools_arr[0]["annotations"]["readOnlyHint"], true);
+        assert_eq!(tools_arr[8]["annotations"]["readOnlyHint"], false);
+
+        let denied = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": { "name": "tote_get_pinned", "arguments": {} }
+            }),
+        );
+        assert_eq!(denied["result"]["isError"], true);
+        let log = server.db().list_mcp_audit_log(10).unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].outcome, "denied");
+    }
+
+    #[test]
+    fn get_pinned_search_and_collections_respect_filters_privacy_and_redaction() {
+        let mut server = setup_approved_server();
+        let t = now_ms();
+
+        let mut shared = NewClip::from_text(
+            "shared needle sk-proj-demo1234567890abcdef123456 ops@example.com".into(),
+            Some("Ghostty".into()),
+            t,
+        );
+        shared.collection = Some("Work/Deploy".into());
+        let shared = server.db().upsert_clip_at(shared, t).unwrap();
+        server.db().toggle_mcp_shared(&shared.id).unwrap();
+
+        let mut other = NewClip::from_text("other pinned clip".into(), None, t + 1);
+        other.pinned = true;
+        other.collection = Some("Personal".into());
+        server.db().upsert_clip_at(other, t + 1).unwrap();
+
+        let private_clip = NewClip::from_text(
+            "private needle secret-private-value".into(),
+            Some("Firefox".into()),
+            t + 2,
+        );
+        server.db().upsert_clip_at(private_clip, t + 2).unwrap();
+
+        let filtered = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": { "name": "tote_get_pinned", "arguments": { "collection": "Work" } }
+            }),
+        );
+        let text = filtered["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("[API_KEY redacted]"));
+        assert!(text.contains("[EMAIL redacted]"));
+        assert!(!text.contains("sk-proj-demo1234567890abcdef123456"));
+        assert!(!text.contains("other pinned clip"));
+        assert!(!text.contains("private needle"));
+
+        let cols = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": { "name": "tote_list_collections", "arguments": {} }
+            }),
+        );
+        let cols_text = cols["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(cols_text.contains("Work/Deploy"));
+        assert!(cols_text.contains("Personal"));
+    }
+
+    #[test]
+    fn scratchpad_list_write_and_resources_and_prompts_work() {
+        let mut server = setup_approved_server();
+
+        let written = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "tote_write_scratchpad",
+                    "arguments": { "title": "Investigation", "content": "Line 1" }
+                }
+            }),
+        );
+        assert_eq!(written["result"]["isError"], false);
+
+        let appended = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "tote_write_scratchpad",
+                    "arguments": { "title": "Investigation", "content": "Line 2", "mode": "append" }
+                }
+            }),
+        );
+        assert_eq!(appended["result"]["isError"], false);
+
+        let listed = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": { "name": "tote_list_scratchpads", "arguments": {} }
+            }),
+        );
+        assert!(
+            listed["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Investigation")
+        );
+
+        let res_read = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "resources/read",
+                "params": { "uri": "tote://scratchpad/Investigation" }
+            }),
+        );
+        let pad_body = res_read["result"]["contents"][0]["text"].as_str().unwrap();
+        assert!(pad_body.contains("Line 1"));
+        assert!(pad_body.contains("Line 2"));
+
+        let prompt_res = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "prompts/get",
+                "params": { "name": "tote-debug-bundle", "arguments": {} }
+            }),
+        );
+        assert!(
+            prompt_res["result"]["messages"][0]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Context Bundle")
+        );
+        assert!(server.db().verify_mcp_audit_chain().unwrap());
+    }
+
+    #[test]
+    fn enforces_per_client_scopes_and_returns_native_image_block() {
+        let base = std::env::temp_dir().join(format!("tote-mcp-img-{}", uuid::Uuid::new_v4()));
+        let images_dir = base.join("images");
+        std::fs::create_dir_all(&images_dir).unwrap();
+        let src_png = base.join("sample.png");
+        let mut png_bytes = vec![
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+        png_bytes.extend_from_slice(&[0u8; 8]);
+        std::fs::write(&src_png, &png_bytes).unwrap();
+
+        let db = Db::open_in_memory().unwrap();
+        let mut server = McpServer::with_images_dir(db, images_dir);
+        call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "clientInfo": { "name": "Vision Client" } }
+            }),
+        );
+        let client = server
+            .db()
+            .get_mcp_client_by_name("Vision Client")
+            .unwrap()
+            .unwrap();
+        server
+            .db()
+            .set_mcp_client_approved(&client.id, true)
+            .unwrap();
+
+        let pushed = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "tote_push_image",
+                    "arguments": {
+                        "path": src_png.to_str().unwrap(),
+                        "pinned": true,
+                        "ocr_text": "Status OK"
+                    }
+                }
+            }),
+        );
+        let payload: Value =
+            serde_json::from_str(pushed["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let clip_id = payload["id"].as_str().unwrap();
+
+        let img_res = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": { "name": "tote_get_image", "arguments": { "id": clip_id } }
+            }),
+        );
+        assert_eq!(img_res["result"]["isError"], false);
+        assert_eq!(img_res["result"]["content"][0]["type"], "image");
+        assert_eq!(img_res["result"]["content"][0]["mimeType"], "image/png");
+        assert!(
+            !img_res["result"]["content"][0]["data"]
+                .as_str()
+                .unwrap()
+                .is_empty()
+        );
+
+        // Revoke push permission and confirm tote_push is denied.
+        server
+            .db()
+            .set_mcp_client_permissions(
+                &client.id,
+                &McpClientPermissions {
+                    can_read: true,
+                    can_push: false,
+                    can_write_scratchpad: false,
+                    allowed_collections: None,
+                },
+            )
+            .unwrap();
+        let denied_push = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": { "name": "tote_push", "arguments": { "content": "blocked" } }
+            }),
+        );
+        assert_eq!(denied_push["result"]["isError"], true);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

@@ -1,5 +1,6 @@
 mod audit;
 mod clips;
+mod rules;
 mod scratchpad;
 mod settings;
 
@@ -10,8 +11,9 @@ use rusqlite::Connection;
 
 use crate::error::ToteResult;
 
-pub use audit::{McpAuditEntry, McpClient};
+pub use audit::{McpAuditEntry, McpClient, McpClientPermissions};
 pub use clips::{Clip, ClipFilter, ClipListItem, NewClip, normalize_collection_path};
+pub use rules::{CollectionRule, CollectionRuleInput};
 pub use scratchpad::Scratchpad;
 
 pub(super) const PREVIEW_MAX_CHARS: usize = 160;
@@ -50,6 +52,23 @@ impl Db {
              PRAGMA foreign_keys = ON;
              PRAGMA busy_timeout = 5000;",
         )?;
+        Ok(())
+    }
+
+    fn ensure_column(&self, table: &str, column: &str, definition: &str) -> ToteResult<()> {
+        let pragma = format!("PRAGMA table_info({table})");
+        let exists = self
+            .conn
+            .prepare(&pragma)?
+            .query_map([], |r| r.get::<_, String>(1))?
+            .flatten()
+            .any(|col| col == column);
+        if !exists {
+            self.conn.execute(
+                &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
+                [],
+            )?;
+        }
         Ok(())
     }
 
@@ -125,6 +144,10 @@ impl Db {
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
                 approved INTEGER NOT NULL DEFAULT 0,
+                can_read INTEGER NOT NULL DEFAULT 1,
+                can_push INTEGER NOT NULL DEFAULT 1,
+                can_write_scratchpad INTEGER NOT NULL DEFAULT 1,
+                allowed_collections TEXT,
                 created_at INTEGER NOT NULL
             );
 
@@ -142,25 +165,33 @@ impl Db {
 
             CREATE INDEX IF NOT EXISTS idx_mcp_audit_timestamp ON mcp_audit_log(timestamp DESC);
 
+            CREATE TABLE IF NOT EXISTS collection_rules (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                match_source_app TEXT,
+                match_url_domain TEXT,
+                match_regex TEXT,
+                target_collection TEXT,
+                expire_after_minutes INTEGER,
+                created_at INTEGER NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );",
         )?;
 
-        // Migration for databases created before scratchpad archiving.
-        let has_archived: bool = self
-            .conn
-            .prepare("PRAGMA table_info(scratchpads)")?
-            .query_map([], |r| r.get::<_, String>(1))?
-            .flatten()
-            .any(|col| col == "archived");
-        if !has_archived {
-            self.conn.execute(
-                "ALTER TABLE scratchpads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0",
-                [],
-            )?;
-        }
+        self.ensure_column("scratchpads", "archived", "INTEGER NOT NULL DEFAULT 0")?;
+        self.ensure_column("mcp_clients", "can_read", "INTEGER NOT NULL DEFAULT 1")?;
+        self.ensure_column("mcp_clients", "can_push", "INTEGER NOT NULL DEFAULT 1")?;
+        self.ensure_column(
+            "mcp_clients",
+            "can_write_scratchpad",
+            "INTEGER NOT NULL DEFAULT 1",
+        )?;
+        self.ensure_column("mcp_clients", "allowed_collections", "TEXT")?;
 
         scratchpad::seed_scratchpads(&self.conn)?;
         Ok(())

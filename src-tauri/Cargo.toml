@@ -1,9 +1,18 @@
-[package]
-name = "tote"
+[workspace]
+members = [".", "crates/tote-core"]
+resolver = "2"
+
+[workspace.package]
 version = "0.5.3"
-description = "Fast, local-first clipboard shelf, scratchpad, and local MCP bridge."
 edition = "2024"
 rust-version = "1.95"
+
+[package]
+name = "tote"
+version.workspace = true
+description = "Fast, local-first clipboard shelf, scratchpad, and local MCP bridge."
+edition.workspace = true
+rust-version.workspace = true
 default-run = "tote"
 
 [lib]
@@ -14,14 +23,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 name = "tote"
 path = "src/main.rs"
 
-[[bin]]
-name = "tote-mcp"
-path = "src/bin/tote-mcp.rs"
-
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+tote-core = { path = "crates/tote-core" }
 tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-drag = "2"
@@ -64,8 +70,3 @@ lto = "thin"
 opt-level = "s"
 panic = "abort"
 strip = true
-
-[profile.dist]
-inherits = "release"
-codegen-units = 1
-lto = true

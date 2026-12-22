@@ -7,8 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: read
+  contents: read
 
 jobs:
   verify:
@@ -16,6 +15,29 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
+      - name: Verify version consistency on tag
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          TAURI_VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          CARGO_VERSION="$(awk -F'"' '/^\[workspace\.package\]/{in_ws=1;next} /^\[/{in_ws=0} in_ws && /^version *=/{print $2; exit}' src-tauri/Cargo.toml)"
+          PKGBUILD_VERSION="$(awk -F'=' '/^pkgver=/{print $2; exit}' packaging/aur/PKGBUILD)"
+
+          for pair in \
+            "package.json:${PKG_VERSION}" \
+            "src-tauri/tauri.conf.json:${TAURI_VERSION}" \
+            "src-tauri/Cargo.toml:${CARGO_VERSION}" \
+            "packaging/aur/PKGBUILD:${PKGBUILD_VERSION}"; do
+            file="${pair%%:*}"
+            ver="${pair#*:}"
+            if [[ "${ver}" != "${TAG_VERSION}" ]]; then
+              echo "Version mismatch in ${file}: found ${ver}, expected ${TAG_VERSION}" >&2
+              exit 1
+            fi
+          done
 
       - name: Install system dependencies
         run: |
@@ -48,6 +70,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: ci-linux
 
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
@@ -57,11 +80,13 @@ jobs:
           pnpm typecheck
           pnpm test
 
+      - name: Prepare frontend dist directory
+        run: mkdir -p .output/public
+
       - name: Rust unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --bins
+        run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib --bins
 
   build-linux:
-    needs: [verify]
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout
@@ -103,12 +128,13 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: release-linux
 
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Build tote-mcp
-        run: cargo build --manifest-path src-tauri/Cargo.toml --release --bin tote-mcp
+        run: cargo build --manifest-path src-tauri/Cargo.toml -p tote-core --release --bin tote-mcp
 
       - name: Build Tauri packages (deb, rpm)
         run: pnpm tauri build --bundles deb,rpm
@@ -165,7 +191,6 @@ jobs:
           path: dist-release/linux/*
 
   build-windows:
-    needs: [verify]
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -187,12 +212,13 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: release-windows
 
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Build tote-mcp
-        run: cargo build --manifest-path src-tauri/Cargo.toml --release --bin tote-mcp
+        run: cargo build --manifest-path src-tauri/Cargo.toml -p tote-core --release --bin tote-mcp
 
       - name: Build Tauri Windows installer (NSIS)
         run: pnpm tauri build --bundles nsis
@@ -234,7 +260,6 @@ jobs:
   # adding `build-macos` back to `release.needs`.
   build-macos:
     if: false
-    needs: [verify]
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -258,14 +283,15 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: release-macos
 
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Build universal tote-mcp
         run: |
-          cargo build --manifest-path src-tauri/Cargo.toml --release --target aarch64-apple-darwin --bin tote-mcp
-          cargo build --manifest-path src-tauri/Cargo.toml --release --target x86_64-apple-darwin --bin tote-mcp
+          cargo build --manifest-path src-tauri/Cargo.toml -p tote-core --release --target aarch64-apple-darwin --bin tote-mcp
+          cargo build --manifest-path src-tauri/Cargo.toml -p tote-core --release --target x86_64-apple-darwin --bin tote-mcp
           mkdir -p src-tauri/target/universal-apple-darwin/release
           lipo -create \
             src-tauri/target/aarch64-apple-darwin/release/tote-mcp \
@@ -319,8 +345,13 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-linux, build-windows]
+    needs: [verify, build-linux, build-windows]
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      pull-requests: read
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -349,6 +380,11 @@ jobs:
           cd dist-all
           cat SHA256SUMS-*.txt | sort -k2 > SHA256SUMS.txt
           rm -f SHA256SUMS-*.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist-all/*
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

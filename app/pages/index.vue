@@ -219,9 +219,19 @@ defineShortcuts({
       </div>
     </Transition>
 
-    <TransformPalette v-if="store.paletteOpen.value" />
+    <TransformPalette />
     <SettingsModal v-if="store.settingsOpen.value" />
     <CollectionPickerModal v-if="store.collectionPickerClip.value !== null" />
     <CollectionManagerModal v-if="store.collectionManagerOpen.value" />
+    <TemplateFillModal
+      :clip="store.templateFillClip.value"
+      @close="store.templateFillClip.value = null"
+      @paste-filled="(text) => void store.pasteFilledTemplate(text)"
+      @paste-raw="(clip) => {
+        const opts = store.templateFillOptions.value
+        store.templateFillClip.value = null
+        void store.pasteClip(clip, { ...opts, skipTemplate: true })
+      }"
+    />
   </main>
 </template>

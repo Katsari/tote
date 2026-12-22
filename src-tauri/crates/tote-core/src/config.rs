@@ -9,6 +9,7 @@ pub const DEFAULT_SHORTCUT: &str = "Super+Alt+V";
 pub const DEFAULT_HISTORY_LIMIT: usize = 1000;
 pub const DEFAULT_AI_EFFORT_QUICK: &str = "low";
 pub const DEFAULT_AI_EFFORT_COMPLEX: &str = "medium";
+pub const DEFAULT_AI_TRANSLATE_TARGET: &str = "Spanish";
 pub const MCP_AGENT_SOURCE_APP: &str = "MCP Agent";
 
 pub const DEFAULT_IGNORED_APPS: &[&str] = &[
@@ -53,6 +54,11 @@ pub mod setting_keys {
     pub const AI_API_KEY: &str = "ai_api_key";
     pub const AI_BASE_URL: &str = "ai_base_url";
     pub const AI_MODEL: &str = "ai_model";
+    pub const AI_MODEL_QUICK: &str = "ai_model_quick";
+    pub const AI_MODEL_COMPLEX: &str = "ai_model_complex";
     pub const AI_EFFORT_QUICK: &str = "ai_effort_quick";
     pub const AI_EFFORT_COMPLEX: &str = "ai_effort_complex";
+    pub const AI_TRANSLATE_TARGET: &str = "ai_translate_target";
+    pub const AI_VISION_ENABLED: &str = "ai_vision_enabled";
+    pub const AI_CUSTOM_ACTIONS: &str = "ai_custom_actions";
 }

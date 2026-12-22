@@ -4,6 +4,11 @@
 
 # Tote
 
+[![CI](https://img.shields.io/github/actions/workflow/status/Katsari/tote/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Katsari/tote/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/Katsari/tote?style=flat-square&label=release)](https://github.com/Katsari/tote/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Katsari/tote/total?style=flat-square)](https://github.com/Katsari/tote/releases)
+[![License](https://img.shields.io/github/license/Katsari/tote?style=flat-square)](./LICENSE)
+
 > Local-first clipboard manager, screenshot annotator, and scratchpad for Linux and Windows.
 
 Everything stays on your device. No account, no cloud sync, and no subscription.
@@ -24,22 +29,22 @@ https://github.com/user-attachments/assets/74152790-2987-4118-a267-f7d57feb7813
 
 ## Install
 
-Download the latest release (`v0.5.3`) from [GitHub Releases](https://github.com/Katsari/tote/releases).
+Download the latest release from [GitHub Releases](https://github.com/Katsari/tote/releases/latest) or read the [changelog](./CHANGELOG.md). Replace `<version>` in the commands below with the release version you downloaded.
 
 ### Ubuntu, Pop!_OS, and Debian
 
 ```bash
-sudo apt install ./Tote_0.5.3_amd64.deb
+sudo apt install ./Tote_<version>_amd64.deb
 ```
 
 ### Omarchy and Arch Linux (Hyprland)
 
-Extract `tote-0.5.3-linux-x86_64.tar.gz` and run `install-omarchy.sh` to install Tote and `wtype`, configure Hyprland (`Super+Alt+V`), and start Tote in the tray:
+Extract `tote-<version>-linux-x86_64.tar.gz` and run `install-omarchy.sh` to install Tote and `wtype`, configure Hyprland (`Super+Alt+V`), and start Tote in the tray:
 
 ```bash
-mkdir -p tote-0.5.3-linux-x86_64
-tar -xzf tote-0.5.3-linux-x86_64.tar.gz -C tote-0.5.3-linux-x86_64
-cd tote-0.5.3-linux-x86_64
+mkdir -p tote-<version>-linux-x86_64
+tar -xzf tote-<version>-linux-x86_64.tar.gz -C tote-<version>-linux-x86_64
+cd tote-<version>-linux-x86_64
 ./install-omarchy.sh
 ```
 
@@ -48,19 +53,27 @@ Run `./install-omarchy.sh --uninstall` to remove it.
 ### Fedora and RHEL
 
 ```bash
-sudo dnf install ./Tote-0.5.3-1.x86_64.rpm
+sudo dnf install ./Tote-<version>-1.x86_64.rpm
 ```
 
 ### Windows 10 and 11
 
-1. Download and run `Tote_0.5.3_x64-setup.exe`.
+1. Download and run `Tote_<version>_x64-setup.exe`.
 2. Because the installer is not code-signed yet, select **More info** then **Run anyway** if Windows SmartScreen prompts you.
 3. Open **Tote** and press `Win+Alt+V` to show or hide it (change the shortcut anytime in Settings).
-4. For coding agents over MCP, extract `tote-mcp.exe` from `tote-0.5.3-windows-x86_64.zip` and point your MCP client to it.
+4. For coding agents over MCP, extract `tote-mcp.exe` from `tote-<version>-windows-x86_64.zip` and point your MCP client to it.
 
 ## Connect a coding agent (MCP)
 
-Add `tote-mcp` to your agent's MCP config, then approve the client in Tote's **MCP** tab:
+Add `tote-mcp` to your agent's MCP config, then approve the client in Tote's **MCP** tab. You can also copy the resolved binary path directly from the **MCP** tab.
+
+Claude Code:
+
+```bash
+claude mcp add tote -- tote-mcp
+```
+
+Cursor, Claude Desktop, and other JSON-configured MCP clients:
 
 ```json
 {
@@ -73,7 +86,14 @@ Add `tote-mcp` to your agent's MCP config, then approve the client in Tote's **M
 }
 ```
 
-Available tools: `tote_get_pinned`, `tote_search`, `tote_read_scratchpad`, `tote_bundle`, `tote_push`, `tote_push_image`, and `tote_read_latest` (off by default). Secrets are redacted before text is returned, and every call is logged locally.
+Available tools: `tote_get_pinned`, `tote_search`, `tote_get_image`, `tote_list_collections`, `tote_list_scratchpads`, `tote_read_scratchpad`, `tote_write_scratchpad`, `tote_bundle`, `tote_push`, `tote_push_image`, and `tote_read_latest` (off by default). Tote also exposes MCP resources (`tote://bundle/active`, `tote://clips/pinned`, and `tote://scratchpad/<title>`) and prompts (`tote-debug-bundle`, `tote-review-pinned`). Secrets are redacted before text is returned, each client can be scoped by permission and collection, and every call is logged locally.
+
+## Privacy and storage
+
+- **Local storage only:** Clips, scratchpads, and audit records stay in a local SQLite WAL database on your machine. Captured screenshots are stored on disk with `0600` permissions on Linux and deleted when you remove the clip.
+- **Deterministic secret redaction:** Rules in [`shared/redaction-rules.json`](./shared/redaction-rules.json) scrub API keys, bearer tokens, emails, and private IPs before text leaves Tote over MCP or goes to an AI provider.
+- **No telemetry:** Tote makes no background network requests. Network access happens only when you fetch a link preview or run an opt-in BYOK AI action.
+- **Verified releases:** Release binaries include combined `SHA256SUMS.txt` checksums and GitHub build provenance attestations (`gh attestation verify <file> --repo Katsari/tote`).
 
 ---
 
@@ -120,7 +140,7 @@ Build the app and `.deb` package:
 
 ```bash
 pnpm install
-cargo build --manifest-path src-tauri/Cargo.toml --release --bin tote-mcp
+cargo build --manifest-path src-tauri/Cargo.toml -p tote-core --release --bin tote-mcp
 pnpm tauri build --bundles deb
 ```
 

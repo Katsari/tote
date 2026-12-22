@@ -158,8 +158,20 @@ fn is_color(s: &str) -> bool {
             b.is_ascii_digit()
                 || matches!(
                     b,
-                    b' ' | b',' | b'.' | b'%' | b'/' | b'-' | b'+' | b'd' | b'e' | b'g' | b'r'
-                        | b'a' | b't' | b'u' | b'n'
+                    b' ' | b','
+                        | b'.'
+                        | b'%'
+                        | b'/'
+                        | b'-'
+                        | b'+'
+                        | b'd'
+                        | b'e'
+                        | b'g'
+                        | b'r'
+                        | b'a'
+                        | b't'
+                        | b'u'
+                        | b'n'
                 )
         })
 }
@@ -256,9 +268,17 @@ pub fn detect_code_language(input: &str) -> Option<&'static str> {
     if lower.starts_with("<!doctype html")
         || lower.starts_with("<html")
         || (lower.contains('<')
-            && ["</div>", "</span>", "</p>", "</template>", "</script>", "</section>", "</a>"]
-                .iter()
-                .any(|tag| lower.contains(tag)))
+            && [
+                "</div>",
+                "</span>",
+                "</p>",
+                "</template>",
+                "</script>",
+                "</section>",
+                "</a>",
+            ]
+            .iter()
+            .any(|tag| lower.contains(tag)))
     {
         if lower.contains("<script setup") && lower.contains("lang=\"ts\"") {
             return Some("TS");
@@ -278,9 +298,11 @@ pub fn detect_code_language(input: &str) -> Option<&'static str> {
         "WITH ",
     ];
     if sql_starts.iter().any(|kw| upper.starts_with(kw))
-        && [" FROM ", " VALUES", " SET ", " TABLE ", " AS (", " WHERE ", " JOIN ", ";"]
-            .iter()
-            .any(|kw| upper.contains(kw))
+        && [
+            " FROM ", " VALUES", " SET ", " TABLE ", " AS (", " WHERE ", " JOIN ", ";",
+        ]
+        .iter()
+        .any(|kw| upper.contains(kw))
     {
         return Some("SQL");
     }
@@ -492,7 +514,9 @@ fn looks_like_partial_json(s: &str) -> bool {
 
 fn looks_like_ruby(s: &str, lines: &[&str]) -> bool {
     let has_def_end = lines.iter().any(|l| l.trim_start().starts_with("def "))
-        && !lines.iter().any(|l| l.trim_start().starts_with("def ") && l.trim_end().ends_with(':'))
+        && !lines
+            .iter()
+            .any(|l| l.trim_start().starts_with("def ") && l.trim_end().ends_with(':'))
         && lines.iter().any(|l| l.trim() == "end");
     let has_require = lines.iter().any(|l| {
         let t = l.trim_start();
@@ -555,7 +579,13 @@ mod tests {
 
     #[test]
     fn detects_colors() {
-        for sample in ["#fff", "#141413", "#d97706cc", "rgb(20, 20, 19)", "hsl(32 95% 44%)"] {
+        for sample in [
+            "#fff",
+            "#141413",
+            "#d97706cc",
+            "rgb(20, 20, 19)",
+            "hsl(32 95% 44%)",
+        ] {
             let res = classify_text(sample);
             assert_eq!(res.kind, ClipKind::Color, "failed for {sample}");
             assert!(!res.is_otp);
@@ -567,7 +597,10 @@ mod tests {
         let res = classify_text("https://ui.nuxt.com/components/command-palette?utm_source=x");
         assert_eq!(res.kind, ClipKind::Link);
         assert_eq!(classify_text("http://localhost:1420").kind, ClipKind::Link);
-        assert_eq!(classify_text("https://example.com is a site").kind, ClipKind::Text);
+        assert_eq!(
+            classify_text("https://example.com is a site").kind,
+            ClipKind::Text
+        );
     }
 
     #[test]
@@ -593,7 +626,9 @@ mod tests {
             }
         );
         assert_eq!(
-            classify_text("SELECT id, preview FROM clips WHERE pinned = 1;").language.as_deref(),
+            classify_text("SELECT id, preview FROM clips WHERE pinned = 1;")
+                .language
+                .as_deref(),
             Some("SQL")
         );
         assert_eq!(
@@ -609,7 +644,9 @@ mod tests {
             Some("TS")
         );
         assert_eq!(
-            classify_text("def greet(name):\n    print(name)").language.as_deref(),
+            classify_text("def greet(name):\n    print(name)")
+                .language
+                .as_deref(),
             Some("PY")
         );
         assert_eq!(
@@ -625,11 +662,15 @@ mod tests {
             Some("RB")
         );
         assert_eq!(
-            classify_text("const add = (a, b) => a + b").language.as_deref(),
+            classify_text("const add = (a, b) => a + b")
+                .language
+                .as_deref(),
             Some("JS")
         );
         assert_eq!(
-            classify_text("export function run() {\n  return 1\n}").language.as_deref(),
+            classify_text("export function run() {\n  return 1\n}")
+                .language
+                .as_deref(),
             Some("JS")
         );
         assert_eq!(
@@ -639,7 +680,9 @@ mod tests {
             Some("TS")
         );
         assert_eq!(
-            classify_text("type Mode = \"auto\" | \"json\"").language.as_deref(),
+            classify_text("type Mode = \"auto\" | \"json\"")
+                .language
+                .as_deref(),
             Some("TS")
         );
         assert_eq!(
@@ -661,7 +704,9 @@ mod tests {
             Some("JSON")
         );
         assert_eq!(
-            classify_text("```json\n{\"a\": 1}\n```").language.as_deref(),
+            classify_text("```json\n{\"a\": 1}\n```")
+                .language
+                .as_deref(),
             Some("MD")
         );
         assert_eq!(
@@ -671,7 +716,9 @@ mod tests {
             Some("MD")
         );
         assert_eq!(
-            classify_text("docker compose up -d --build").language.as_deref(),
+            classify_text("docker compose up -d --build")
+                .language
+                .as_deref(),
             Some("SH")
         );
         assert_eq!(
@@ -687,7 +734,9 @@ mod tests {
             Some("HTML")
         );
         assert_eq!(
-            classify_text("# Notes\n- Item one\n- Item two").language.as_deref(),
+            classify_text("# Notes\n- Item one\n- Item two")
+                .language
+                .as_deref(),
             Some("MD")
         );
     }

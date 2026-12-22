@@ -66,10 +66,10 @@ pub fn parse_ignored_apps(raw: Option<&str>) -> Vec<String> {
     if trimmed.is_empty() {
         return Vec::new();
     }
-    if trimmed.starts_with('[') {
-        if let Ok(list) = serde_json::from_str::<Vec<String>>(trimmed) {
-            return list;
-        }
+    if trimmed.starts_with('[')
+        && let Ok(list) = serde_json::from_str::<Vec<String>>(trimmed)
+    {
+        return list;
     }
     trimmed
         .split(',')
@@ -167,12 +167,10 @@ pub fn x11_window_class(win_id: &str) -> Option<String> {
     if let Ok(output) = Command::new("xprop")
         .args(["-id", win_id, "WM_CLASS"])
         .output()
+        && output.status.success()
+        && let Some(cls) = parse_xprop_wm_class(&String::from_utf8_lossy(&output.stdout))
     {
-        if output.status.success() {
-            if let Some(cls) = parse_xprop_wm_class(&String::from_utf8_lossy(&output.stdout)) {
-                return Some(cls);
-            }
-        }
+        return Some(cls);
     }
     let output = Command::new("xdotool")
         .args(["getwindowclassname", win_id])
@@ -335,10 +333,10 @@ pub fn parse_macos_lsappinfo_name(raw: &str) -> Option<String> {
 
 pub fn remove_orphaned_images(paths: &[String]) {
     for path in paths {
-        if let Err(err) = std::fs::remove_file(path) {
-            if err.kind() != std::io::ErrorKind::NotFound {
-                warn!(%err, %path, "failed to remove orphaned clipboard image");
-            }
+        if let Err(err) = std::fs::remove_file(path)
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            warn!(%err, %path, "failed to remove orphaned clipboard image");
         }
     }
 }
@@ -353,7 +351,11 @@ pub fn sweep_orphaned_images(
     };
     let referenced_names: std::collections::HashSet<std::ffi::OsString> = referenced_paths
         .iter()
-        .filter_map(|p| std::path::Path::new(p).file_name().map(|n| n.to_os_string()))
+        .filter_map(|p| {
+            std::path::Path::new(p)
+                .file_name()
+                .map(|n| n.to_os_string())
+        })
         .collect();
 
     let now = std::time::SystemTime::now();
@@ -381,12 +383,11 @@ pub fn sweep_orphaned_images(
         if referenced_names.contains(name) {
             continue;
         }
-        if let Ok(meta) = entry.metadata() {
-            if let Ok(modified) = meta.modified() {
-                if now.duration_since(modified).unwrap_or_default() < min_age {
-                    continue;
-                }
-            }
+        if let Ok(meta) = entry.metadata()
+            && let Ok(modified) = meta.modified()
+            && now.duration_since(modified).unwrap_or_default() < min_age
+        {
+            continue;
         }
         if std::fs::remove_file(&path).is_ok() {
             removed += 1;
@@ -400,15 +401,16 @@ fn percent_decode_path(input: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(hi), Some(lo)) = (
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (
                 (bytes[i + 1] as char).to_digit(16),
                 (bytes[i + 2] as char).to_digit(16),
-            ) {
-                out.push(((hi << 4) | lo) as u8);
-                i += 3;
-                continue;
-            }
+            )
+        {
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
@@ -457,12 +459,7 @@ const WAYLAND_TEXT_MIMES: &[&str] = &[
     "TEXT",
 ];
 
-const WAYLAND_OTHER_IMAGE_MIMES: &[&str] = &[
-    "image/jpeg",
-    "image/webp",
-    "image/bmp",
-    "image/gif",
-];
+const WAYLAND_OTHER_IMAGE_MIMES: &[&str] = &["image/jpeg", "image/webp", "image/bmp", "image/gif"];
 
 pub fn select_wayland_mime(mime_types: &[String]) -> WaylandMimeChoice<'_> {
     if mime_types
@@ -552,10 +549,10 @@ fn build_file_clip(raw_files: Vec<String>, source_app: Option<String>) -> Option
     let mut paths = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for raw in raw_files {
-        if let Some(clean) = normalize_clipboard_file_uri(&raw) {
-            if seen.insert(clean.clone()) {
-                paths.push(clean);
-            }
+        if let Some(clean) = normalize_clipboard_file_uri(&raw)
+            && seen.insert(clean.clone())
+        {
+            paths.push(clean);
         }
     }
     if paths.is_empty() {
@@ -589,10 +586,10 @@ fn build_file_clip(raw_files: Vec<String>, source_app: Option<String>) -> Option
 
     let mut total_bytes: u64 = 0;
     for p in &paths {
-        if let Ok(meta) = std::fs::metadata(p) {
-            if meta.is_file() {
-                total_bytes = total_bytes.saturating_add(meta.len());
-            }
+        if let Ok(meta) = std::fs::metadata(p)
+            && meta.is_file()
+        {
+            total_bytes = total_bytes.saturating_add(meta.len());
         }
     }
 
@@ -669,6 +666,8 @@ fn persist_and_emit_clip(app: &AppHandle, db: &Arc<Mutex<Db>>, new_clip: NewClip
             return;
         };
         let _ = db.prune_expired(ts);
+        let mut new_clip = new_clip;
+        let _ = db.apply_collection_rules(&mut new_clip, ts);
         let res = db.upsert_clip_at(new_clip, ts);
         let orphaned = if res.is_ok() {
             let limit = db.get_history_limit();
@@ -717,16 +716,15 @@ impl ToteClipboardHandler {
 
         let ts = now_ms();
         let maybe_clip = if self.ctx.has(ContentFormat::Files) {
-            self.capture_files(source_app.clone())
-                .or_else(|| {
-                    if self.ctx.has(ContentFormat::Image) {
-                        self.capture_image(source_app.clone())
-                    } else if self.ctx.has(ContentFormat::Text) {
-                        self.capture_text(source_app.clone(), ts)
-                    } else {
-                        None
-                    }
-                })
+            self.capture_files(source_app.clone()).or_else(|| {
+                if self.ctx.has(ContentFormat::Image) {
+                    self.capture_image(source_app.clone())
+                } else if self.ctx.has(ContentFormat::Text) {
+                    self.capture_text(source_app.clone(), ts)
+                } else {
+                    None
+                }
+            })
         } else if self.ctx.has(ContentFormat::Image) {
             self.capture_image(source_app.clone())
         } else if self.ctx.has(ContentFormat::Text) {
@@ -778,7 +776,9 @@ fn read_wayland_offer(
 
     let pipe = offer.receive(mime).ok()?;
     let mut buf = Vec::new();
-    pipe.take(MAX_WAYLAND_CLIP_BYTES).read_to_end(&mut buf).ok()?;
+    pipe.take(MAX_WAYLAND_CLIP_BYTES)
+        .read_to_end(&mut buf)
+        .ok()?;
     if buf.is_empty() {
         return None;
     }
@@ -840,12 +840,11 @@ fn spawn_wayland_watcher(
 
                         let ts = now_ms();
                         let maybe_clip = match choice {
-                            WaylandMimeChoice::Files(mime) => {
-                                read_wayland_offer(&mut offer, mime).and_then(|bytes| {
+                            WaylandMimeChoice::Files(mime) => read_wayland_offer(&mut offer, mime)
+                                .and_then(|bytes| {
                                     let raw = String::from_utf8_lossy(&bytes);
                                     build_file_clip(parse_uri_list(&raw), source_app)
-                                })
-                            }
+                                }),
                             WaylandMimeChoice::ImagePng(mime) => {
                                 read_wayland_offer(&mut offer, mime).and_then(|bytes| {
                                     let decoded = tauri::image::Image::from_bytes(&bytes).ok()?;
@@ -860,7 +859,8 @@ fn spawn_wayland_watcher(
                             }
                             WaylandMimeChoice::ImageOther(mime) => {
                                 read_wayland_offer(&mut offer, mime).and_then(|bytes| {
-                                    let img = clipboard_rs::RustImageData::from_bytes(&bytes).ok()?;
+                                    let img =
+                                        clipboard_rs::RustImageData::from_bytes(&bytes).ok()?;
                                     let (w, h) = img.get_size();
                                     let png = img.to_png().ok()?;
                                     save_png_image_clip(
@@ -872,16 +872,15 @@ fn spawn_wayland_watcher(
                                     )
                                 })
                             }
-                            WaylandMimeChoice::Text(mime) => {
-                                read_wayland_offer(&mut offer, mime).and_then(|bytes| {
+                            WaylandMimeChoice::Text(mime) => read_wayland_offer(&mut offer, mime)
+                                .and_then(|bytes| {
                                     let text = String::from_utf8_lossy(&bytes).into_owned();
                                     if text.trim().is_empty() {
                                         None
                                     } else {
                                         Some(NewClip::from_text(text, source_app, ts))
                                     }
-                                })
-                            }
+                                }),
                             WaylandMimeChoice::Sensitive | WaylandMimeChoice::Unsupported => None,
                         };
 
@@ -917,15 +916,15 @@ pub fn spawn_watcher(
     images_dir: PathBuf,
 ) -> Option<ClipboardWatcherHandle> {
     #[cfg(target_os = "linux")]
-    if is_wayland_session() {
-        if let Some(handle) = spawn_wayland_watcher(
+    if is_wayland_session()
+        && let Some(handle) = spawn_wayland_watcher(
             app.clone(),
             db.clone(),
             suppressor.clone(),
             images_dir.clone(),
-        ) {
-            return Some(handle);
-        }
+        )
+    {
+        return Some(handle);
     }
 
     let ctx = match ClipboardContext::new() {
@@ -1065,7 +1064,8 @@ mod tests {
             Some("1Password".to_string())
         );
 
-        let unfocused = r#"{"name": "root", "nodes": [{"name": "a", "focused": false, "app_id": "firefox"}]}"#;
+        let unfocused =
+            r#"{"name": "root", "nodes": [{"name": "a", "focused": false, "app_id": "firefox"}]}"#;
         assert_eq!(parse_sway_active_app(unfocused), None);
         assert_eq!(parse_sway_active_app("invalid"), None);
     }
@@ -1096,12 +1096,12 @@ mod tests {
             "text/plain;charset=utf-8".to_string(),
             "x-kde-passwordManagerHint".to_string(),
         ];
-        assert_eq!(select_wayland_mime(&sensitive), WaylandMimeChoice::Sensitive);
+        assert_eq!(
+            select_wayland_mime(&sensitive),
+            WaylandMimeChoice::Sensitive
+        );
 
-        let files = vec![
-            "text/plain".to_string(),
-            "text/uri-list".to_string(),
-        ];
+        let files = vec!["text/plain".to_string(), "text/uri-list".to_string()];
         assert_eq!(
             select_wayland_mime(&files),
             WaylandMimeChoice::Files("text/uri-list")
@@ -1117,10 +1117,7 @@ mod tests {
             WaylandMimeChoice::ImagePng("image/png")
         );
 
-        let text = vec![
-            "STRING".to_string(),
-            "text/plain;charset=utf-8".to_string(),
-        ];
+        let text = vec!["STRING".to_string(), "text/plain;charset=utf-8".to_string()];
         assert_eq!(
             select_wayland_mime(&text),
             WaylandMimeChoice::Text("text/plain;charset=utf-8")
