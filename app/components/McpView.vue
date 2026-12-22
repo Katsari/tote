@@ -146,7 +146,7 @@ async function copyConfigSnippet() {
 </script>
 
 <template>
-  <section class="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--tote-bg)]">
+  <section class="tote-contain flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--tote-bg)] [scrollbar-gutter:stable]">
     <div class="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 bg-[var(--tote-bg)] px-5 py-2 text-xs">
       <span class="font-semibold text-[var(--tote-text)]">
         {{ store.health.value?.displayServer === 'browser' ? 'Preview mode' : 'Local MCP (stdio)' }}
@@ -253,45 +253,47 @@ async function copyConfigSnippet() {
               </div>
             </div>
 
-            <div
-              v-if="isExpanded(clip.id)"
-              class="-mx-2 mb-2 mt-1 rounded-md bg-[var(--tote-surface)] p-3"
-            >
-              <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--tote-text-muted)]">
-                <span class="tote-meta-mono font-mono tabular-nums">{{ clipSummaryMeta(clip) }}</span>
-                <div class="flex items-center gap-1">
-                  <UButton
-                    size="xs"
-                    color="neutral"
-                    variant="soft"
-                    icon="i-coolicons-copy-round"
-                    @click="void store.pasteClip(clip, { copyOnly: true })"
-                  >
-                    Copy
-                  </UButton>
-                  <UButton
-                    size="xs"
-                    color="primary"
-                    variant="soft"
-                    icon="i-coolicons-arrow-up-right-round"
-                    @click="void store.openClipInPreview(clip)"
-                  >
-                    Open in Clips
-                  </UButton>
-                </div>
-              </div>
-              <img
-                v-if="clip.kind === 'image' && resolveImageSrc(clip.imagePath)"
-                :src="resolveImageSrc(clip.imagePath)!"
-                :alt="clip.preview"
-                class="max-h-64 max-w-full rounded-sm object-contain"
+            <Transition name="tote-expand">
+              <div
+                v-if="isExpanded(clip.id)"
+                class="-mx-2 mb-2 mt-1 rounded-md bg-[var(--tote-surface)] p-3"
               >
-              <pre
-                v-else
-                dir="auto"
-                class="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-[var(--tote-bg)] p-2.5 font-mono text-xs leading-relaxed text-[var(--tote-text)] [overflow-wrap:anywhere]"
-              >{{ clip.content }}</pre>
-            </div>
+                <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--tote-text-muted)]">
+                  <span class="tote-meta-mono font-mono tabular-nums">{{ clipSummaryMeta(clip) }}</span>
+                  <div class="flex items-center gap-1">
+                    <UButton
+                      size="xs"
+                      color="neutral"
+                      variant="soft"
+                      icon="i-coolicons-copy-round"
+                      @click="void store.pasteClip(clip, { copyOnly: true })"
+                    >
+                      Copy
+                    </UButton>
+                    <UButton
+                      size="xs"
+                      color="primary"
+                      variant="soft"
+                      icon="i-coolicons-arrow-up-right-round"
+                      @click="void store.openClipInPreview(clip)"
+                    >
+                      Open in Clips
+                    </UButton>
+                  </div>
+                </div>
+                <img
+                  v-if="clip.kind === 'image' && resolveImageSrc(clip.imagePath)"
+                  :src="resolveImageSrc(clip.imagePath)!"
+                  :alt="clip.preview"
+                  class="max-h-64 max-w-full rounded-sm object-contain"
+                >
+                <pre
+                  v-else
+                  dir="auto"
+                  class="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-[var(--tote-bg)] p-2.5 font-mono text-xs leading-relaxed text-[var(--tote-text)] [overflow-wrap:anywhere]"
+                >{{ clip.content }}</pre>
+              </div>
+            </Transition>
           </div>
         </div>
       </section>
@@ -379,45 +381,47 @@ async function copyConfigSnippet() {
               </div>
             </div>
 
-            <div
-              v-if="isExpanded(`shared:${clip.id}`)"
-              class="-mx-2 mb-2 mt-1 rounded-md bg-[var(--tote-surface)] p-3"
-            >
-              <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--tote-text-muted)]">
-                <span class="tote-meta-mono font-mono tabular-nums">{{ clipSummaryMeta(clip) }}</span>
-                <div class="flex items-center gap-1">
-                  <UButton
-                    size="xs"
-                    color="neutral"
-                    variant="soft"
-                    icon="i-coolicons-copy-round"
-                    @click="void store.pasteClip(clip, { copyOnly: true })"
-                  >
-                    Copy
-                  </UButton>
-                  <UButton
-                    size="xs"
-                    color="primary"
-                    variant="soft"
-                    icon="i-coolicons-arrow-up-right-round"
-                    @click="void store.openClipInPreview(clip)"
-                  >
-                    Open in Clips
-                  </UButton>
-                </div>
-              </div>
-              <img
-                v-if="clip.kind === 'image' && resolveImageSrc(clip.imagePath)"
-                :src="resolveImageSrc(clip.imagePath)!"
-                :alt="clip.preview"
-                class="max-h-64 max-w-full rounded-sm object-contain"
+            <Transition name="tote-expand">
+              <div
+                v-if="isExpanded(`shared:${clip.id}`)"
+                class="-mx-2 mb-2 mt-1 rounded-md bg-[var(--tote-surface)] p-3"
               >
-              <pre
-                v-else
-                dir="auto"
-                class="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-[var(--tote-bg)] p-2.5 font-mono text-xs leading-relaxed text-[var(--tote-text)] [overflow-wrap:anywhere]"
-              >{{ clip.content }}</pre>
-            </div>
+                <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--tote-text-muted)]">
+                  <span class="tote-meta-mono font-mono tabular-nums">{{ clipSummaryMeta(clip) }}</span>
+                  <div class="flex items-center gap-1">
+                    <UButton
+                      size="xs"
+                      color="neutral"
+                      variant="soft"
+                      icon="i-coolicons-copy-round"
+                      @click="void store.pasteClip(clip, { copyOnly: true })"
+                    >
+                      Copy
+                    </UButton>
+                    <UButton
+                      size="xs"
+                      color="primary"
+                      variant="soft"
+                      icon="i-coolicons-arrow-up-right-round"
+                      @click="void store.openClipInPreview(clip)"
+                    >
+                      Open in Clips
+                    </UButton>
+                  </div>
+                </div>
+                <img
+                  v-if="clip.kind === 'image' && resolveImageSrc(clip.imagePath)"
+                  :src="resolveImageSrc(clip.imagePath)!"
+                  :alt="clip.preview"
+                  class="max-h-64 max-w-full rounded-sm object-contain"
+                >
+                <pre
+                  v-else
+                  dir="auto"
+                  class="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-[var(--tote-bg)] p-2.5 font-mono text-xs leading-relaxed text-[var(--tote-text)] [overflow-wrap:anywhere]"
+                >{{ clip.content }}</pre>
+              </div>
+            </Transition>
           </div>
         </div>
       </section>
@@ -484,7 +488,7 @@ async function copyConfigSnippet() {
                 <UInput
                   :model-value="collectionInputValue(client)"
                   size="xs"
-                  placeholder="All (or Work, SQL)"
+                  placeholder="All (or Work, Notes)"
                   autocomplete="off"
                   class="w-full font-mono"
                   @update:model-value="(val) => { collectionDrafts[client.id] = String(val) }"

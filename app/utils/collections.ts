@@ -1,4 +1,4 @@
-export const DEFAULT_COLLECTIONS = ['Work', 'SQL', 'Commands', 'Prompts'] as const
+export const DEFAULT_COLLECTIONS = ['Work', 'Notes', 'Commands', 'Prompts', 'Read later'] as const
 
 export interface CollectionTreeNode {
   path: string

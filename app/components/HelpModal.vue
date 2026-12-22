@@ -19,29 +19,49 @@ interface ShortcutItem {
   range?: boolean
 }
 
+interface ShortcutGroup {
+  title: string
+  items: ShortcutItem[]
+}
+
 const displayServer = computed(() => store.health.value?.displayServer ?? null)
 
-const shortcuts = computed<ShortcutItem[]>(() => [
+const shortcutGroups = computed<ShortcutGroup[]>(() => [
   {
-    label: 'Open Tote',
-    keys: splitShortcutKeys(store.health.value?.globalShortcut || store.appSettings.value.globalShortcut)
-      .map(key => formatShortcutKeyCap(key, displayServer.value)),
-    note: displayServer.value === 'wayland' ? 'set in desktop config' : undefined,
+    title: 'Clips',
+    items: [
+      { label: 'Paste selected', keys: ['Enter'] },
+      { label: 'Copy selected', keys: ['Ctrl', 'Enter'] },
+      { label: 'Paste plain text', keys: ['Shift', 'Enter'] },
+      { label: 'Quick paste top 9', keys: ['1', '9'], range: true, note: 'or Alt+1-9 while searching' },
+      { label: 'Toggle preview', keys: ['Ctrl', 'Space'], note: 'or Right arrow, double-click' },
+      { label: 'Edit clip', keys: ['Ctrl', 'E'], altKeys: ['E'] },
+      { label: 'Delete and undo', keys: ['Del'], altKeys: ['Ctrl', 'Backspace'] },
+    ],
   },
-  { label: 'Paste selected', keys: ['Enter'] },
-  { label: 'Copy selected', keys: ['Ctrl', 'Enter'] },
-  { label: 'Paste plain text', keys: ['Shift', 'Enter'] },
-  { label: 'Quick paste top 9', keys: ['1', '9'], range: true, note: 'or Alt+1-9 while searching' },
-  { label: 'Toggle preview', keys: ['Ctrl', 'Space'], note: 'or Right arrow, double-click' },
-  { label: 'Edit clip', keys: ['Ctrl', 'E'], altKeys: ['E'] },
-  { label: 'Transform menu', keys: ['Ctrl', 'K'] },
-  { label: 'Redact and copy', keys: ['Ctrl', 'R'] },
-  { label: 'Pin clip', keys: ['Ctrl', 'P'] },
-  { label: 'Context bundle', keys: ['Ctrl', 'B'], note: 'on 2+ clips' },
-  { label: 'Delete and undo', keys: ['Del'], altKeys: ['Ctrl', 'Backspace'] },
-  { label: 'Keep window open', keys: ['Ctrl', 'D'] },
-  { label: 'Settings', keys: ['Ctrl', ','] },
-  { label: 'Help', keys: ['?'], altKeys: ['Ctrl', '/'] },
+  {
+    title: 'Transforms and bundles',
+    items: [
+      { label: 'Transform menu', keys: ['Ctrl', 'K'] },
+      { label: 'Redact and copy', keys: ['Ctrl', 'R'] },
+      { label: 'Pin clip', keys: ['Ctrl', 'P'] },
+      { label: 'Add to bundle', keys: ['Ctrl', 'B'], note: '2+ clips to create' },
+    ],
+  },
+  {
+    title: 'Window',
+    items: [
+      {
+        label: 'Open Tote',
+        keys: splitShortcutKeys(store.health.value?.globalShortcut || store.appSettings.value.globalShortcut)
+          .map(key => formatShortcutKeyCap(key, displayServer.value)),
+        note: displayServer.value === 'wayland' ? 'set in desktop config' : undefined,
+      },
+      { label: 'Keep window open', keys: ['Ctrl', 'D'] },
+      { label: 'Settings', keys: ['Ctrl', ','] },
+      { label: 'Help', keys: ['?'], altKeys: ['Ctrl', '/'] },
+    ],
+  },
 ])
 </script>
 
@@ -60,7 +80,7 @@ const shortcuts = computed<ShortcutItem[]>(() => [
               Help and shortcuts
             </h2>
             <p class="mt-0.5 text-xs text-[var(--tote-text-muted)]">
-              Keyboard shortcuts and quick workflows. Press Esc to close.
+              Keyboard shortcuts and quick workflows.
             </p>
           </div>
           <UTooltip text="Close (Esc)">
@@ -75,14 +95,14 @@ const shortcuts = computed<ShortcutItem[]>(() => [
           </UTooltip>
         </div>
 
-        <div class="flex max-h-[75vh] flex-col gap-6 overflow-y-auto px-5 py-4 text-xs">
-          <div>
+        <div class="flex max-h-[75vh] flex-col gap-5 overflow-y-auto px-5 py-4 text-xs">
+          <div v-for="group in shortcutGroups" :key="group.title">
             <h3 class="mb-2 text-[13px] font-semibold text-[var(--tote-text)]">
-              Shortcuts
+              {{ group.title }}
             </h3>
             <dl class="grid grid-cols-1 gap-x-5 gap-y-0.5 sm:grid-cols-2">
               <div
-                v-for="item in shortcuts"
+                v-for="item in group.items"
                 :key="item.label"
                 class="-mx-2 flex items-start justify-between gap-2 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]"
               >
@@ -113,7 +133,7 @@ const shortcuts = computed<ShortcutItem[]>(() => [
             </dl>
           </div>
 
-          <div class="flex flex-col gap-2">
+          <div class="flex flex-col gap-2 border-t border-[var(--tote-border)] pt-4">
             <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
               Three quick workflows
             </h3>

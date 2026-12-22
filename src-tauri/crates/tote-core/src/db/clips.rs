@@ -1,10 +1,11 @@
 use std::path::Path;
 
-use rusqlite::{OptionalExtension, Row, params, types::Value};
+use rusqlite::{Connection, OptionalExtension, Row, params, types::Value};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::classifier::{ClipKind, OTP_TTL_MS, classify_text, hash_bytes, make_preview};
+use crate::config::{DEFAULT_COLLECTIONS, setting_keys};
 use crate::error::{ToteError, ToteResult};
 
 use super::{DEFAULT_LIMIT, Db, PREVIEW_MAX_CHARS, bool_to_int, now_ms};
@@ -121,7 +122,58 @@ pub struct ClipFilter {
     pub offset: Option<i64>,
 }
 
+pub(super) fn seed_collections(conn: &Connection) -> ToteResult<()> {
+    let now = now_ms();
+    // Backfill collections already used on existing clips before checking seed state.
+    conn.execute(
+        "INSERT OR IGNORE INTO collections (path, created_at)
+         SELECT DISTINCT collection, ?1
+         FROM clips
+         WHERE collection IS NOT NULL AND TRIM(collection) != ''",
+        params![now],
+    )?;
+
+    let already_seeded: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![setting_keys::COLLECTIONS_SEEDED],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if already_seeded.is_some() {
+        return Ok(());
+    }
+
+    let existing_count: i64 =
+        conn.query_row("SELECT COUNT(*) FROM collections", [], |r| r.get(0))?;
+    if existing_count == 0 {
+        for (idx, name) in DEFAULT_COLLECTIONS.iter().enumerate() {
+            conn.execute(
+                "INSERT OR IGNORE INTO collections (path, created_at) VALUES (?1, ?2)",
+                params![name, now + idx as i64],
+            )?;
+        }
+    }
+
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, '1')
+         ON CONFLICT(key) DO UPDATE SET value = '1'",
+        params![setting_keys::COLLECTIONS_SEEDED],
+    )?;
+    Ok(())
+}
+
 impl Db {
+    fn ensure_collection_row(&self, path: &str, ts: i64) -> ToteResult<()> {
+        if let Some(clean) = normalize_collection_path(path) {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO collections (path, created_at) VALUES (?1, ?2)",
+                params![clean, ts],
+            )?;
+        }
+        Ok(())
+    }
+
     fn fetch_clip_or_not_found(&self, id: &str) -> ToteResult<Clip> {
         self.get_clip(id)?
             .ok_or_else(|| ToteError::NotFound(format!("clip {id}")))
@@ -132,6 +184,14 @@ impl Db {
     }
 
     pub fn upsert_clip_at(&self, input: NewClip, ts: i64) -> ToteResult<Clip> {
+        let normalized_collection = input
+            .collection
+            .as_deref()
+            .and_then(normalize_collection_path);
+        if let Some(ref col) = normalized_collection {
+            self.ensure_collection_row(col, ts)?;
+        }
+
         let existing_id: Option<String> = self
             .conn
             .query_row(
@@ -157,7 +217,7 @@ impl Db {
                     input.source_app,
                     bool_to_int(input.mcp_shared),
                     bool_to_int(input.pinned),
-                    input.collection,
+                    normalized_collection,
                     id
                 ],
             )?;
@@ -187,7 +247,7 @@ impl Db {
                 input.source_app,
                 input.content_hash,
                 bool_to_int(input.pinned),
-                input.collection,
+                normalized_collection,
                 bool_to_int(input.mcp_shared),
                 input.expires_at,
                 ts,
@@ -467,12 +527,16 @@ impl Db {
 
     pub fn set_collection(&self, id: &str, collection: Option<&str>) -> ToteResult<Clip> {
         let normalized = collection.and_then(normalize_collection_path);
+        let ts = now_ms();
         let affected = self.conn.execute(
             "UPDATE clips SET collection = ?1, updated_at = ?2 WHERE id = ?3",
-            params![normalized, now_ms(), id],
+            params![normalized, ts, id],
         )?;
         if affected == 0 {
             return Err(ToteError::NotFound(format!("clip {id}")));
+        }
+        if let Some(ref col) = normalized {
+            self.ensure_collection_row(col, ts)?;
         }
         self.fetch_clip_or_not_found(id)
     }
@@ -746,9 +810,8 @@ impl Db {
 
     pub fn list_collections(&self) -> ToteResult<Vec<String>> {
         let mut stmt = self.conn.prepare(
-            "SELECT DISTINCT collection FROM clips
-             WHERE collection IS NOT NULL AND collection != ''
-             ORDER BY collection COLLATE NOCASE ASC",
+            "SELECT path FROM collections
+             ORDER BY path COLLATE NOCASE ASC",
         )?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
@@ -776,6 +839,7 @@ impl Db {
 
         let prefix = format!("{}/%", escape_like_prefix(&clean_from));
         let prefix_chars = clean_from.chars().count() as i64;
+        let ts = now_ms();
         let tx = self.conn.unchecked_transaction()?;
         let exact_updated = tx.execute(
             "UPDATE clips SET collection = ?1 WHERE collection = ?2",
@@ -786,6 +850,31 @@ impl Db {
              SET collection = ?1 || substr(collection, ?2 + 1)
              WHERE collection LIKE ?3 ESCAPE '\\'",
             params![clean_to, prefix_chars, prefix],
+        )?;
+
+        let existing_paths: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT path FROM collections
+                 WHERE path = ?1 COLLATE NOCASE OR path LIKE ?2 ESCAPE '\\'",
+            )?;
+            let rows = stmt.query_map(params![clean_from, prefix], |r| r.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        tx.execute(
+            "DELETE FROM collections
+             WHERE path = ?1 COLLATE NOCASE OR path LIKE ?2 ESCAPE '\\'",
+            params![clean_from, prefix],
+        )?;
+        for old_path in existing_paths {
+            let rewritten = rewrite_collection_prefix(&old_path, &clean_from, &clean_to);
+            tx.execute(
+                "INSERT OR IGNORE INTO collections (path, created_at) VALUES (?1, ?2)",
+                params![rewritten, ts],
+            )?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO collections (path, created_at) VALUES (?1, ?2)",
+            params![clean_to, ts],
         )?;
         tx.commit()?;
 
@@ -801,7 +890,7 @@ impl Db {
         Ok(exact_updated + sub_updated)
     }
 
-    /// Removes a collection tag (and its descendants) from clips without deleting the clips.
+    /// Removes a collection (and its descendants) and clears its tag from clips without deleting clips.
     pub fn delete_collection(&self, path: &str) -> ToteResult<usize> {
         let Some(clean) = normalize_collection_path(path) else {
             return Ok(0);
@@ -812,6 +901,11 @@ impl Db {
             "UPDATE clips
              SET collection = NULL
              WHERE collection = ?1 OR collection LIKE ?2 ESCAPE '\\'",
+            params![clean, prefix],
+        )?;
+        tx.execute(
+            "DELETE FROM collections
+             WHERE path = ?1 COLLATE NOCASE OR path LIKE ?2 ESCAPE '\\'",
             params![clean, prefix],
         )?;
         tx.commit()?;
@@ -1073,7 +1167,17 @@ mod tests {
         assert_eq!(sql_only[0].id, c1.id);
 
         let collections = db.list_collections().unwrap();
-        assert_eq!(collections, vec!["SQL".to_string()]);
+        assert_eq!(
+            collections,
+            vec![
+                "Commands".to_string(),
+                "Notes".to_string(),
+                "Prompts".to_string(),
+                "Read later".to_string(),
+                "SQL".to_string(),
+                "Work".to_string(),
+            ]
+        );
     }
 
     #[test]
@@ -1516,5 +1620,35 @@ mod tests {
         assert!(db.get_clip(&c3.id).unwrap().unwrap().collection.is_none());
         assert!(db.get_collection_order().unwrap().is_empty());
         assert_eq!(db.clip_count().unwrap(), 3);
+    }
+
+    #[test]
+    fn seeds_default_collections_once_and_persists_empty_rename_or_delete() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(
+            db.list_collections().unwrap(),
+            vec!["Commands", "Notes", "Prompts", "Read later", "Work"]
+        );
+
+        // Renaming an empty default collection updates the collections table directly.
+        assert_eq!(db.rename_collection("Read later", "Reading").unwrap(), 0);
+        assert!(
+            db.list_collections()
+                .unwrap()
+                .contains(&"Reading".to_string())
+        );
+        assert!(
+            !db.list_collections()
+                .unwrap()
+                .contains(&"Read later".to_string())
+        );
+
+        // Deleting all starter collections leaves the list empty even after re-running seed.
+        for col in db.list_collections().unwrap() {
+            db.delete_collection(&col).unwrap();
+        }
+        assert!(db.list_collections().unwrap().is_empty());
+        seed_collections(&db.conn).unwrap();
+        assert!(db.list_collections().unwrap().is_empty());
     }
 }

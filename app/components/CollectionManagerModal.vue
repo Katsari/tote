@@ -299,7 +299,7 @@ async function handlePointerUp(event: PointerEvent) {
           </div>
 
           <p v-if="tree.length === 0" class="py-6 text-center text-xs text-[var(--tote-text-muted)]">
-            No collections yet. Assign a clip to a collection to organize your shelf.
+            No collections yet. Assign a clip to a collection to group related clips.
           </p>
 
           <div v-else class="flex flex-col gap-0.5">
@@ -409,12 +409,13 @@ async function handlePointerUp(event: PointerEvent) {
                   v-if="renamingPath === node.path"
                   class="mt-2 flex select-text items-center gap-1.5 px-2"
                   @submit.prevent="void submitRename(node.path)"
+                  @keydown.esc.stop.prevent="clearRowModes()"
                 >
                   <UInput
                     v-model="renameDraft"
                     size="xs"
                     autofocus
-                    placeholder="New name or Parent/Name"
+                    placeholder="Work/Notes"
                     class="flex-1"
                   />
                   <UButton type="submit" size="xs" color="primary" variant="soft" :loading="busy">
@@ -429,6 +430,7 @@ async function handlePointerUp(event: PointerEvent) {
                   v-else-if="mergingPath === node.path"
                   class="mt-2 flex items-center gap-1.5 px-2"
                   @submit.prevent="void submitMerge(node.path)"
+                  @keydown.esc.stop.prevent="clearRowModes()"
                 >
                   <span class="shrink-0 text-[11px] text-[var(--tote-text-muted)]">Merge into</span>
                   <USelect
@@ -449,7 +451,9 @@ async function handlePointerUp(event: PointerEvent) {
 
                 <div
                   v-else-if="deletingPath === node.path"
-                  class="mt-2 flex flex-wrap items-center justify-between gap-2 px-2 text-[11px]"
+                  tabindex="-1"
+                  class="mt-2 flex flex-wrap items-center justify-between gap-2 px-2 text-[11px] outline-none"
+                  @keydown.esc.stop.prevent="clearRowModes()"
                 >
                   <span class="text-[var(--tote-text-muted)]">
                     Clears this tag and sub-tags. Clips are kept.

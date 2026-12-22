@@ -39,8 +39,10 @@ const transformDisabled = computed(() => !store.selectedClip.value || store.sele
 
 const navTabsUi = {
   list: 'bg-[var(--tote-surface-subtle)] p-0.5 rounded-md',
-  indicator: 'bg-[var(--tote-surface-selected)] shadow-none rounded-sm',
-  trigger: 'group px-2.5 text-[13px] text-[var(--tote-text-muted)] data-[state=active]:text-[var(--tote-text)] hover:text-[var(--tote-text)] data-[state=inactive]:hover:bg-[var(--tote-surface-hover)] rounded-sm',
+  // Use transform (not CSS translate with nested custom properties) for smooth WebKitGTK interpolation.
+  indicator: 'inset-y-0.5 bg-[var(--tote-surface-selected)] shadow-none rounded-sm translate-x-0 [transform:translateX(var(--reka-tabs-indicator-position))] transition-[transform,width] duration-150 ease-[var(--tote-ease)] motion-reduce:transition-none',
+  // Neutralize Nuxt UI's neutral outline-inverted/25 and transition-colors (which flashes white on focus in WebKitGTK).
+  trigger: 'group px-2.5 text-[13px] text-[var(--tote-text-muted)] data-[state=active]:text-[var(--tote-text)] hover:text-[var(--tote-text)] data-[state=inactive]:hover:bg-[var(--tote-surface-hover)] rounded-sm outline-transparent focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--tote-accent)] focus-visible:-outline-offset-2 transition-[color,background-color] duration-150 before:hidden',
   leadingIcon: 'group-data-[state=active]:text-[var(--tote-accent-text)] transition-colors duration-150',
 }
 </script>
@@ -147,7 +149,7 @@ const navTabsUi = {
           icon="i-coolicons-settings-round"
           :ui="{ leadingIcon: 'size-[18px]' }"
           aria-label="Open settings (Ctrl+,)"
-          @click="store.settingsOpen.value = true"
+          @click="store.openSettings('general')"
         />
       </UTooltip>
     </div>

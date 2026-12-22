@@ -1,6 +1,5 @@
 <script setup lang="ts">
 const ScratchpadView = defineAsyncComponent(() => import('~/components/ScratchpadView.vue'))
-const McpView = defineAsyncComponent(() => import('~/components/McpView.vue'))
 const TransformPalette = defineAsyncComponent(() => import('~/components/TransformPalette.vue'))
 const SettingsModal = defineAsyncComponent(() => import('~/components/SettingsModal.vue'))
 const CollectionPickerModal = defineAsyncComponent(() => import('~/components/CollectionPickerModal.vue'))
@@ -9,6 +8,14 @@ const CollectionManagerModal = defineAsyncComponent(() => import('~/components/C
 const store = useToteStore()
 const colorMode = useColorMode()
 const revealing = ref(false)
+
+function hasOpenNestedPopup(): boolean {
+  return Boolean(document.querySelector('[role="menu"][data-state="open"], [data-state="open"] [role="menu"], [role="listbox"][data-state="open"]'))
+}
+
+function hasAnyOpenDialog(): boolean {
+  return Boolean(document.querySelector('[role="dialog"][data-state="open"]'))
+}
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
@@ -30,7 +37,14 @@ function handleGlobalKeydown(event: KeyboardEvent) {
       && event.target.value.length === 0
     if (!isEmptySearchInput) return
   }
-  if (store.settingsOpen.value || store.paletteOpen.value || store.collectionPickerClip.value !== null || store.collectionManagerOpen.value) return
+  if (
+    store.settingsOpen.value
+    || store.paletteOpen.value
+    || store.collectionPickerClip.value !== null
+    || store.collectionManagerOpen.value
+    || store.templateFillClip.value !== null
+    || hasAnyOpenDialog()
+  ) return
   event.preventDefault()
   store.helpOpen.value = !store.helpOpen.value
 }
@@ -125,19 +139,39 @@ defineShortcuts({
   'meta_,': {
     usingInput: true,
     handler: () => {
-      store.settingsOpen.value = !store.settingsOpen.value
+      if (store.settingsOpen.value) {
+        store.settingsOpen.value = false
+      }
+      else {
+        store.openSettings('general')
+      }
     },
   },
   'meta_/': {
     usingInput: true,
     handler: () => {
-      if (store.settingsOpen.value || store.paletteOpen.value || store.collectionPickerClip.value !== null || store.collectionManagerOpen.value) return
+      if (
+        store.settingsOpen.value
+        || store.paletteOpen.value
+        || store.collectionPickerClip.value !== null
+        || store.collectionManagerOpen.value
+        || store.templateFillClip.value !== null
+        || hasAnyOpenDialog()
+      ) return
       store.helpOpen.value = !store.helpOpen.value
     },
   },
   'escape': {
     usingInput: true,
     handler: () => {
+      // Let nested popups (select lists, context menus, filter menus) dismiss before closing modals.
+      if (hasOpenNestedPopup()) {
+        return
+      }
+      if (store.templateFillClip.value !== null) {
+        store.templateFillClip.value = null
+        return
+      }
       if (store.helpOpen.value) {
         store.helpOpen.value = false
         return
@@ -156,6 +190,10 @@ defineShortcuts({
       }
       if (store.paletteOpen.value) {
         store.paletteOpen.value = false
+        return
+      }
+      // Let self-managed modals (AI preview, image annotation) handle their own Escape.
+      if (hasAnyOpenDialog()) {
         return
       }
       if (store.editingClip.value) {
@@ -191,33 +229,40 @@ defineShortcuts({
   >
     <ToteHeader />
 
-    <Transition name="tote-view" mode="out-in">
-      <div v-if="store.activeTab.value === 'clips'" key="clips" class="flex min-h-0 flex-1 flex-col">
-        <ClipsView />
-      </div>
+    <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--tote-bg)]">
+      <Transition name="tote-view">
+        <div
+          v-if="store.activeTab.value === 'clips'"
+          key="clips"
+          class="flex min-h-0 flex-1 flex-col bg-[var(--tote-bg)]"
+        >
+          <ClipsView />
+        </div>
 
-      <div v-else-if="store.activeTab.value === 'scratchpad'" key="scratchpad" class="flex min-h-0 flex-1 flex-col">
-        <Suspense>
-          <ScratchpadView />
-          <template #fallback>
-            <div class="flex flex-1 items-center justify-center text-xs text-[var(--tote-text-muted)]">
-              Loading scratchpad...
-            </div>
-          </template>
-        </Suspense>
-      </div>
+        <div
+          v-else-if="store.activeTab.value === 'scratchpad'"
+          key="scratchpad"
+          class="flex min-h-0 flex-1 flex-col bg-[var(--tote-bg)]"
+        >
+          <Suspense>
+            <ScratchpadView />
+            <template #fallback>
+              <div class="flex flex-1 items-center justify-center text-xs text-[var(--tote-text-muted)]">
+                Loading scratchpad...
+              </div>
+            </template>
+          </Suspense>
+        </div>
 
-      <div v-else key="mcp" class="flex min-h-0 flex-1 flex-col">
-        <Suspense>
+        <div
+          v-else
+          key="mcp"
+          class="flex min-h-0 flex-1 flex-col bg-[var(--tote-bg)]"
+        >
           <McpView />
-          <template #fallback>
-            <div class="flex flex-1 items-center justify-center text-xs text-[var(--tote-text-muted)]">
-              Loading MCP view...
-            </div>
-          </template>
-        </Suspense>
-      </div>
-    </Transition>
+        </div>
+      </Transition>
+    </div>
 
     <TransformPalette />
     <SettingsModal v-if="store.settingsOpen.value" />

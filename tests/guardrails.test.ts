@@ -54,17 +54,30 @@ describe('repository guardrails', () => {
     expect(missing).toEqual([])
   })
 
-  it('keeps version numbers in sync across package.json, Cargo.toml, and tauri.conf.json', () => {
+  it('keeps version numbers in sync across all manifests and Cargo.lock', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string }
     const tauriConf = JSON.parse(readFileSync(join(ROOT, 'src-tauri/tauri.conf.json'), 'utf8')) as {
       version: string
     }
     const cargoToml = readFileSync(join(ROOT, 'src-tauri/Cargo.toml'), 'utf8')
-    const cargoVersion = cargoToml.match(/^version\s*=\s*"([^"]+)"/m)?.[1]
+    const cargoVersion = cargoToml.match(
+      /\[workspace\.package\][\s\S]*?^version\s*=\s*"([^"]+)"/m,
+    )?.[1]
+    const pkgbuild = readFileSync(join(ROOT, 'packaging/aur/PKGBUILD'), 'utf8')
+    const pkgbuildVersion = pkgbuild.match(/^pkgver=([^\s]+)/m)?.[1]
+    const cargoLock = readFileSync(join(ROOT, 'src-tauri/Cargo.lock'), 'utf8')
+    const toteLockVersion = cargoLock.match(
+      /\[\[package\]\]\nname = "tote"\nversion = "([^"]+)"/,
+    )?.[1]
+    const coreLockVersion = cargoLock.match(
+      /\[\[package\]\]\nname = "tote-core"\nversion = "([^"]+)"/,
+    )?.[1]
 
-    expect(cargoVersion).toBeDefined()
-    expect(tauriConf.version).toBe(pkg.version)
     expect(cargoVersion).toBe(pkg.version)
+    expect(tauriConf.version).toBe(pkg.version)
+    expect(pkgbuildVersion).toBe(pkg.version)
+    expect(toteLockVersion).toBe(pkg.version)
+    expect(coreLockVersion).toBe(pkg.version)
   })
 
   it('does not conflict pnpm/action-setup version with package.json packageManager in GitHub workflows', () => {

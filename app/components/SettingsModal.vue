@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { AiProvider, AppSettings, ClipSortOrder, CollectionRule, UpdateCheckResult } from '~/types/tote'
+import type { TabsItem } from '@nuxt/ui'
+import type { AiProvider, AiReasoningEffort, AppSettings, ClipSortOrder, CollectionRule, SettingsSection, UpdateCheckResult } from '~/types/tote'
 import { isTauri, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
 import {
   activeModifiersFromKeyboardEvent,
@@ -12,6 +13,7 @@ import {
 } from '~/utils/format'
 import {
   AI_PROVIDER_DEFAULTS,
+  AI_REASONING_EFFORTS,
   AI_TRANSLATE_LANGUAGES,
   DEFAULT_AI_EFFORT_COMPLEX,
   DEFAULT_AI_EFFORT_QUICK,
@@ -19,6 +21,7 @@ import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_GLOBAL_SHORTCUT,
   GLOBAL_SHORTCUT_PRESETS,
+  normalizeReasoningEffort,
   resolveProviderBaseUrl,
   resolveProviderChange,
 } from '~/utils/aiConfig'
@@ -53,8 +56,14 @@ const displayServer = computed(() => store.health.value?.displayServer ?? null)
 const store = useToteStore()
 const bridge = useToteBridge()
 const toast = useToast()
+const runtimeConfig = useRuntimeConfig()
+const currentVersion = computed(() => store.health.value?.version || runtimeConfig.public.appVersion)
 const copiedLogs = ref(false)
 let copiedLogsTimer: ReturnType<typeof setTimeout> | null = null
+const copiedWayland = ref(false)
+let copiedWaylandTimer: ReturnType<typeof setTimeout> | null = null
+const showApiKey = ref(false)
+const showBackupPassphrase = ref(false)
 const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
 const draft = ref<AppSettings>({ ...DEFAULT_APP_SETTINGS })
 const recordingShortcut = ref(false)
@@ -79,6 +88,10 @@ function clearTimers() {
   if (copiedLogsTimer) {
     clearTimeout(copiedLogsTimer)
     copiedLogsTimer = null
+  }
+  if (copiedWaylandTimer) {
+    clearTimeout(copiedWaylandTimer)
+    copiedWaylandTimer = null
   }
 }
 
@@ -157,6 +170,84 @@ const open = computed({
   },
 })
 
+const activeSection = computed<SettingsSection>({
+  get: () => store.settingsSection.value,
+  set: (val) => {
+    store.settingsSection.value = val
+  },
+})
+
+const contentPaneRef = ref<HTMLElement | null>(null)
+
+watch(activeSection, () => {
+  nextTick(() => {
+    if (contentPaneRef.value) {
+      contentPaneRef.value.scrollTop = 0
+    }
+  })
+})
+
+const sectionTabs = computed<TabsItem[]>(() => [
+  {
+    label: 'General',
+    value: 'general',
+    icon: activeSection.value === 'general'
+      ? 'i-coolicons-settings-duotone-round'
+      : 'i-coolicons-settings-round',
+  },
+  {
+    label: 'Clipboard',
+    value: 'clipboard',
+    icon: activeSection.value === 'clipboard'
+      ? 'i-coolicons-clipboard-list-duotone-round'
+      : 'i-coolicons-clipboard-list-round',
+  },
+  {
+    label: 'Auto-rules',
+    value: 'rules',
+    icon: activeSection.value === 'rules'
+      ? 'i-coolicons-slider-1-duotone-round'
+      : 'i-coolicons-slider-1-round',
+  },
+  {
+    label: 'AI',
+    value: 'ai',
+    icon: activeSection.value === 'ai'
+      ? 'i-coolicons-sparkles-duotone-round'
+      : 'i-coolicons-sparkles-round',
+  },
+  {
+    label: 'Backup',
+    value: 'backup',
+    icon: activeSection.value === 'backup'
+      ? 'i-coolicons-shield-check-duotone-round'
+      : 'i-coolicons-shield-check-round',
+  },
+  {
+    label: 'About',
+    value: 'about',
+    icon: activeSection.value === 'about'
+      ? 'i-coolicons-circle-info-duotone-round'
+      : 'i-coolicons-circle-info-round',
+  },
+])
+
+const sidebarTabsUi = {
+  root: 'w-full',
+  list: 'flex-col gap-0.5 bg-transparent p-0 rounded-none',
+  indicator: 'hidden',
+  trigger: 'w-full justify-start gap-2 rounded-md px-2.5 py-2 text-xs font-medium text-[var(--tote-text-muted)] hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)] data-[state=active]:bg-[var(--tote-surface-selected)] data-[state=active]:text-[var(--tote-text)] outline-transparent focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--tote-accent)] focus-visible:-outline-offset-2 transition-[color,background-color] duration-150 before:hidden',
+  leadingIcon: 'size-[18px] group-data-[state=active]:text-[var(--tote-accent-text)] transition-colors duration-150',
+}
+
+const mobileTabsUi = {
+  root: 'w-full',
+  list: 'w-full gap-1 overflow-x-auto bg-transparent p-0 rounded-none',
+  indicator: 'hidden',
+  trigger: 'shrink-0 gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-[var(--tote-text-muted)] hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)] data-[state=active]:bg-[var(--tote-surface-selected)] data-[state=active]:text-[var(--tote-text)] outline-transparent focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--tote-accent)] focus-visible:-outline-offset-2 transition-[color,background-color] duration-150 before:hidden',
+  leadingIcon: 'size-[16px] group-data-[state=active]:text-[var(--tote-accent-text)] transition-colors duration-150',
+}
+
 const providerOptions: Array<{ label: string, value: AiProvider }> = [
   { label: 'Off (default)', value: 'disabled' },
   { label: 'OpenAI', value: 'openai' },
@@ -178,7 +269,27 @@ const clipSortOrderOptions: Array<{ label: string, value: ClipSortOrder }> = [
   { label: 'Most recent', value: 'recent' },
 ]
 
+const effortOptions: Array<{ label: string, value: AiReasoningEffort }> = AI_REASONING_EFFORTS.map(effort => ({
+  label: effort,
+  value: effort,
+}))
+
+const API_KEY_PLACEHOLDERS: Record<Exclude<AiProvider, 'disabled'>, string> = {
+  openai: 'sk-...',
+  anthropic: 'sk-ant-...',
+  google: 'AIza...',
+  openrouter: 'sk-or-...',
+  ollama: 'Optional for local Ollama',
+}
+
+const apiKeyPlaceholder = computed(() => {
+  if (draft.value.aiProvider === 'disabled') return ''
+  return API_KEY_PLACEHOLDERS[draft.value.aiProvider]
+})
+
 watch(open, (isOpen) => {
+  showApiKey.value = false
+  showBackupPassphrase.value = false
   if (isOpen) {
     clearTimers()
     store.settingsError.value = null
@@ -457,11 +568,10 @@ async function runUpdateCheck() {
   checkingUpdates.value = true
   updateError.value = null
   try {
-    const current = store.health.value?.version || '0.5.3'
-    updateResult.value = await checkForUpdates(current)
+    updateResult.value = await checkForUpdates(currentVersion.value)
   }
   catch (err) {
-    updateError.value = formatUserError(err, 'Could not reach GitHub Releases. Try again later.')
+    updateError.value = formatUserError(err, 'Try again later.')
   }
   finally {
     checkingUpdates.value = false
@@ -471,7 +581,13 @@ async function runUpdateCheck() {
 async function copyHyprlandConfig() {
   try {
     await writeSystemClipboard(activeWaylandSnippet.value)
-    toast.add({ title: waylandSnippetFormat.value === 'omarchy-lua' ? 'Copied Omarchy config' : 'Copied Hyprland config' })
+    copiedWayland.value = true
+    store.announce('Copied')
+    if (copiedWaylandTimer) clearTimeout(copiedWaylandTimer)
+    copiedWaylandTimer = setTimeout(() => {
+      copiedWayland.value = false
+      copiedWaylandTimer = null
+    }, 1200)
   }
   catch (err) {
     toast.add({
@@ -480,6 +596,12 @@ async function copyHyprlandConfig() {
       color: 'error',
     })
   }
+}
+
+function handleWaylandTabKeydown(event: KeyboardEvent) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  waylandSnippetFormat.value = waylandSnippetFormat.value === 'omarchy-lua' ? 'hyprland-conf' : 'omarchy-lua'
 }
 
 async function copyDiagnosticLog() {
@@ -522,19 +644,14 @@ async function openLogsFolder() {
     v-model:open="open"
     title="Settings"
     description="Change your shortcut, AI provider, and privacy options."
-    :ui="{ content: 'max-w-md overflow-hidden p-0 bg-[var(--tote-surface)]' }"
+    :ui="{ content: 'w-[calc(100vw-2rem)] max-w-2xl overflow-hidden p-0 bg-[var(--tote-surface)]' }"
   >
     <template #content>
-      <div class="flex flex-col bg-[var(--tote-surface)] text-[var(--tote-text)]">
-        <div class="flex items-center justify-between gap-3 border-b border-[var(--tote-border)] px-5 py-3.5">
-          <div class="min-w-0">
-            <h2 class="text-sm font-semibold tracking-[-0.01em] text-balance">
-              Settings
-            </h2>
-            <p class="mt-0.5 text-xs text-[var(--tote-text-muted)]">
-              Everything stays on this device.
-            </p>
-          </div>
+      <div class="flex h-[min(500px,calc(100dvh-3rem))] flex-col bg-[var(--tote-surface)] text-[var(--tote-text)]">
+        <div class="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--tote-border)] px-5 py-3">
+          <h2 class="text-sm font-semibold tracking-[-0.01em] text-balance">
+            Settings
+          </h2>
           <div class="flex shrink-0 items-center gap-2">
             <span
               v-if="saveState !== 'idle'"
@@ -543,7 +660,7 @@ async function openLogsFolder() {
               class="tote-meta-mono font-mono text-[11px]"
               :class="saveState === 'error' ? 'text-[var(--tote-danger)]' : 'text-[var(--tote-text-muted)]'"
             >
-              {{ saveState === 'saving' ? 'Saving...' : saveState === 'saved' ? 'Saved' : 'Error' }}
+              {{ saveState === 'saving' ? 'Saving...' : saveState === 'saved' ? 'Saved' : 'Could not save' }}
             </span>
             <UButton
               size="xs"
@@ -557,541 +674,647 @@ async function openLogsFolder() {
           </div>
         </div>
 
-        <form class="flex max-h-[75vh] flex-col gap-6 overflow-y-auto px-5 py-4 text-xs" @submit.prevent="void persistDraft()">
-          <div class="flex flex-col gap-3.5">
-            <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
-              Optional AI
-            </h3>
+        <div class="flex min-h-0 flex-1 flex-col sm:flex-row">
+          <nav
+            aria-label="Settings sections"
+            class="shrink-0 border-b border-[var(--tote-border)] bg-[var(--tote-bg)]/50 p-2 sm:w-44 sm:border-b-0 sm:border-r sm:p-2.5"
+          >
+            <UTabs
+              v-model="activeSection"
+              :items="sectionTabs"
+              orientation="vertical"
+              :content="false"
+              variant="pill"
+              color="neutral"
+              size="sm"
+              :ui="sidebarTabsUi"
+              class="hidden sm:block"
+            />
+            <UTabs
+              v-model="activeSection"
+              :items="sectionTabs"
+              orientation="horizontal"
+              :content="false"
+              variant="pill"
+              color="neutral"
+              size="xs"
+              :ui="mobileTabsUi"
+              class="sm:hidden"
+            />
+          </nav>
 
-            <label class="flex flex-col gap-1.5">
-              <span class="font-medium text-[var(--tote-text)]">Provider</span>
-              <USelect
-                :model-value="draft.aiProvider"
-                :items="providerOptions"
-                value-key="value"
-                label-key="label"
-                size="sm"
-                class="w-full"
-                @update:model-value="(v) => handleProviderChange(v as AiProvider)"
-              />
-            </label>
-
-            <template v-if="draft.aiProvider !== 'disabled'">
-              <label class="flex flex-col gap-1.5">
-                <span class="font-medium text-[var(--tote-text)]">
-                  API key
-                  <span v-if="activeDefaults && !activeDefaults.requiresKey" class="font-normal text-[var(--tote-text-muted)]">
-                    (optional for Ollama)
+          <form
+            ref="contentPaneRef"
+            class="min-h-0 flex-1 overflow-y-auto px-5 pb-6 pt-4 text-xs [scrollbar-gutter:stable]"
+            @submit.prevent="void persistDraft()"
+          >
+            <!-- General: Global shortcut + Startup and behavior -->
+            <div v-if="activeSection === 'general'" class="flex flex-col gap-5">
+              <div class="flex flex-col gap-3">
+                <div class="flex items-baseline justify-between gap-2">
+                  <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
+                    Global shortcut
+                  </h3>
+                  <span
+                    v-if="store.health.value"
+                    class="tote-meta-mono min-w-0 max-w-[200px] truncate font-mono text-[11px]"
+                    :class="isWayland || store.health.value.shortcutRegistered ? 'text-[var(--tote-text-muted)]' : 'text-[var(--tote-danger)]'"
+                  >
+                    {{
+                      isWayland
+                        ? 'Managed by desktop'
+                        : store.health.value.shortcutRegistered
+                          ? `Active: ${formatShortcutLabel(store.health.value.globalShortcut, displayServer)}`
+                          : 'Not active'
+                    }}
                   </span>
-                </span>
-                <UInput
-                  v-model="draft.aiApiKey"
-                  type="password"
-                  size="sm"
-                  autocomplete="off"
-                  spellcheck="false"
-                  :placeholder="activeDefaults?.requiresKey ? 'Paste your API key' : 'Leave blank for local Ollama'"
-                  class="w-full font-mono"
-                />
-              </label>
-
-              <label class="flex flex-col gap-1.5">
-                <span class="font-medium text-[var(--tote-text)]">Base URL</span>
-                <UInput
-                  v-model="draft.aiBaseUrl"
-                  size="sm"
-                  autocomplete="off"
-                  spellcheck="false"
-                  :placeholder="activeDefaults?.baseUrl"
-                  class="w-full font-mono"
-                />
-              </label>
-
-              <label class="flex flex-col gap-1.5">
-                <span class="font-medium text-[var(--tote-text)]">Model</span>
-                <UInput
-                  v-model="draft.aiModel"
-                  size="sm"
-                  autocomplete="off"
-                  spellcheck="false"
-                  :placeholder="activeDefaults?.model"
-                  class="w-full font-mono"
-                />
-              </label>
-
-              <div class="flex flex-col gap-1.5">
-                <div class="grid grid-cols-2 gap-2.5">
-                  <label class="flex flex-col gap-1.5">
-                    <span class="font-medium text-[var(--tote-text)]">Quick tasks effort</span>
-                    <UInput
-                      v-model="draft.aiEffortQuick"
-                      size="sm"
-                      autocomplete="off"
-                      spellcheck="false"
-                      :placeholder="DEFAULT_AI_EFFORT_QUICK"
-                      class="w-full font-mono"
-                    />
-                  </label>
-
-                  <label class="flex flex-col gap-1.5">
-                    <span class="font-medium text-[var(--tote-text)]">Complex tasks effort</span>
-                    <UInput
-                      v-model="draft.aiEffortComplex"
-                      size="sm"
-                      autocomplete="off"
-                      spellcheck="false"
-                      :placeholder="DEFAULT_AI_EFFORT_COMPLEX"
-                      class="w-full font-mono"
-                    />
-                  </label>
                 </div>
-                <span class="text-[11px] leading-snug text-[var(--tote-text-muted)]">
-                  Quick: clean up, summarize, translate. Complex: explain error, agent prompt, screenshot, bundle. Values: provider-default, none, minimal, low, medium, high, xhigh, max.
-                </span>
-              </div>
 
-              <div class="grid grid-cols-2 gap-2.5">
-                <label class="flex flex-col gap-1.5">
-                  <span class="font-medium text-[var(--tote-text)]">Quick model (optional)</span>
-                  <UInput v-model="draft.aiModelQuick" size="sm" autocomplete="off" spellcheck="false" :placeholder="activeDefaults?.model" class="w-full font-mono" />
-                </label>
-                <label class="flex flex-col gap-1.5">
-                  <span class="font-medium text-[var(--tote-text)]">Complex model (optional)</span>
-                  <UInput v-model="draft.aiModelComplex" size="sm" autocomplete="off" spellcheck="false" :placeholder="activeDefaults?.model" class="w-full font-mono" />
-                </label>
-              </div>
-
-              <label class="flex flex-col gap-1.5">
-                <span class="font-medium text-[var(--tote-text)]">Translate target language</span>
-                <USelect v-model="draft.aiTranslateTarget" :items="translateLanguageOptions" value-key="value" label-key="label" size="sm" :placeholder="DEFAULT_AI_TRANSLATE_TARGET" class="w-full" />
-              </label>
-
-              <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
-                <div class="min-w-0">
-                  <p class="font-medium text-[var(--tote-text)]">Send screenshot images with AI</p>
-                  <p class="text-[11px] text-[var(--tote-text-muted)]">Attach the image file when running screenshot context. When off, only redacted OCR text is sent.</p>
-                </div>
-                <USwitch v-model="draft.aiVisionEnabled" size="sm" class="shrink-0" />
-              </label>
-
-              <div class="flex items-center gap-2">
-                <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-check-round" :loading="testingAi" @click="void runAiConnectionTest()">
-                  Test connection
-                </UButton>
-                <span v-if="aiTestStatus" class="min-w-0 flex-1 text-[11px]" :class="aiTestStatus.ok ? 'text-[var(--tote-text-muted)]' : 'text-[var(--tote-danger)]'">
-                  {{ aiTestStatus.message }}
-                </span>
-              </div>
-
-              <div class="flex flex-col gap-2 rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] p-3">
-                <span class="font-medium text-[var(--tote-text)]">Custom AI actions</span>
-                <div v-for="preset in draft.aiCustomActions" :key="preset.id" class="flex items-start justify-between gap-2 rounded-sm bg-[var(--tote-surface)] px-2.5 py-1.5">
-                  <div class="min-w-0">
-                    <p class="truncate font-medium text-[var(--tote-text)]">{{ preset.label }}</p>
-                    <p class="truncate text-[11px] text-[var(--tote-text-muted)]">{{ preset.prompt }}</p>
+                <div v-if="!isWayland" class="flex flex-col gap-1.5">
+                  <div
+                    ref="shortcutRecorderRef"
+                    role="button"
+                    tabindex="0"
+                    :aria-label="recordingShortcut ? 'Listening for shortcut. Press Escape to cancel.' : `Global shortcut ${draft.globalShortcut}. Press Enter or click to record a new shortcut.`"
+                    class="flex min-h-9 cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 transition-colors duration-150 focus:outline-none"
+                    :class="recordingShortcut
+                      ? 'border-[var(--tote-accent)] bg-[var(--tote-accent-soft)]/50'
+                      : 'border-[var(--tote-border)] bg-[var(--tote-bg)] hover:border-[var(--tote-border-strong)]'"
+                    @click="recordingShortcut ? stopShortcutRecording() : startShortcutRecording()"
+                    @keydown="handleShortcutKeyDown"
+                    @keyup="handleShortcutKeyUp"
+                    @blur="stopShortcutRecording"
+                  >
+                    <div class="flex min-w-0 flex-wrap items-center gap-1">
+                      <template v-if="recordingShortcut">
+                        <template v-if="liveShortcutModifiers.length > 0">
+                          <UKbd v-for="mod in liveShortcutModifiers" :key="mod" :value="mod" size="sm" />
+                          <span class="ml-1 text-[11px] text-[var(--tote-accent-text)]">+ key...</span>
+                        </template>
+                        <span v-else class="text-xs font-medium text-[var(--tote-accent-text)]">
+                          Press shortcut...
+                        </span>
+                      </template>
+                      <template v-else>
+                        <UKbd v-for="keyCap in recordedShortcutKeys" :key="keyCap" :value="keyCap" size="sm" />
+                      </template>
+                    </div>
+                    <span class="shrink-0 text-[11px] text-[var(--tote-text-muted)]">
+                      {{ recordingShortcut ? 'Esc to cancel' : 'Record' }}
+                    </span>
                   </div>
-                  <UButton type="button" size="xs" color="neutral" variant="ghost" icon="i-coolicons-close-round" :aria-label="`Remove ${preset.label}`" @click="removeCustomAiAction(preset.id)" />
+
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <button
+                      v-for="preset in GLOBAL_SHORTCUT_PRESETS"
+                      :key="preset"
+                      type="button"
+                      class="tote-meta-mono flex cursor-pointer items-center justify-center rounded-md border px-2 py-1 font-mono text-[11px] transition-colors duration-150"
+                      :class="draft.globalShortcut === preset
+                        ? 'border-[var(--tote-accent)]/60 bg-[var(--tote-accent-soft)] text-[var(--tote-accent-text)]'
+                        : 'border-[var(--tote-border)] bg-[var(--tote-bg)] text-[var(--tote-text-muted)] hover:border-[var(--tote-border-strong)] hover:text-[var(--tote-text)]'"
+                      @click="() => { draft.globalShortcut = preset; stopShortcutRecording() }"
+                    >
+                      {{ formatShortcutLabel(preset, displayServer) }}
+                    </button>
+                  </div>
+
+                  <span class="text-[11px] text-[var(--tote-text-muted)]">
+                    {{
+                      isWindows
+                        ? 'Applies immediately. Avoid reserved Windows keys like Win+V or Win+L.'
+                        : 'Applies immediately.'
+                    }}
+                  </span>
+                  <span
+                    v-if="store.health.value?.shortcutOverriddenByEnv"
+                    class="text-[11px] text-[var(--tote-accent-text)]"
+                  >
+                    Set by <span class="font-mono">TOTE_SHORTCUT</span> right now.
+                  </span>
+                  <span
+                    v-if="store.settingsError.value || store.health.value?.shortcutError"
+                    class="text-[11px] text-[var(--tote-danger)] [overflow-wrap:anywhere]"
+                  >
+                    {{ store.settingsError.value || store.health.value?.shortcutError }}
+                  </span>
                 </div>
-                <div class="grid grid-cols-1 gap-2 pt-1">
-                  <label class="flex flex-col gap-1">
-                    <span class="text-[11px] text-[var(--tote-text-muted)]">Action name</span>
-                    <UInput v-model="newCustomLabel" size="xs" placeholder="JSON to Zod" autocomplete="off" />
-                  </label>
-                  <label class="flex flex-col gap-1">
-                    <span class="text-[11px] text-[var(--tote-text-muted)]">Prompt instruction</span>
-                    <UInput v-model="newCustomPrompt" size="xs" placeholder="Convert this JSON object into a TypeScript Zod schema" autocomplete="off" />
-                  </label>
-                  <div>
-                    <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-circle-plus-round" :disabled="!newCustomLabel.trim() || !newCustomPrompt.trim()" @click="addCustomAiAction">
-                      Add action
+
+                <div
+                  v-if="isWayland"
+                  class="flex min-w-0 flex-col gap-2 rounded-md bg-[var(--tote-bg)] p-3"
+                >
+                  <div class="flex min-w-0 items-start justify-between gap-2">
+                    <p class="min-w-0 text-[11px] leading-snug text-[var(--tote-text-muted)] [overflow-wrap:anywhere]">
+                      Wayland handles global shortcuts in your compositor. Bind a key to <span class="font-mono text-[var(--tote-text)]">tote --toggle</span>:
+                    </p>
+                    <UButton
+                      type="button"
+                      size="xs"
+                      :color="copiedWayland ? 'primary' : 'neutral'"
+                      :variant="copiedWayland ? 'soft' : 'ghost'"
+                      :icon="copiedWayland ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
+                      class="shrink-0"
+                      @click="void copyHyprlandConfig()"
+                    >
+                      {{ copiedWayland ? 'Copied' : 'Copy' }}
                     </UButton>
                   </div>
+                  <div
+                    role="tablist"
+                    aria-label="Wayland config format"
+                    class="flex items-center gap-1"
+                    @keydown="handleWaylandTabKeydown"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      :aria-selected="waylandSnippetFormat === 'omarchy-lua'"
+                      :tabindex="waylandSnippetFormat === 'omarchy-lua' ? 0 : -1"
+                      class="cursor-pointer rounded px-2 py-0.5 text-[11px] font-medium transition-colors"
+                      :class="waylandSnippetFormat === 'omarchy-lua'
+                        ? 'bg-[var(--tote-accent-soft)] text-[var(--tote-accent-text)]'
+                        : 'text-[var(--tote-text-muted)] hover:text-[var(--tote-text)]'"
+                      @click="waylandSnippetFormat = 'omarchy-lua'"
+                    >
+                      Omarchy (Lua)
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      :aria-selected="waylandSnippetFormat === 'hyprland-conf'"
+                      :tabindex="waylandSnippetFormat === 'hyprland-conf' ? 0 : -1"
+                      class="cursor-pointer rounded px-2 py-0.5 text-[11px] font-medium transition-colors"
+                      :class="waylandSnippetFormat === 'hyprland-conf'
+                        ? 'bg-[var(--tote-accent-soft)] text-[var(--tote-accent-text)]'
+                        : 'text-[var(--tote-text-muted)] hover:text-[var(--tote-text)]'"
+                      @click="waylandSnippetFormat = 'hyprland-conf'"
+                    >
+                      Hyprland (.conf)
+                    </button>
+                  </div>
+                  <pre class="tote-meta-mono max-w-full overflow-x-auto font-mono text-[11px] leading-relaxed text-[var(--tote-text)]">{{ activeWaylandSnippet }}</pre>
                 </div>
               </div>
-            </template>
-          </div>
 
-          <div class="flex flex-col gap-3 border-t border-[var(--tote-border)] pt-5">
-            <div class="flex items-baseline justify-between gap-2">
-              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
-                Global shortcut
-              </h3>
-              <span
-                v-if="store.health.value"
-                class="tote-meta-mono min-w-0 max-w-[200px] truncate font-mono text-[11px]"
-                :class="isWayland || store.health.value.shortcutRegistered ? 'text-[var(--tote-text-muted)]' : 'text-[var(--tote-danger)]'"
-              >
-                {{
-                  isWayland
-                    ? 'Managed by desktop'
-                    : store.health.value.shortcutRegistered
-                      ? `Active: ${formatShortcutLabel(store.health.value.globalShortcut, displayServer)}`
-                      : 'Not active'
-                }}
-              </span>
+              <div class="flex flex-col gap-1 border-t border-[var(--tote-border)] pt-4">
+                <h3 class="mb-1.5 text-[13px] font-semibold text-[var(--tote-text)]">
+                  Window and behavior
+                </h3>
+
+                <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
+                  <div class="min-w-0">
+                    <p class="font-medium text-[var(--tote-text)]">
+                      Start on login
+                    </p>
+                    <p class="text-[11px] text-[var(--tote-text-muted)]">
+                      Launch Tote quietly in the tray when you sign in.
+                    </p>
+                  </div>
+                  <USwitch v-model="draft.autostart" size="sm" class="shrink-0" />
+                </label>
+
+                <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
+                  <div class="min-w-0">
+                    <p class="font-medium text-[var(--tote-text)]">
+                      Open at cursor
+                    </p>
+                    <p class="text-[11px] text-[var(--tote-text-muted)]">
+                      Place the top clip under your pointer when Tote opens.
+                    </p>
+                  </div>
+                  <USwitch v-model="draft.openAtCursor" size="sm" class="shrink-0" />
+                </label>
+
+                <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
+                  <div class="min-w-0">
+                    <p class="font-medium text-[var(--tote-text)]">
+                      Show shortcut bar
+                    </p>
+                    <p class="text-[11px] text-[var(--tote-text-muted)]">
+                      Show keyboard hints at the bottom of the Clips list.
+                    </p>
+                  </div>
+                  <USwitch v-model="draft.showShortcutBar" size="sm" class="shrink-0" />
+                </label>
+
+                <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
+                  <div class="min-w-0">
+                    <p class="font-medium text-[var(--tote-text)]">
+                      Single-click copies clip
+                    </p>
+                    <p class="text-[11px] text-[var(--tote-text-muted)]">
+                      Click a row to copy right away.
+                    </p>
+                  </div>
+                  <USwitch v-model="draft.clickToCopy" size="sm" class="shrink-0" />
+                </label>
+              </div>
             </div>
 
-            <div v-if="!isWayland" class="flex flex-col gap-1.5">
-              <div
-                ref="shortcutRecorderRef"
-                role="button"
-                tabindex="0"
-                :aria-label="recordingShortcut ? 'Listening for shortcut. Press Escape to cancel.' : `Global shortcut ${draft.globalShortcut}. Press Enter or click to record a new shortcut.`"
-                class="flex min-h-9 cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 transition-colors duration-150 focus:outline-none"
-                :class="recordingShortcut
-                  ? 'border-[var(--tote-accent)] bg-[var(--tote-accent-soft)]/50'
-                  : 'border-[var(--tote-border)] bg-[var(--tote-bg)] hover:border-[var(--tote-border-strong)]'"
-                @click="recordingShortcut ? stopShortcutRecording() : startShortcutRecording()"
-                @keydown="handleShortcutKeyDown"
-                @keyup="handleShortcutKeyUp"
-                @blur="stopShortcutRecording"
-              >
-                <div class="flex min-w-0 flex-wrap items-center gap-1">
-                  <template v-if="recordingShortcut">
-                    <template v-if="liveShortcutModifiers.length > 0">
-                      <UKbd v-for="mod in liveShortcutModifiers" :key="mod" :value="mod" size="sm" />
-                      <span class="ml-1 text-[11px] text-[var(--tote-accent-text)]">+ key...</span>
-                    </template>
-                    <span v-else class="text-xs font-medium text-[var(--tote-accent-text)]">
-                      Press shortcut...
-                    </span>
-                  </template>
-                  <template v-else>
-                    <UKbd v-for="keyCap in recordedShortcutKeys" :key="keyCap" :value="keyCap" size="sm" />
-                  </template>
-                </div>
-                <span class="shrink-0 text-[11px] text-[var(--tote-text-muted)]">
-                  {{ recordingShortcut ? 'Esc to cancel' : 'Record' }}
-                </span>
-              </div>
-
-              <div class="grid grid-cols-2 gap-1.5">
-                <button
-                  v-for="preset in GLOBAL_SHORTCUT_PRESETS"
-                  :key="preset"
-                  type="button"
-                  class="tote-meta-mono flex cursor-pointer items-center justify-center rounded-md border px-2 py-1 font-mono text-[11px] transition-colors duration-150"
-                  :class="draft.globalShortcut === preset
-                    ? 'border-[var(--tote-accent)]/60 bg-[var(--tote-accent-soft)] text-[var(--tote-accent-text)]'
-                    : 'border-[var(--tote-border)] bg-[var(--tote-bg)] text-[var(--tote-text-muted)] hover:border-[var(--tote-border-strong)] hover:text-[var(--tote-text)]'"
-                  @click="() => { draft.globalShortcut = preset; stopShortcutRecording() }"
-                >
-                  {{ formatShortcutLabel(preset, displayServer) }}
-                </button>
-              </div>
-
-              <span class="text-[11px] text-[var(--tote-text-muted)]">
-                {{
-                  isWindows
-                    ? 'Applies right away. Avoid reserved Windows keys like Win+V or Win+L.'
-                    : 'Applies right away. Overridden if '
-                }}<template v-if="!isWindows"><span class="font-mono">TOTE_SHORTCUT</span> is set.</template>
-              </span>
-              <span
-                v-if="store.health.value?.shortcutOverriddenByEnv"
-                class="text-[11px] text-[var(--tote-accent-text)]"
-              >
-                Set by <span class="font-mono">TOTE_SHORTCUT</span> right now.
-              </span>
-              <span
-                v-if="store.settingsError.value || store.health.value?.shortcutError"
-                class="text-[11px] text-[var(--tote-danger)] [overflow-wrap:anywhere]"
-              >
-                {{ store.settingsError.value || store.health.value?.shortcutError }}
-              </span>
-            </div>
-
-            <div
-              v-if="isWayland"
-              class="flex min-w-0 flex-col gap-2 rounded-md bg-[var(--tote-bg)] p-3"
-            >
-              <div class="flex min-w-0 items-start justify-between gap-2">
-                <p class="min-w-0 text-[11px] leading-snug text-[var(--tote-text-muted)] [overflow-wrap:anywhere]">
-                  Wayland handles global shortcuts in your compositor. Bind a key to <span class="font-mono text-[var(--tote-text)]">tote --toggle</span>:
+            <!-- Clipboard and MCP -->
+            <div v-else-if="activeSection === 'clipboard'" class="flex flex-col gap-4">
+              <div>
+                <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
+                  Clipboard and MCP
+                </h3>
+                <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">
+                  Control history retention, sorting, privacy exclusions, and agent access.
                 </p>
-                <UButton
-                  type="button"
-                  size="xs"
-                  color="neutral"
-                  variant="ghost"
-                  icon="i-coolicons-copy-round"
-                  class="shrink-0"
-                  @click="void copyHyprlandConfig()"
-                >
-                  Copy
-                </UButton>
               </div>
-              <div class="flex items-center gap-1">
-                <button
-                  type="button"
-                  class="cursor-pointer rounded px-2 py-0.5 text-[11px] font-medium transition-colors"
-                  :class="waylandSnippetFormat === 'omarchy-lua'
-                    ? 'bg-[var(--tote-accent-soft)] text-[var(--tote-accent-text)]'
-                    : 'text-[var(--tote-text-muted)] hover:text-[var(--tote-text)]'"
-                  @click="waylandSnippetFormat = 'omarchy-lua'"
-                >
-                  Omarchy (Lua)
-                </button>
-                <button
-                  type="button"
-                  class="cursor-pointer rounded px-2 py-0.5 text-[11px] font-medium transition-colors"
-                  :class="waylandSnippetFormat === 'hyprland-conf'
-                    ? 'bg-[var(--tote-accent-soft)] text-[var(--tote-accent-text)]'
-                    : 'text-[var(--tote-text-muted)] hover:text-[var(--tote-text)]'"
-                  @click="waylandSnippetFormat = 'hyprland-conf'"
-                >
-                  Hyprland (.conf)
-                </button>
+
+              <div class="flex flex-col gap-3.5">
+                <label class="flex flex-col gap-1.5">
+                  <span class="font-medium text-[var(--tote-text)]">History limit</span>
+                  <USelect
+                    :model-value="draft.historyLimit"
+                    :items="historyLimitOptions"
+                    value-key="value"
+                    label-key="label"
+                    size="sm"
+                    class="w-full"
+                    @update:model-value="(v) => { draft.historyLimit = Number(v) }"
+                  />
+                  <span class="text-[11px] text-[var(--tote-text-muted)]">
+                    Pinned, collected, and agent-shared clips are always kept.
+                  </span>
+                </label>
+
+                <label class="flex flex-col gap-1.5">
+                  <span class="font-medium text-[var(--tote-text)]">All types order</span>
+                  <USelect
+                    :model-value="draft.clipSortOrder"
+                    :items="clipSortOrderOptions"
+                    value-key="value"
+                    label-key="label"
+                    size="sm"
+                    class="w-full"
+                    @update:model-value="(v) => { draft.clipSortOrder = v as ClipSortOrder }"
+                  />
+                  <span class="text-[11px] text-[var(--tote-text-muted)]">
+                    Choose whether pinned clips stay at the top or appear in chronological order.
+                  </span>
+                </label>
+
+                <label class="flex flex-col gap-1.5">
+                  <span class="font-medium text-[var(--tote-text)]">Extra ignored apps</span>
+                  <UInput
+                    v-model="draft.ignoredApps"
+                    size="sm"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="signal, telegram"
+                    class="w-full font-mono"
+                  />
+                  <span class="text-[11px] text-[var(--tote-text-muted)]">
+                    Password managers and system keyrings are ignored automatically. Comma-separate extra app names.
+                  </span>
+                </label>
               </div>
-              <pre class="tote-meta-mono max-w-full overflow-x-auto font-mono text-[11px] leading-relaxed text-[var(--tote-text)]">{{ activeWaylandSnippet }}</pre>
+
+              <div class="border-t border-[var(--tote-border)] pt-3.5">
+                <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
+                  <div class="min-w-0">
+                    <p class="font-medium text-[var(--tote-text)]">
+                      Allow latest clip
+                    </p>
+                    <p class="text-[11px] text-[var(--tote-text-muted)]">
+                      Lets approved agents read your most recent clip. When off, they can only read pinned or shared clips.
+                    </p>
+                  </div>
+                  <USwitch v-model="draft.mcpAllowReadLatest" size="sm" class="shrink-0" />
+                </label>
+              </div>
             </div>
-          </div>
 
-          <div class="flex flex-col gap-4 border-t border-[var(--tote-border)] pt-5">
-            <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
-              Clipboard and MCP
-            </h3>
+            <!-- Auto-rules -->
+            <div v-else-if="activeSection === 'rules'" class="flex flex-col gap-3.5">
+              <div>
+                <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Auto-rules</h3>
+                <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Route new clips into a collection or set an expiry time by app, domain, or regex.</p>
+              </div>
 
-            <div class="flex flex-col gap-3.5">
+              <div v-if="store.collectionRules.value.length > 0" class="flex flex-col gap-1.5">
+                <div v-for="rule in store.collectionRules.value" :key="rule.id" class="flex items-center justify-between gap-2 rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] px-2.5 py-2">
+                  <div class="min-w-0">
+                    <p class="truncate font-medium text-[var(--tote-text)]">{{ rule.name }}</p>
+                    <p class="truncate font-mono text-[11px] text-[var(--tote-text-muted)]">
+                      {{ [rule.matchSourceApp && `app:${rule.matchSourceApp}`, rule.matchUrlDomain && `domain:${rule.matchUrlDomain}`, rule.matchRegex && `/${rule.matchRegex}/`, rule.targetCollection && `-> ${rule.targetCollection}`, rule.expireAfterMinutes && `expire ${rule.expireAfterMinutes}m`].filter(Boolean).join('  ') }}
+                    </p>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-1.5">
+                    <USwitch :model-value="rule.enabled" size="xs" :aria-label="`Enable rule ${rule.name}`" @update:model-value="(val) => toggleRuleEnabled(rule, Boolean(val))" />
+                    <UButton type="button" size="xs" color="neutral" variant="ghost" icon="i-coolicons-close-round" :aria-label="`Delete rule ${rule.name}`" @click="void store.deleteCollectionRule(rule.id)" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2.5 rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] p-3">
+                <label class="col-span-2 flex flex-col gap-1">
+                  <span class="text-[11px] text-[var(--tote-text-muted)]">Rule name</span>
+                  <UInput v-model="newRuleName" size="xs" placeholder="Save YouTube videos" autocomplete="off" />
+                </label>
+                <label class="flex flex-col gap-1">
+                  <span class="text-[11px] text-[var(--tote-text-muted)]">Source app</span>
+                  <UInput v-model="newRuleApp" size="xs" placeholder="Chrome" autocomplete="off" />
+                </label>
+                <label class="flex flex-col gap-1">
+                  <span class="text-[11px] text-[var(--tote-text-muted)]">URL domain</span>
+                  <UInput v-model="newRuleDomain" size="xs" placeholder="youtube.com" autocomplete="off" class="font-mono" />
+                </label>
+                <label class="col-span-2 flex flex-col gap-1">
+                  <span class="text-[11px] text-[var(--tote-text-muted)]">Content regex</span>
+                  <UInput v-model="newRuleRegex" size="xs" placeholder="watch\?v=" autocomplete="off" class="font-mono" />
+                </label>
+                <label class="flex flex-col gap-1">
+                  <span class="text-[11px] text-[var(--tote-text-muted)]">Target collection</span>
+                  <UInput v-model="newRuleCollection" size="xs" placeholder="Watch later" autocomplete="off" />
+                </label>
+                <label class="flex flex-col gap-1">
+                  <span class="text-[11px] text-[var(--tote-text-muted)]">Expire after (min, optional)</span>
+                  <UInput v-model="newRuleExpireMinutes" size="xs" type="number" min="1" placeholder="60" autocomplete="off" class="font-mono" />
+                </label>
+                <div class="col-span-2 pt-0.5">
+                  <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-circle-plus-round" :disabled="!newRuleName.trim()" @click="void addCollectionRule()">
+                    Add rule
+                  </UButton>
+                </div>
+              </div>
+            </div>
+
+            <!-- Optional AI -->
+            <div v-else-if="activeSection === 'ai'" class="flex flex-col gap-3.5 pb-2">
+              <div>
+                <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
+                  Optional AI
+                </h3>
+                <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">
+                  Bring your own API key or connect local Ollama. Secrets are redacted before sending.
+                </p>
+              </div>
+
               <label class="flex flex-col gap-1.5">
-                <span class="font-medium text-[var(--tote-text)]">History limit</span>
+                <span class="font-medium text-[var(--tote-text)]">Provider</span>
                 <USelect
-                  :model-value="draft.historyLimit"
-                  :items="historyLimitOptions"
+                  :model-value="draft.aiProvider"
+                  :items="providerOptions"
                   value-key="value"
                   label-key="label"
                   size="sm"
                   class="w-full"
-                  @update:model-value="(v) => { draft.historyLimit = Number(v) }"
+                  @update:model-value="(v) => handleProviderChange(v as AiProvider)"
                 />
-                <span class="text-[11px] text-[var(--tote-text-muted)]">
-                  Pinned, collected, and agent-shared clips are always kept.
-                </span>
               </label>
 
-              <label class="flex flex-col gap-1.5">
-                <span class="font-medium text-[var(--tote-text)]">All types order</span>
-                <USelect
-                  :model-value="draft.clipSortOrder"
-                  :items="clipSortOrderOptions"
-                  value-key="value"
-                  label-key="label"
-                  size="sm"
-                  class="w-full"
-                  @update:model-value="(v) => { draft.clipSortOrder = v as ClipSortOrder }"
-                />
-                <span class="text-[11px] text-[var(--tote-text-muted)]">
-                  Choose whether pinned clips stay at the top or appear in chronological order.
-                </span>
-              </label>
+              <template v-if="draft.aiProvider !== 'disabled'">
+                <label class="flex flex-col gap-1.5">
+                  <span class="font-medium text-[var(--tote-text)]">
+                    API key
+                    <span v-if="activeDefaults && !activeDefaults.requiresKey" class="font-normal text-[var(--tote-text-muted)]">
+                      (optional for Ollama)
+                    </span>
+                  </span>
+                  <UInput
+                    v-model="draft.aiApiKey"
+                    :type="showApiKey ? 'text' : 'password'"
+                    size="sm"
+                    autocomplete="off"
+                    spellcheck="false"
+                    :placeholder="apiKeyPlaceholder"
+                    class="w-full font-mono"
+                  >
+                    <template #trailing>
+                      <UButton
+                        type="button"
+                        size="xs"
+                        color="neutral"
+                        variant="link"
+                        :icon="showApiKey ? 'i-coolicons-eye-off-round' : 'i-coolicons-eye-round'"
+                        :aria-label="showApiKey ? 'Hide API key' : 'Show API key'"
+                        :aria-pressed="showApiKey"
+                        @click="showApiKey = !showApiKey"
+                      />
+                    </template>
+                  </UInput>
+                </label>
 
-              <label class="flex flex-col gap-1.5">
-                <span class="font-medium text-[var(--tote-text)]">Extra ignored apps</span>
+                <label class="flex flex-col gap-1.5">
+                  <span class="font-medium text-[var(--tote-text)]">Base URL</span>
+                  <UInput
+                    v-model="draft.aiBaseUrl"
+                    size="sm"
+                    autocomplete="off"
+                    spellcheck="false"
+                    :placeholder="activeDefaults?.baseUrl"
+                    class="w-full font-mono"
+                  />
+                </label>
+
+                <label class="flex flex-col gap-1.5">
+                  <span class="font-medium text-[var(--tote-text)]">Model</span>
+                  <UInput
+                    v-model="draft.aiModel"
+                    size="sm"
+                    autocomplete="off"
+                    spellcheck="false"
+                    :placeholder="activeDefaults?.model"
+                    class="w-full font-mono"
+                  />
+                </label>
+
+                <div class="flex flex-col gap-1.5">
+                  <div class="grid grid-cols-2 gap-2.5">
+                    <label class="flex flex-col gap-1.5">
+                      <span class="font-medium text-[var(--tote-text)]">Quick tasks effort</span>
+                      <USelect
+                        :model-value="normalizeReasoningEffort(draft.aiEffortQuick, DEFAULT_AI_EFFORT_QUICK)"
+                        :items="effortOptions"
+                        value-key="value"
+                        label-key="label"
+                        size="sm"
+                        class="w-full font-mono"
+                        @update:model-value="(v) => { draft.aiEffortQuick = v as AiReasoningEffort }"
+                      />
+                    </label>
+
+                    <label class="flex flex-col gap-1.5">
+                      <span class="font-medium text-[var(--tote-text)]">Complex tasks effort</span>
+                      <USelect
+                        :model-value="normalizeReasoningEffort(draft.aiEffortComplex, DEFAULT_AI_EFFORT_COMPLEX)"
+                        :items="effortOptions"
+                        value-key="value"
+                        label-key="label"
+                        size="sm"
+                        class="w-full font-mono"
+                        @update:model-value="(v) => { draft.aiEffortComplex = v as AiReasoningEffort }"
+                      />
+                    </label>
+                  </div>
+                  <span class="text-[11px] leading-snug text-[var(--tote-text-muted)]">
+                    Quick: clean up, summarize, translate. Complex: explain error, agent prompt, screenshot, bundle.
+                  </span>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2.5">
+                  <label class="flex flex-col gap-1.5">
+                    <span class="font-medium text-[var(--tote-text)]">Quick model (optional)</span>
+                    <UInput v-model="draft.aiModelQuick" size="sm" autocomplete="off" spellcheck="false" :placeholder="activeDefaults?.model" class="w-full font-mono" />
+                  </label>
+                  <label class="flex flex-col gap-1.5">
+                    <span class="font-medium text-[var(--tote-text)]">Complex model (optional)</span>
+                    <UInput v-model="draft.aiModelComplex" size="sm" autocomplete="off" spellcheck="false" :placeholder="activeDefaults?.model" class="w-full font-mono" />
+                  </label>
+                </div>
+
+                <label class="flex flex-col gap-1.5">
+                  <span class="font-medium text-[var(--tote-text)]">Translate target language</span>
+                  <USelect v-model="draft.aiTranslateTarget" :items="translateLanguageOptions" value-key="value" label-key="label" size="sm" :placeholder="DEFAULT_AI_TRANSLATE_TARGET" class="w-full" />
+                </label>
+
+                <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
+                  <div class="min-w-0">
+                    <p class="font-medium text-[var(--tote-text)]">Send screenshot images with AI</p>
+                    <p class="text-[11px] text-[var(--tote-text-muted)]">Attach the image file when running screenshot context. When off, only redacted OCR text is sent.</p>
+                  </div>
+                  <USwitch v-model="draft.aiVisionEnabled" size="sm" class="shrink-0" />
+                </label>
+
+                <div class="flex items-center gap-2">
+                  <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-check-round" :loading="testingAi" @click="void runAiConnectionTest()">
+                    Test connection
+                  </UButton>
+                  <span v-if="aiTestStatus" class="min-w-0 flex-1 text-[11px]" :class="aiTestStatus.ok ? 'text-[var(--tote-text-muted)]' : 'text-[var(--tote-danger)]'">
+                    {{ aiTestStatus.message }}
+                  </span>
+                </div>
+
+                <div class="flex flex-col gap-2 rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] p-3">
+                  <span class="font-medium text-[var(--tote-text)]">Custom AI actions</span>
+                  <div v-for="preset in draft.aiCustomActions" :key="preset.id" class="flex items-start justify-between gap-2 rounded-sm bg-[var(--tote-surface)] px-2.5 py-1.5">
+                    <div class="min-w-0">
+                      <p class="truncate font-medium text-[var(--tote-text)]">{{ preset.label }}</p>
+                      <p class="truncate text-[11px] text-[var(--tote-text-muted)]">{{ preset.prompt }}</p>
+                    </div>
+                    <UButton type="button" size="xs" color="neutral" variant="ghost" icon="i-coolicons-close-round" :aria-label="`Remove ${preset.label}`" @click="removeCustomAiAction(preset.id)" />
+                  </div>
+                  <div class="grid grid-cols-1 gap-2 pt-1">
+                    <label class="flex flex-col gap-1">
+                      <span class="text-[11px] text-[var(--tote-text-muted)]">Action name</span>
+                      <UInput v-model="newCustomLabel" size="xs" placeholder="Draft a reply" autocomplete="off" />
+                    </label>
+                    <label class="flex flex-col gap-1">
+                      <span class="text-[11px] text-[var(--tote-text-muted)]">Prompt instruction</span>
+                      <UInput v-model="newCustomPrompt" size="xs" placeholder="Write a clear, concise reply that addresses every question in this message" autocomplete="off" />
+                    </label>
+                    <div>
+                      <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-circle-plus-round" :disabled="!newCustomLabel.trim() || !newCustomPrompt.trim()" @click="addCustomAiAction">
+                        Add action
+                      </UButton>
+                    </div>
+                  </div>
+                </div>
+              </template>
+            </div>
+
+            <!-- Backup -->
+            <div v-else-if="activeSection === 'backup'" class="flex flex-col gap-3">
+              <div>
+                <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Encrypted backup</h3>
+                <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Export or restore clips, images, scratchpads, and rules using a local passphrase. API keys are never exported.</p>
+              </div>
+              <label class="flex flex-col gap-1">
+                <span class="font-medium text-[var(--tote-text)]">Backup passphrase</span>
                 <UInput
-                  v-model="draft.ignoredApps"
+                  v-model="backupPassphrase"
+                  :type="showBackupPassphrase ? 'text' : 'password'"
                   size="sm"
+                  placeholder="At least 6 characters"
                   autocomplete="off"
-                  spellcheck="false"
-                  placeholder="signal, telegram"
                   class="w-full font-mono"
-                />
-                <span class="text-[11px] text-[var(--tote-text-muted)]">
-                  Password managers and system keyrings are ignored automatically. Comma-separate extra app names.
-                </span>
-              </label>
-            </div>
-
-            <div class="flex flex-col gap-1 border-t border-[var(--tote-border)] pt-3.5">
-              <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
-                <div class="min-w-0">
-                  <p class="font-medium text-[var(--tote-text)]">
-                    Start on login
-                  </p>
-                  <p class="text-[11px] text-[var(--tote-text-muted)]">
-                    Launch Tote quietly in the tray when you sign in.
-                  </p>
-                </div>
-                <USwitch v-model="draft.autostart" size="sm" class="shrink-0" />
-              </label>
-
-              <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
-                <div class="min-w-0">
-                  <p class="font-medium text-[var(--tote-text)]">
-                    Open at cursor
-                  </p>
-                  <p class="text-[11px] text-[var(--tote-text-muted)]">
-                    Place the top clip under your pointer when Tote opens.
-                  </p>
-                </div>
-                <USwitch v-model="draft.openAtCursor" size="sm" class="shrink-0" />
-              </label>
-
-              <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
-                <div class="min-w-0">
-                  <p class="font-medium text-[var(--tote-text)]">
-                    Show shortcut bar
-                  </p>
-                  <p class="text-[11px] text-[var(--tote-text-muted)]">
-                    Show keyboard hints at the bottom of the Clips list.
-                  </p>
-                </div>
-                <USwitch v-model="draft.showShortcutBar" size="sm" class="shrink-0" />
-              </label>
-
-              <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
-                <div class="min-w-0">
-                  <p class="font-medium text-[var(--tote-text)]">
-                    Single-click copies clip
-                  </p>
-                  <p class="text-[11px] text-[var(--tote-text-muted)]">
-                    Click a row to copy right away. Double-click or press Ctrl+Space to preview.
-                  </p>
-                </div>
-                <USwitch v-model="draft.clickToCopy" size="sm" class="shrink-0" />
-              </label>
-
-              <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
-                <div class="min-w-0">
-                  <p class="font-medium text-[var(--tote-text)]">
-                    Allow latest clip
-                  </p>
-                  <p class="text-[11px] text-[var(--tote-text-muted)]">
-                    Lets approved agents read your most recent clip. When off, they can only read pinned or shared clips.
-                  </p>
-                </div>
-                <USwitch v-model="draft.mcpAllowReadLatest" size="sm" class="shrink-0" />
-              </label>
-            </div>
-          </div>
-
-          <div class="flex flex-col gap-3 border-t border-[var(--tote-border)] pt-5">
-            <div>
-              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Auto-rules</h3>
-              <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Route new clips into a collection or set an expiry time by app, domain, or regex.</p>
-            </div>
-
-            <div v-if="store.collectionRules.value.length > 0" class="flex flex-col gap-1.5">
-              <div v-for="rule in store.collectionRules.value" :key="rule.id" class="flex items-center justify-between gap-2 rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] px-2.5 py-2">
-                <div class="min-w-0">
-                  <p class="truncate font-medium text-[var(--tote-text)]">{{ rule.name }}</p>
-                  <p class="truncate font-mono text-[11px] text-[var(--tote-text-muted)]">
-                    {{ [rule.matchSourceApp && `app:${rule.matchSourceApp}`, rule.matchUrlDomain && `domain:${rule.matchUrlDomain}`, rule.matchRegex && `/${rule.matchRegex}/`, rule.targetCollection && `-> ${rule.targetCollection}`, rule.expireAfterMinutes && `expire ${rule.expireAfterMinutes}m`].filter(Boolean).join('  ') }}
-                  </p>
-                </div>
-                <div class="flex shrink-0 items-center gap-1.5">
-                  <USwitch :model-value="rule.enabled" size="xs" :aria-label="`Enable rule ${rule.name}`" @update:model-value="(val) => toggleRuleEnabled(rule, Boolean(val))" />
-                  <UButton type="button" size="xs" color="neutral" variant="ghost" icon="i-coolicons-close-round" :aria-label="`Delete rule ${rule.name}`" @click="void store.deleteCollectionRule(rule.id)" />
-                </div>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-2 gap-2 rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] p-3">
-              <label class="col-span-2 flex flex-col gap-1">
-                <span class="text-[11px] text-[var(--tote-text-muted)]">Rule name</span>
-                <UInput v-model="newRuleName" size="xs" placeholder="GitHub pull requests" autocomplete="off" />
+                >
+                  <template #trailing>
+                    <UButton
+                      type="button"
+                      size="xs"
+                      color="neutral"
+                      variant="link"
+                      :icon="showBackupPassphrase ? 'i-coolicons-eye-off-round' : 'i-coolicons-eye-round'"
+                      :aria-label="showBackupPassphrase ? 'Hide backup passphrase' : 'Show backup passphrase'"
+                      :aria-pressed="showBackupPassphrase"
+                      @click="showBackupPassphrase = !showBackupPassphrase"
+                    />
+                  </template>
+                </UInput>
               </label>
               <label class="flex flex-col gap-1">
-                <span class="text-[11px] text-[var(--tote-text-muted)]">Source app</span>
-                <UInput v-model="newRuleApp" size="xs" placeholder="DataGrip" autocomplete="off" />
+                <span class="font-medium text-[var(--tote-text)]">Backup file path</span>
+                <UInput v-model="backupPath" size="sm" placeholder="~/tote-backup-2026-12-22.tote-backup" autocomplete="off" class="w-full font-mono" />
               </label>
-              <label class="flex flex-col gap-1">
-                <span class="text-[11px] text-[var(--tote-text-muted)]">URL domain</span>
-                <UInput v-model="newRuleDomain" size="xs" placeholder="github.com" autocomplete="off" class="font-mono" />
-              </label>
-              <label class="col-span-2 flex flex-col gap-1">
-                <span class="text-[11px] text-[var(--tote-text-muted)]">Content regex</span>
-                <UInput v-model="newRuleRegex" size="xs" placeholder="/pull/\d+" autocomplete="off" class="font-mono" />
-              </label>
-              <label class="flex flex-col gap-1">
-                <span class="text-[11px] text-[var(--tote-text-muted)]">Target collection</span>
-                <UInput v-model="newRuleCollection" size="xs" placeholder="Work/PRs" autocomplete="off" />
-              </label>
-              <label class="flex flex-col gap-1">
-                <span class="text-[11px] text-[var(--tote-text-muted)]">Expire after (minutes)</span>
-                <UInput v-model="newRuleExpireMinutes" size="xs" type="number" min="1" placeholder="60" autocomplete="off" class="font-mono" />
-              </label>
-              <div class="col-span-2 pt-0.5">
-                <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-circle-plus-round" :disabled="!newRuleName.trim()" @click="void addCollectionRule()">
-                  Add rule
+              <div class="flex flex-wrap items-center gap-2">
+                <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-download-round" :loading="backupBusy" :disabled="backupPassphrase.length < 6" @click="void runExportBackup()">
+                  Export backup
+                </UButton>
+                <UButton type="button" size="xs" color="neutral" variant="ghost" icon="i-coolicons-upload-round" :loading="backupBusy" :disabled="backupPassphrase.length < 6 || !backupPath.trim()" @click="void runImportBackup()">
+                  Import backup
                 </UButton>
               </div>
             </div>
-          </div>
 
-          <div class="flex flex-col gap-3 border-t border-[var(--tote-border)] pt-5">
-            <div>
-              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Encrypted backup</h3>
-              <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Export or restore clips, images, scratchpads, and rules using a local passphrase. API keys are never exported.</p>
-            </div>
-            <label class="flex flex-col gap-1">
-              <span class="font-medium text-[var(--tote-text)]">Backup passphrase</span>
-              <UInput v-model="backupPassphrase" type="password" size="sm" placeholder="At least 6 characters" autocomplete="off" class="w-full font-mono" />
-            </label>
-            <label class="flex flex-col gap-1">
-              <span class="font-medium text-[var(--tote-text)]">Backup file path</span>
-              <UInput v-model="backupPath" size="sm" placeholder="~/tote-backup-2026-12-22.tote-backup" autocomplete="off" class="w-full font-mono" />
-            </label>
-            <div class="flex flex-wrap items-center gap-2">
-              <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-download-round" :loading="backupBusy" :disabled="backupPassphrase.length < 6" @click="void runExportBackup()">
-                Export backup
-              </UButton>
-              <UButton type="button" size="xs" color="neutral" variant="ghost" icon="i-coolicons-upload-round" :loading="backupBusy" :disabled="backupPassphrase.length < 6 || !backupPath.trim()" @click="void runImportBackup()">
-                Import backup
-              </UButton>
-            </div>
-          </div>
+            <!-- About -->
+            <div v-else class="flex flex-col gap-5">
+              <div class="flex flex-col gap-2.5">
+                <div>
+                  <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Updates</h3>
+                  <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Current version: v{{ currentVersion }}. Checks GitHub Releases only when you click.</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-reload-round" :loading="checkingUpdates" @click="void runUpdateCheck()">
+                    Check for updates
+                  </UButton>
+                  <span v-if="updateError" class="text-[11px] text-[var(--tote-danger)]">{{ updateError }}</span>
+                  <span v-else-if="updateResult && !updateResult.updateAvailable" class="text-[11px] text-[var(--tote-text-muted)]">You have the latest version (v{{ updateResult.latestVersion }}).</span>
+                  <UButton v-else-if="updateResult?.updateAvailable" type="button" size="xs" color="primary" variant="soft" icon="i-coolicons-arrow-up-right-round" @click="void bridge.openExternalUrl(updateResult.releaseUrl)">
+                    Download v{{ updateResult.latestVersion }}
+                  </UButton>
+                </div>
+              </div>
 
-          <div class="flex flex-col gap-2.5 border-t border-[var(--tote-border)] pt-5">
-            <div>
-              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Updates</h3>
-              <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Current version: v{{ store.health.value?.version || '0.5.3' }}. Checks GitHub Releases only when you click.</p>
+              <div class="flex flex-col gap-2.5 border-t border-[var(--tote-border)] pt-4">
+                <div>
+                  <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
+                    Troubleshooting
+                  </h3>
+                  <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">
+                    Logs stay on this device and strip secrets before writing to disk.
+                  </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <UButton
+                    type="button"
+                    size="xs"
+                    :color="copiedLogs ? 'primary' : 'neutral'"
+                    variant="soft"
+                    :icon="copiedLogs ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
+                    @click="void copyDiagnosticLog()"
+                  >
+                    {{ copiedLogs ? 'Copied log' : 'Copy diagnostic log' }}
+                  </UButton>
+                  <UButton
+                    v-if="isTauri()"
+                    type="button"
+                    size="xs"
+                    color="neutral"
+                    variant="ghost"
+                    icon="i-coolicons-folder-open-round"
+                    @click="void openLogsFolder()"
+                  >
+                    Open logs folder
+                  </UButton>
+                </div>
+              </div>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-reload-round" :loading="checkingUpdates" @click="void runUpdateCheck()">
-                Check for updates
-              </UButton>
-              <span v-if="updateError" class="text-[11px] text-[var(--tote-danger)]">{{ updateError }}</span>
-              <span v-else-if="updateResult && !updateResult.updateAvailable" class="text-[11px] text-[var(--tote-text-muted)]">You have the latest version (v{{ updateResult.latestVersion }}).</span>
-              <UButton v-else-if="updateResult?.updateAvailable" type="button" size="xs" color="primary" variant="soft" icon="i-coolicons-arrow-up-right-round" @click="void bridge.openExternalUrl(updateResult.releaseUrl)">
-                Download v{{ updateResult.latestVersion }}
-              </UButton>
-            </div>
-          </div>
-
-          <div class="flex flex-col gap-2.5 border-t border-[var(--tote-border)] pt-5">
-            <div>
-              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
-                Troubleshooting
-              </h3>
-              <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">
-                Logs stay on this device and strip secrets before writing to disk.
-              </p>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <UButton
-                type="button"
-                size="xs"
-                :color="copiedLogs ? 'primary' : 'neutral'"
-                variant="soft"
-                :icon="copiedLogs ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
-                @click="void copyDiagnosticLog()"
-              >
-                {{ copiedLogs ? 'Copied log' : 'Copy diagnostic log' }}
-              </UButton>
-              <UButton
-                v-if="isTauri()"
-                type="button"
-                size="xs"
-                color="neutral"
-                variant="ghost"
-                icon="i-coolicons-folder-open-round"
-                @click="void openLogsFolder()"
-              >
-                Open logs folder
-              </UButton>
-            </div>
-          </div>
-        </form>
+          </form>
+        </div>
       </div>
     </template>
   </UModal>

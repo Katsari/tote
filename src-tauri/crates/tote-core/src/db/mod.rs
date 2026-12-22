@@ -179,6 +179,11 @@ impl Db {
                 created_at INTEGER NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS collections (
+                path TEXT PRIMARY KEY COLLATE NOCASE,
+                created_at INTEGER NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -196,6 +201,7 @@ impl Db {
         self.ensure_column("mcp_clients", "allowed_collections", "TEXT")?;
 
         scratchpad::seed_scratchpads(&self.conn)?;
+        clips::seed_collections(&self.conn)?;
         Ok(())
     }
 }

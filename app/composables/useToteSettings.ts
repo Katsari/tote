@@ -11,6 +11,7 @@ import type {
   McpClient,
   McpClientPermissions,
   McpSettings,
+  SettingsSection,
 } from '~/types/tote'
 import type { AiActionInput, RunAiActionOptions } from '~/utils/aiActions'
 import { DEFAULT_APP_SETTINGS, isAiConfigured } from '~/utils/aiConfig'
@@ -49,7 +50,13 @@ export function useToteSettings({
   const collectionRules = ref<CollectionRule[]>([])
   const appSettings = ref<AppSettings>({ ...DEFAULT_APP_SETTINGS })
   const settingsOpen = ref(false)
+  const settingsSection = ref<SettingsSection>('general')
   const helpOpen = ref(false)
+
+  function openSettings(section: SettingsSection = 'general') {
+    settingsSection.value = section
+    settingsOpen.value = true
+  }
   const settingsError = ref<string | null>(null)
   const aiRunning = ref(false)
   let togglingDocked = false
@@ -251,7 +258,7 @@ export function useToteSettings({
     try {
       const updated = await bridge.setMcpClientPermissions(id, permissions)
       mcpClients.value = mcpClients.value.map(c => (c.id === id ? updated : c))
-      toast.add({ title: `Permissions updated for ${updated.name}` })
+      toast.add({ title: 'Permissions updated' })
       void refreshMcpData()
     }
     catch (err) {
@@ -267,7 +274,7 @@ export function useToteSettings({
     try {
       const saved = await bridge.upsertCollectionRule(input)
       await refreshCollectionRules()
-      toast.add({ title: `Rule "${saved.name}" saved` })
+      toast.add({ title: 'Rule saved' })
       return saved
     }
     catch (err) {
@@ -343,6 +350,8 @@ export function useToteSettings({
     clipSortOrder,
     showShortcutBar,
     settingsOpen,
+    settingsSection,
+    openSettings,
     helpOpen,
     settingsError,
     aiConfigured,

@@ -62,6 +62,92 @@ const SORT_ORDER_OPTIONS: ReadonlyArray<{ value: ClipSortOrder, label: string }>
 ]
 
 const typeMenuOpen = ref(false)
+const typeMenuRef = ref<HTMLElement | null>(null)
+const typeTriggerRef = ref<HTMLElement | null>(null)
+const collectionsMenuRef = ref<HTMLElement | null>(null)
+const collectionsTriggerRef = ref<HTMLElement | null>(null)
+
+function getPopoverMenuItems(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return []
+  return Array.from(container.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]'))
+    .filter(el => !el.hasAttribute('disabled'))
+}
+
+function focusPopoverTrigger(trigger: HTMLElement | null) {
+  const btn = trigger?.querySelector<HTMLElement>('button') ?? trigger
+  btn?.focus()
+}
+
+function openPopoverWithKeyboard(menu: 'type' | 'collections') {
+  if (menu === 'type') {
+    typeMenuOpen.value = true
+  }
+  else {
+    collectionsMenuOpen.value = true
+  }
+  nextTick(() => {
+    const items = getPopoverMenuItems(menu === 'type' ? typeMenuRef.value : collectionsMenuRef.value)
+    items[0]?.focus()
+  })
+}
+
+function handlePopoverMenuKeydown(
+  event: KeyboardEvent,
+  menuEl: HTMLElement | null,
+  close: () => void,
+  triggerEl: HTMLElement | null,
+) {
+  const items = getPopoverMenuItems(menuEl)
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    close()
+    focusPopoverTrigger(triggerEl)
+    return
+  }
+  if (items.length === 0) return
+
+  const currentIdx = items.findIndex(el => el === document.activeElement)
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    event.stopPropagation()
+    const nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % items.length
+    items[nextIdx]?.focus()
+    return
+  }
+  if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    event.stopPropagation()
+    const nextIdx = currentIdx <= 0 ? items.length - 1 : currentIdx - 1
+    items[nextIdx]?.focus()
+    return
+  }
+  if (event.key === 'Home') {
+    event.preventDefault()
+    event.stopPropagation()
+    items[0]?.focus()
+    return
+  }
+  if (event.key === 'End') {
+    event.preventDefault()
+    event.stopPropagation()
+    items[items.length - 1]?.focus()
+    return
+  }
+  if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    const needle = event.key.toLowerCase()
+    const start = currentIdx >= 0 ? currentIdx + 1 : 0
+    for (let offset = 0; offset < items.length; offset++) {
+      const candidate = items[(start + offset) % items.length]
+      if (candidate?.textContent?.trim().toLowerCase().startsWith(needle)) {
+        event.preventDefault()
+        event.stopPropagation()
+        candidate.focus()
+        return
+      }
+    }
+  }
+}
 
 function selectQuickFilter(val: ClipQuickFilter) {
   typeMenuOpen.value = false
@@ -364,6 +450,10 @@ function focusSearch(selectAll = true) {
       if (selectAll) {
         el.select()
       }
+      else {
+        const end = el.value.length
+        el.setSelectionRange(end, end)
+      }
     }
   })
 }
@@ -395,6 +485,13 @@ function isTypingInInput(target: EventTarget | null): boolean {
   return target.tagName === 'INPUT'
 }
 
+function isSearchInputAtEnd(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLInputElement)) return false
+  const start = target.selectionStart ?? target.value.length
+  const end = target.selectionEnd ?? target.value.length
+  return start === end && end === target.value.length
+}
+
 function isInteractiveControl(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   return Boolean(target.closest('button, a, select, [role="tab"], [role="menuitem"], [role="switch"]'))
@@ -408,9 +505,32 @@ function handleKeydown(event: KeyboardEvent) {
     || store.helpOpen.value
     || store.collectionPickerClip.value !== null
     || store.collectionManagerOpen.value
+    || store.templateFillClip.value !== null
     || reorderingCollections.value
     || annotateClip.value !== null
+    || Boolean(document.querySelector('[role="menu"][data-state="open"], [role="dialog"][data-state="open"]'))
   ) return
+
+  if (
+    event.target instanceof Node
+    && (typeMenuRef.value?.contains(event.target) || collectionsMenuRef.value?.contains(event.target))
+  ) return
+
+  // When a filter popover is open (including via hover while focus stays in search),
+  // route navigation keys to the open popover instead of moving clip selection.
+  const isMenuNavKey = event.key === 'ArrowDown'
+    || event.key === 'ArrowUp'
+    || event.key === 'Home'
+    || event.key === 'End'
+    || event.key === 'Escape'
+  if (typeMenuOpen.value && isMenuNavKey) {
+    handlePopoverMenuKeydown(event, typeMenuRef.value, () => { typeMenuOpen.value = false }, typeTriggerRef.value)
+    return
+  }
+  if (collectionsMenuOpen.value && !reorderingCollections.value && isMenuNavKey) {
+    handlePopoverMenuKeydown(event, collectionsMenuRef.value, () => { collectionsMenuOpen.value = false }, collectionsTriggerRef.value)
+    return
+  }
 
   const key = event.key
   const inInput = isTypingInInput(event.target)
@@ -504,7 +624,9 @@ function handleKeydown(event: KeyboardEvent) {
     return
   }
   if (key === 'Delete' && !event.ctrlKey && !event.metaKey && !event.altKey) {
-    const canDelete = !inInput || store.searchQuery.value.length === 0
+    // Allow Delete to remove the selected clip when the search caret is at the end
+    // (nothing left in the input to forward-delete), while keeping mid-string editing intact.
+    const canDelete = !inInput || isSearchInputAtEnd(event.target)
     if (canDelete && store.selectedClip.value) {
       event.preventDefault()
       void store.deleteClip(store.selectedClip.value)
@@ -545,15 +667,22 @@ function handleRowQuickCopy(clip: Clip) {
   void store.pasteClip(clip, { copyOnly: true })
 }
 
-const contextMenu = ref<{ clip: Clip, x: number, y: number } | null>(null)
+const contextMenuClip = ref<Clip | null>(null)
 
-function openRowContextMenu(clip: Clip, event: MouseEvent) {
+function handleListContextMenuCapture(event: MouseEvent) {
+  const target = event.target instanceof HTMLElement ? event.target : null
+  const clipEl = target?.closest<HTMLElement>('[data-clip-id]')
+  const clipId = clipEl?.dataset.clipId
+  const clip = clipId ? store.clips.value.find(c => c.id === clipId) ?? null : null
+  if (!clip) {
+    contextMenuClip.value = null
+    event.preventDefault()
+    event.stopPropagation()
+    event.stopImmediatePropagation()
+    return
+  }
   store.selectedClipId.value = clip.id
-  contextMenu.value = { clip, x: event.clientX, y: event.clientY }
-}
-
-function closeRowContextMenu() {
-  contextMenu.value = null
+  contextMenuClip.value = clip
 }
 </script>
 
@@ -609,25 +738,39 @@ function closeRowContextMenu() {
           :content="{ align: 'end', sideOffset: 6 }"
           :ui="{ content: 'min-w-[208px] p-1' }"
         >
-          <UButton
-            size="sm"
-            :color="quickFilter !== 'all' ? 'primary' : 'neutral'"
-            :variant="quickFilter !== 'all' ? 'soft' : 'ghost'"
-            :icon="FILTER_ICONS[quickFilter]"
-            trailing-icon="i-coolicons-chevron-down-round"
-            aria-label="Filter by clip type"
-            @click="typeMenuOpen = !typeMenuOpen"
-          >
-            <span class="hidden sm:inline">{{ FILTER_LABELS[quickFilter] }}</span>
-          </UButton>
+          <span ref="typeTriggerRef" class="inline-flex">
+            <UButton
+              size="sm"
+              :color="quickFilter !== 'all' ? 'primary' : 'neutral'"
+              :variant="quickFilter !== 'all' ? 'soft' : 'ghost'"
+              :icon="FILTER_ICONS[quickFilter]"
+              trailing-icon="i-coolicons-chevron-down-round"
+              aria-label="Filter by clip type"
+              aria-haspopup="menu"
+              :aria-expanded="typeMenuOpen"
+              @click="typeMenuOpen = !typeMenuOpen"
+              @keydown.arrow-down.prevent="openPopoverWithKeyboard('type')"
+              @keydown.escape.stop.prevent="typeMenuOpen = false"
+            >
+              <span class="hidden sm:inline">{{ FILTER_LABELS[quickFilter] }}</span>
+            </UButton>
+          </span>
 
           <template #content>
-            <div class="flex flex-col space-y-0.5">
+            <div
+              ref="typeMenuRef"
+              role="menu"
+              aria-label="Filter and sort clips"
+              class="flex flex-col space-y-0.5"
+              @keydown="handlePopoverMenuKeydown($event, typeMenuRef, () => { typeMenuOpen = false }, typeTriggerRef)"
+            >
               <button
                 v-for="value in TYPE_FILTERS"
                 :key="value"
                 type="button"
-                class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors duration-100 hover:bg-[var(--ui-bg-elevated)]"
+                role="menuitemradio"
+                :aria-checked="quickFilter === value"
+                class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors duration-100 hover:bg-[var(--ui-bg-elevated)] focus-visible:bg-[var(--ui-bg-elevated)]"
                 :class="quickFilter === value
                   ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent-text)]'
                   : 'text-[var(--tote-text)]'"
@@ -652,7 +795,9 @@ function closeRowContextMenu() {
                   v-for="opt in SORT_ORDER_OPTIONS"
                   :key="opt.value"
                   type="button"
-                  class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors duration-100 hover:bg-[var(--ui-bg-elevated)]"
+                  role="menuitemradio"
+                  :aria-checked="store.clipSortOrder.value === opt.value"
+                  class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors duration-100 hover:bg-[var(--ui-bg-elevated)] focus-visible:bg-[var(--ui-bg-elevated)]"
                   :class="store.clipSortOrder.value === opt.value
                     ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent-text)]'
                     : 'text-[var(--tote-text)]'"
@@ -674,19 +819,31 @@ function closeRowContextMenu() {
             :content="{ align: 'end', sideOffset: 6 }"
             :ui="{ content: 'min-w-[232px] max-w-[300px] p-1' }"
           >
-            <UButton
-              size="sm"
-              color="neutral"
-              :variant="store.selectedCollection.value ? 'soft' : 'ghost'"
-              icon="i-coolicons-folder-round"
-              trailing-icon="i-coolicons-chevron-down-round"
-              @click="collectionsMenuOpen = !collectionsMenuOpen"
-            >
-              <span class="max-w-[150px] truncate">{{ activeCollectionLabel }}</span>
-            </UButton>
+            <span ref="collectionsTriggerRef" class="inline-flex">
+              <UButton
+                size="sm"
+                color="neutral"
+                :variant="store.selectedCollection.value ? 'soft' : 'ghost'"
+                icon="i-coolicons-folder-round"
+                trailing-icon="i-coolicons-chevron-down-round"
+                aria-haspopup="menu"
+                :aria-expanded="collectionsMenuOpen"
+                @click="collectionsMenuOpen = !collectionsMenuOpen"
+                @keydown.arrow-down.prevent="openPopoverWithKeyboard('collections')"
+                @keydown.escape.stop.prevent="collectionsMenuOpen = false"
+              >
+                <span class="max-w-[150px] truncate">{{ activeCollectionLabel }}</span>
+              </UButton>
+            </span>
 
             <template #content>
-              <div class="flex flex-col">
+              <div
+                ref="collectionsMenuRef"
+                :role="reorderingCollections ? undefined : 'menu'"
+                aria-label="Filter by collection"
+                class="flex flex-col"
+                @keydown="!reorderingCollections && handlePopoverMenuKeydown($event, collectionsMenuRef, () => { collectionsMenuOpen = false }, collectionsTriggerRef)"
+              >
                 <div
                   v-if="reorderingCollections"
                   class="mb-1 flex items-center justify-between gap-2 border-b border-[var(--tote-border)] px-2 pb-1.5 pt-0.5 text-[11px]"
@@ -699,7 +856,9 @@ function closeRowContextMenu() {
                   <template v-if="!reorderingCollections">
                     <button
                       type="button"
-                      class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--ui-bg-elevated)]"
+                      role="menuitemradio"
+                      :aria-checked="!store.selectedCollection.value"
+                      class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--ui-bg-elevated)] focus-visible:bg-[var(--ui-bg-elevated)]"
                       :class="!store.selectedCollection.value
                         ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent-text)]'
                         : 'text-[var(--tote-text)]'"
@@ -717,66 +876,14 @@ function closeRowContextMenu() {
                     </button>
 
                     <div v-if="collectionTree.length > 0" class="my-1 border-t border-[var(--tote-border)]" />
-                  </template>
-
-                  <template v-for="node in collectionTree" :key="node.path">
-                    <div
-                      v-if="reorderingCollections && collectionDropTarget?.path === node.path && !collectionDropTarget.after"
-                      class="mx-2 h-0.5 rounded-full bg-[var(--tote-accent)]"
-                    />
-
-                    <div
-                      v-if="reorderingCollections"
-                      :data-popover-collection-path="node.path"
-                      tabindex="0"
-                      class="flex w-full select-none items-center justify-between gap-1.5 rounded-md px-2 py-1 text-left text-xs text-[var(--tote-text)] transition-[opacity,background-color] duration-100 hover:bg-[var(--ui-bg-elevated)] focus-visible:outline-2 focus-visible:outline-[var(--tote-accent)]"
-                      :class="[
-                        draggingCollectionPath === node.path ? 'cursor-grabbing bg-[var(--tote-surface-selected)] opacity-60' : 'cursor-grab',
-                      ]"
-                      :style="{ paddingLeft: `${6 + node.depth * 14}px` }"
-                      @pointerdown="handleCollectionPointerDown(node.path, $event)"
-                      @keydown="handleCollectionRowKeydown(node.path, $event)"
-                    >
-                      <span class="flex min-w-0 items-center gap-1.5 truncate">
-                        <UIcon
-                          name="i-coolicons-drag-vertical-round"
-                          class="size-3.5 shrink-0 text-[var(--tote-text-muted)]"
-                          aria-hidden="true"
-                        />
-                        <UIcon
-                          :name="node.depth > 0 ? 'i-coolicons-arrow-down-right-round' : 'i-coolicons-folder-round'"
-                          class="size-3.5 shrink-0 opacity-75"
-                        />
-                        <span class="truncate">{{ node.name }}</span>
-                      </span>
-                      <span class="flex shrink-0 items-center gap-0.5">
-                        <UButton
-                          size="xs"
-                          square
-                          color="neutral"
-                          variant="ghost"
-                          icon="i-coolicons-chevron-up-round"
-                          :disabled="(collectionSiblingMeta.get(node.path)?.idx ?? 0) === 0"
-                          :aria-label="`Move ${node.name} up`"
-                          @click.stop="nudgeCollection(node.path, -1)"
-                        />
-                        <UButton
-                          size="xs"
-                          square
-                          color="neutral"
-                          variant="ghost"
-                          icon="i-coolicons-chevron-down-round"
-                          :disabled="(collectionSiblingMeta.get(node.path)?.idx ?? 0) >= (collectionSiblingMeta.get(node.path)?.count ?? 1) - 1"
-                          :aria-label="`Move ${node.name} down`"
-                          @click.stop="nudgeCollection(node.path, 1)"
-                        />
-                      </span>
-                    </div>
 
                     <button
-                      v-else
+                      v-for="node in collectionTree"
+                      :key="node.path"
                       type="button"
-                      class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--ui-bg-elevated)]"
+                      role="menuitemradio"
+                      :aria-checked="store.selectedCollection.value === node.path"
+                      class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--ui-bg-elevated)] focus-visible:bg-[var(--ui-bg-elevated)]"
                       :class="store.selectedCollection.value === node.path
                         ? 'bg-[var(--tote-accent-soft)] font-medium text-[var(--tote-accent-text)]'
                         : 'text-[var(--tote-text)]'"
@@ -797,12 +904,68 @@ function closeRowContextMenu() {
                         class="size-3.5 shrink-0"
                       />
                     </button>
-
-                    <div
-                      v-if="reorderingCollections && collectionDropTarget?.path === node.path && collectionDropTarget.after"
-                      class="mx-2 h-0.5 rounded-full bg-[var(--tote-accent)]"
-                    />
                   </template>
+
+                  <TransitionGroup v-else name="tote-reorder" tag="div" class="space-y-0.5">
+                    <div v-for="node in collectionTree" :key="node.path">
+                      <div
+                        v-if="collectionDropTarget?.path === node.path && !collectionDropTarget.after"
+                        class="mx-2 h-0.5 rounded-full bg-[var(--tote-accent)]"
+                      />
+
+                      <div
+                        :data-popover-collection-path="node.path"
+                        tabindex="0"
+                        class="flex w-full select-none items-center justify-between gap-1.5 rounded-md px-2 py-1 text-left text-xs text-[var(--tote-text)] transition-[opacity,background-color] duration-100 hover:bg-[var(--ui-bg-elevated)] focus-visible:outline-2 focus-visible:outline-[var(--tote-accent)]"
+                        :class="[
+                          draggingCollectionPath === node.path ? 'cursor-grabbing bg-[var(--tote-surface-selected)] opacity-60' : 'cursor-grab',
+                        ]"
+                        :style="{ paddingLeft: `${6 + node.depth * 14}px` }"
+                        @pointerdown="handleCollectionPointerDown(node.path, $event)"
+                        @keydown="handleCollectionRowKeydown(node.path, $event)"
+                      >
+                        <span class="flex min-w-0 items-center gap-1.5 truncate">
+                          <UIcon
+                            name="i-coolicons-drag-vertical-round"
+                            class="size-3.5 shrink-0 text-[var(--tote-text-muted)]"
+                            aria-hidden="true"
+                          />
+                          <UIcon
+                            :name="node.depth > 0 ? 'i-coolicons-arrow-down-right-round' : 'i-coolicons-folder-round'"
+                            class="size-3.5 shrink-0 opacity-75"
+                          />
+                          <span class="truncate">{{ node.name }}</span>
+                        </span>
+                        <span class="flex shrink-0 items-center gap-0.5">
+                          <UButton
+                            size="xs"
+                            square
+                            color="neutral"
+                            variant="ghost"
+                            icon="i-coolicons-chevron-up-round"
+                            :disabled="(collectionSiblingMeta.get(node.path)?.idx ?? 0) === 0"
+                            :aria-label="`Move ${node.name} up`"
+                            @click.stop="nudgeCollection(node.path, -1)"
+                          />
+                          <UButton
+                            size="xs"
+                            square
+                            color="neutral"
+                            variant="ghost"
+                            icon="i-coolicons-chevron-down-round"
+                            :disabled="(collectionSiblingMeta.get(node.path)?.idx ?? 0) >= (collectionSiblingMeta.get(node.path)?.count ?? 1) - 1"
+                            :aria-label="`Move ${node.name} down`"
+                            @click.stop="nudgeCollection(node.path, 1)"
+                          />
+                        </span>
+                      </div>
+
+                      <div
+                        v-if="collectionDropTarget?.path === node.path && collectionDropTarget.after"
+                        class="mx-2 h-0.5 rounded-full bg-[var(--tote-accent)]"
+                      />
+                    </div>
+                  </TransitionGroup>
                 </div>
 
                 <div
@@ -866,14 +1029,31 @@ function closeRowContextMenu() {
     </div>
 
     <div class="flex min-h-0 flex-1 overflow-hidden">
-      <div
-        id="tote-clip-list"
-        ref="listContainerRef"
-        role="listbox"
-        aria-label="Clipboard history"
-        class="tote-contain mb-2 min-h-0 overflow-y-auto bg-[var(--tote-bg)]"
-        :class="store.previewOpen.value ? 'w-full sm:w-[50%]' : 'w-full'"
+      <ClipContextMenu
+        :clip="contextMenuClip"
+        :preview-open="store.previewOpen.value"
+        :in-bundle="contextMenuClip ? bundlePosition(contextMenuClip.id) > 0 : false"
+        @paste="c => void store.pasteClip(c)"
+        @paste-plain="c => void store.pasteClip(c, { plainText: true, shiftPaste: true })"
+        @copy-only="c => void store.pasteClip(c, { copyOnly: true })"
+        @toggle-preview="c => { store.selectedClipId.value = c.id; store.previewOpen.value = !store.previewOpen.value }"
+        @transform="c => { store.selectedClipId.value = c.id; store.paletteOpen.value = true }"
+        @redact-and-copy="c => void store.applyTransform(c, 'redact-secrets', 'copy')"
+        @toggle-pin="c => void store.togglePin(c)"
+        @toggle-bundle="c => store.toggleBundleClip(c)"
+        @toggle-mcp="c => void store.toggleMcpShared(c)"
+        @pick-collection="c => store.openCollectionPicker(c)"
+        @delete="c => void store.deleteClip(c)"
       >
+        <div
+          id="tote-clip-list"
+          ref="listContainerRef"
+          role="listbox"
+          aria-label="Clipboard history"
+          class="tote-contain mb-2 min-h-0 overflow-y-auto bg-[var(--tote-bg)]"
+          :class="store.previewOpen.value ? 'w-full sm:w-[50%]' : 'w-full'"
+          @contextmenu.capture="handleListContextMenuCapture"
+        >
         <div v-if="store.loadingClips.value" class="flex flex-col gap-0.5 px-1.5 py-1.5">
           <div
             v-for="n in 8"
@@ -898,7 +1078,7 @@ function closeRowContextMenu() {
             <p class="inline-flex flex-wrap items-center justify-center gap-1 text-xs text-[var(--tote-text-muted)]">
               <span>Press</span>
               <UKbd value="Esc" size="sm" />
-              <span>to clear search, or reset filters.</span>
+              <span>{{ store.quickFilter.value !== 'all' || store.selectedCollection.value ? 'to clear search, or reset filters.' : 'to clear search.' }}</span>
             </p>
           </template>
           <template v-else-if="store.quickFilter.value !== 'all' || store.selectedCollection.value">
@@ -914,7 +1094,7 @@ function closeRowContextMenu() {
               <UIcon name="i-coolicons-clipboard-list-duotone-round" class="size-5" />
             </span>
             <p class="text-sm font-medium text-[var(--tote-text)]">
-              Copy anything to fill the shelf
+              Copy anything to save your first clip
             </p>
             <p class="inline-flex max-w-[42ch] flex-wrap items-center justify-center gap-1 text-xs text-[var(--tote-text-muted)]">
               <span>Press</span>
@@ -949,7 +1129,6 @@ function closeRowContextMenu() {
           @select="handleRowSelect"
           @open-preview="c => { store.selectedClipId.value = c.id; store.previewOpen.value = true }"
           @toggle-bundle="c => store.toggleBundleClip(c)"
-          @contextmenu="openRowContextMenu"
         />
 
         <div
@@ -998,11 +1177,11 @@ function closeRowContextMenu() {
               @open-preview="c => { store.selectedClipId.value = c.id; store.previewOpen.value = true }"
               @toggle-bundle="c => store.toggleBundleClip(c)"
               @quick-copy="handleRowQuickCopy"
-              @contextmenu="openRowContextMenu"
             />
           </template>
         </div>
-      </div>
+        </div>
+      </ClipContextMenu>
 
       <Transition name="tote-preview">
         <div
@@ -1022,106 +1201,93 @@ function closeRowContextMenu() {
       </Transition>
     </div>
 
-    <footer
-      v-if="store.bundleClipIds.value.length > 0"
-      class="flex h-10 shrink-0 items-center justify-between gap-2 bg-[var(--tote-surface)] px-3.5 text-xs"
-    >
-      <div class="flex min-w-0 items-center gap-2 text-[var(--tote-text)]">
-        <UIcon name="i-coolicons-layers-round" class="size-3.5 shrink-0 text-[var(--tote-accent-text)]" />
-        <span class="tote-meta-mono font-mono text-[11px] tabular-nums">
-          {{ store.bundleClipIds.value.length }} {{ store.bundleClipIds.value.length === 1 ? 'clip' : 'clips' }} in bundle
-        </span>
-        <span v-if="store.bundleClipIds.value.length < 2" class="text-[11px] text-[var(--tote-text-muted)]">
-          Pick at least 2 clips
-        </span>
-      </div>
-      <div v-if="!isFirstRunEmpty" class="flex shrink-0 items-center gap-1.5">
-        <UButton
-          size="xs"
-          color="primary"
-          variant="solid"
-          :loading="store.compilingBundle.value"
-          :disabled="store.bundleClipIds.value.length < 2 || store.compilingBundle.value"
-          @click="void store.compileAndSaveBundle()"
-        >
-          Create bundle
-        </UButton>
-        <UButton
-          size="xs"
-          color="neutral"
-          variant="ghost"
-          @click="store.clearBundleSelection()"
-        >
-          Clear
-        </UButton>
-      </div>
-    </footer>
-
-    <footer
-      v-else-if="store.showShortcutBar.value"
-      class="group flex h-8 shrink-0 items-center justify-between bg-[var(--tote-surface)] px-3.5 text-[11px] text-[var(--tote-text-muted)]"
-    >
-      <div class="flex min-w-0 items-center gap-3.5 overflow-x-auto">
-        <span class="inline-flex items-center gap-1 whitespace-nowrap">
-          <UKbd value="enter" size="sm" />
-          <span>Paste</span>
-          <template v-if="targetApp">
-            <span>to</span>
-            <span class="max-w-[110px] truncate font-medium text-[var(--tote-text)]">{{ targetApp }}</span>
-          </template>
-        </span>
-        <span class="inline-flex items-center gap-1 whitespace-nowrap">
-          <UKbd value="Ctrl" size="sm" /><UKbd value="enter" size="sm" /> Copy
-        </span>
-        <span class="inline-flex items-center gap-1 whitespace-nowrap">
-          <UKbd value="1-9" size="sm" /> Quick
-        </span>
-        <span class="hidden items-center gap-1 whitespace-nowrap sm:inline-flex">
-          <UKbd value="Ctrl" size="sm" /><UKbd value="B" size="sm" /> Bundle
-        </span>
-        <span class="hidden items-center gap-1 whitespace-nowrap sm:inline-flex">
-          <UKbd value="Ctrl" size="sm" /><UKbd value="E" size="sm" /> {{ store.selectedClip.value?.kind === 'image' ? 'Annotate' : 'Edit' }}
-        </span>
-      </div>
-      <div class="flex shrink-0 items-center gap-2">
-        <span
-          v-if="store.health.value?.displayServer === 'browser'"
-          class="tote-meta-mono whitespace-nowrap font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]"
-        >
-          Preview mode
-        </span>
-        <UTooltip text="Hide shortcut bar">
-          <button
-            type="button"
-            class="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-[var(--tote-text-muted)] opacity-0 transition-[opacity,color,background-color] duration-100 hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)] group-hover:opacity-100 focus-visible:opacity-100"
-            aria-label="Hide shortcut bar"
-            @click="void store.setShowShortcutBar(false)"
+    <Transition name="tote-footer-swap" mode="out-in">
+      <footer
+        v-if="store.bundleClipIds.value.length > 0"
+        key="bundle-footer"
+        class="flex h-9 shrink-0 items-center justify-between gap-2 bg-[var(--tote-surface)] px-3.5 text-xs"
+      >
+        <div class="flex min-w-0 items-center gap-2 text-[var(--tote-text)]">
+          <UIcon name="i-coolicons-layers-round" class="size-3.5 shrink-0 text-[var(--tote-accent-text)]" />
+          <span
+            :key="store.bundleClipIds.value.length"
+            class="tote-meta-mono tote-badge-pop font-mono text-[11px] tabular-nums"
           >
-            <UIcon name="i-coolicons-close-round" class="size-3.5" />
-          </button>
-        </UTooltip>
-      </div>
-    </footer>
+            {{ store.bundleClipIds.value.length }} {{ store.bundleClipIds.value.length === 1 ? 'clip' : 'clips' }} in bundle
+          </span>
+          <span v-if="store.bundleClipIds.value.length < 2" class="text-[11px] text-[var(--tote-text-muted)]">
+            Pick at least 2 clips
+          </span>
+        </div>
+        <div v-if="!isFirstRunEmpty" class="flex shrink-0 items-center gap-1.5">
+          <UButton
+            size="xs"
+            color="primary"
+            variant="solid"
+            :loading="store.compilingBundle.value"
+            :disabled="store.bundleClipIds.value.length < 2 || store.compilingBundle.value"
+            @click="void store.compileAndSaveBundle()"
+          >
+            Create bundle
+          </UButton>
+          <UButton
+            size="xs"
+            color="neutral"
+            variant="ghost"
+            @click="store.clearBundleSelection()"
+          >
+            Clear
+          </UButton>
+        </div>
+      </footer>
 
-    <ClipContextMenu
-      :clip="contextMenu?.clip ?? null"
-      :x="contextMenu?.x ?? 0"
-      :y="contextMenu?.y ?? 0"
-      :preview-open="store.previewOpen.value"
-      :in-bundle="contextMenu ? bundlePosition(contextMenu.clip.id) > 0 : false"
-      @close="closeRowContextMenu"
-      @paste="c => void store.pasteClip(c)"
-      @paste-plain="c => void store.pasteClip(c, { plainText: true, shiftPaste: true })"
-      @copy-only="c => void store.pasteClip(c, { copyOnly: true })"
-      @toggle-preview="c => { store.selectedClipId.value = c.id; store.previewOpen.value = !store.previewOpen.value }"
-      @transform="c => { store.selectedClipId.value = c.id; store.paletteOpen.value = true }"
-      @redact-and-copy="c => void store.applyTransform(c, 'redact-secrets', 'copy')"
-      @toggle-pin="c => void store.togglePin(c)"
-      @toggle-bundle="c => store.toggleBundleClip(c)"
-      @toggle-mcp="c => void store.toggleMcpShared(c)"
-      @pick-collection="c => store.openCollectionPicker(c)"
-      @delete="c => void store.deleteClip(c)"
-    />
+      <footer
+        v-else-if="store.showShortcutBar.value"
+        key="shortcut-footer"
+        class="group flex h-9 shrink-0 items-center justify-between bg-[var(--tote-surface)] px-3.5 text-[11px] text-[var(--tote-text-muted)]"
+      >
+        <div class="flex min-w-0 items-center gap-3.5 overflow-x-auto">
+          <span class="inline-flex items-center gap-1 whitespace-nowrap">
+            <UKbd value="enter" size="sm" />
+            <span>Paste</span>
+            <template v-if="targetApp">
+              <span>to</span>
+              <span class="max-w-[110px] truncate font-medium text-[var(--tote-text)]">{{ targetApp }}</span>
+            </template>
+          </span>
+          <span class="inline-flex items-center gap-1 whitespace-nowrap">
+            <UKbd value="Ctrl" size="sm" /><UKbd value="enter" size="sm" /> Copy
+          </span>
+          <span class="inline-flex items-center gap-1 whitespace-nowrap">
+            <UKbd value="1-9" size="sm" /> Quick
+          </span>
+          <span class="hidden items-center gap-1 whitespace-nowrap sm:inline-flex">
+            <UKbd value="Ctrl" size="sm" /><UKbd value="B" size="sm" /> Bundle
+          </span>
+          <span class="hidden items-center gap-1 whitespace-nowrap sm:inline-flex">
+            <UKbd value="Ctrl" size="sm" /><UKbd value="E" size="sm" /> {{ store.selectedClip.value?.kind === 'image' ? 'Annotate' : 'Edit' }}
+          </span>
+        </div>
+        <div class="flex shrink-0 items-center gap-2">
+          <span
+            v-if="store.health.value?.displayServer === 'browser'"
+            class="tote-meta-mono whitespace-nowrap font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]"
+          >
+            Preview mode
+          </span>
+          <UTooltip text="Hide shortcut bar">
+            <button
+              type="button"
+              class="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-[var(--tote-text-muted)] opacity-0 transition-[opacity,color,background-color] duration-100 hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)] group-hover:opacity-100 focus-visible:opacity-100"
+              aria-label="Hide shortcut bar"
+              @click="void store.setShowShortcutBar(false)"
+            >
+              <UIcon name="i-coolicons-close-round" class="size-3.5" />
+            </button>
+          </UTooltip>
+        </div>
+      </footer>
+    </Transition>
 
     <ImageAnnotationModal
       v-if="annotateClip"

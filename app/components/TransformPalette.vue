@@ -55,7 +55,7 @@ async function launchAiPreview(
 ) {
   if (!store.aiConfigured.value) {
     open.value = false
-    store.settingsOpen.value = true
+    store.openSettings('ai')
     toast.add({ title: 'Set up an AI provider in Settings to run AI transforms' })
     return
   }
@@ -109,7 +109,7 @@ function runCustomPromptFromBar() {
   customPromptText.value = ''
   void launchAiPreview(
     'custom-prompt',
-    instruction.length > 42 ? `${instruction.slice(0, 39)}...` : instruction,
+    'Custom AI prompt',
     'i-coolicons-sparkles-round',
     clip,
     instruction,
@@ -122,7 +122,7 @@ async function handlePreviewReplace() {
   if (!clip || !output) return
   previewOpen.value = false
   await store.replaceClipWithUndo(clip, output, {
-    label: `${previewTitle.value} applied and copied`,
+    label: 'Clip replaced and copied',
     icon: previewActionIcon.value,
     copy: true,
   })
@@ -191,7 +191,8 @@ const groups = computed<CommandPaletteGroup[]>(() => {
   const aiItems = orderedAi.map(action => ({
     id: `ai-${action.id}`,
     label: action.label,
-    suffix: aiConfigured ? action.description : `${action.description} (Settings)`,
+    suffix: action.description,
+    needsSetup: !aiConfigured,
     icon: action.icon,
     disabled: aiConfigured && store.aiRunning.value,
     onSelect: () => {
@@ -205,7 +206,8 @@ const groups = computed<CommandPaletteGroup[]>(() => {
     aiItems.push({
       id: `ai-custom-${preset.id}`,
       label: preset.label,
-      suffix: aiConfigured ? preset.prompt : `${preset.prompt} (Settings)`,
+      suffix: preset.prompt,
+      needsSetup: !aiConfigured,
       icon: 'i-coolicons-sparkles-round',
       disabled: aiConfigured && store.aiRunning.value,
       onSelect: () => {
@@ -219,6 +221,7 @@ const groups = computed<CommandPaletteGroup[]>(() => {
   base.push({
     id: 'ai-byok',
     label: 'AI',
+    slot: 'ai',
     items: aiItems,
   })
 
@@ -245,7 +248,16 @@ const canRunTextAi = computed(() => {
             itemLabelSuffix: 'min-w-0 truncate',
           }"
           class="h-72"
-        />
+        >
+          <template #ai-trailing="{ item }">
+            <span
+              v-if="item.needsSetup"
+              class="shrink-0 rounded-xs bg-[var(--tote-surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--tote-text-dimmed)]"
+            >
+              Setup needed
+            </span>
+          </template>
+        </UCommandPalette>
 
         <form
           v-if="canRunTextAi"
@@ -258,7 +270,7 @@ const canRunTextAi = computed(() => {
             v-model="customPromptText"
             size="xs"
             icon="i-coolicons-sparkles-round"
-            placeholder="Ask AI about this clip (for example, convert to Zod schema)"
+            placeholder="Ask AI to rewrite, explain, or transform this clip..."
             autocomplete="off"
             class="min-w-0 flex-1"
           />

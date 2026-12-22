@@ -37,7 +37,7 @@ export async function checkForUpdates(
     signal: AbortSignal.timeout(10_000),
   })
   if (!response.ok) {
-    throw new Error(`Could not reach GitHub Releases (HTTP ${response.status}). Try again later.`)
+    throw new Error(`Could not reach GitHub Releases (HTTP ${response.status}).`)
   }
   const data = (await response.json()) as {
     tag_name?: string
@@ -46,7 +46,7 @@ export async function checkForUpdates(
   }
   const latestVersion = (data.tag_name ?? '').trim().replace(/^v/i, '')
   if (!latestVersion) {
-    throw new Error('Release feed returned an empty version tag. Check GitHub Releases directly.')
+    throw new Error('Release feed returned an empty version tag.')
   }
   return {
     currentVersion: currentVersion.trim().replace(/^v/i, ''),

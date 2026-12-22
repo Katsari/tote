@@ -417,7 +417,7 @@ export function useToteClips({
       await Promise.all([refreshCollections(), refreshCollectionOrder(), refreshClips()])
       toast.add({
         title: 'Collection removed',
-        description: count > 0 ? `Cleared from ${count} ${count === 1 ? 'clip' : 'clips'}. Clips were kept.` : 'Clips were kept.',
+        description: count > 0 ? `Cleared from ${count} ${count === 1 ? 'clip' : 'clips'}. Clips were kept.` : undefined,
       })
       return true
     }
@@ -619,7 +619,10 @@ export function useToteClips({
       const updated = await bridge.setCollection(clip.id, collection)
       replaceLocalClip(updated)
       await refreshCollections()
-      toast.add({ title: updated.collection ? `Moved to ${updated.collection}` : 'Removed from collection' })
+      const colLabel = updated.collection
+        ? (updated.collection.length > 32 ? `${updated.collection.slice(0, 29)}...` : updated.collection)
+        : null
+      toast.add({ title: colLabel ? `Clip moved to ${colLabel}` : 'Clip removed from collection' })
     }
     catch (err) {
       toast.add({

@@ -24,7 +24,6 @@ const emit = defineEmits<{
   select: [clip: Clip]
   openPreview: [clip: Clip]
   toggleBundle: [clip: Clip]
-  contextmenu: [clip: Clip, event: MouseEvent]
 }>()
 
 const containerWidth = ref(520)
@@ -139,6 +138,7 @@ watch(() => props.selectedIndex, (idx) => {
         v-for="{ clip, idx } in row.items"
         :id="`tote-clip-${clip.id}`"
         :key="clip.id"
+        :data-clip-id="clip.id"
         role="option"
         :aria-selected="props.selectedIndex === idx"
         draggable="true"
@@ -151,7 +151,6 @@ watch(() => props.selectedIndex, (idx) => {
         ]"
         @click="emit('select', clip)"
         @dblclick="emit('openPreview', clip)"
-        @contextmenu.prevent.stop="emit('contextmenu', clip, $event)"
         @dragstart="handleClipDragStart(clip, $event)"
       >
         <div class="relative aspect-[16/10] w-full overflow-hidden bg-[var(--tote-surface-subtle)] after:pointer-events-none after:absolute after:inset-0 after:shadow-[inset_0_0_0_1px_rgba(0,0,0,0.08)] dark:after:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.10)]">
@@ -179,7 +178,7 @@ watch(() => props.selectedIndex, (idx) => {
             class="tote-meta-mono absolute left-1.5 top-1.5 z-10 flex h-5 w-5 cursor-pointer items-center justify-center rounded-sm border font-mono text-[11px] tabular-nums shadow-sm backdrop-blur-xs"
             :class="
               props.bundlePosition(clip.id) > 0
-                ? 'border-[var(--tote-accent)] bg-[var(--tote-accent)] text-[var(--tote-surface)]'
+                ? 'tote-badge-pop border-[var(--tote-accent)] bg-[var(--tote-accent)] text-[var(--tote-surface)]'
                 : 'border-[var(--tote-border-strong)] bg-[var(--tote-surface)]/90 text-transparent hover:border-[var(--tote-text-muted)]'
             "
             :aria-label="props.bundlePosition(clip.id) > 0 ? 'Remove clip from bundle' : 'Add clip to bundle'"

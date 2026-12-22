@@ -346,7 +346,7 @@ async function cleanupActiveTab() {
   const cleaned = await store.runAiAction('cleanup-text', { text })
   if (!cleaned) return
   replaceEditorContent(cleaned)
-  toast.add({ title: 'Cleaned up tab text' })
+  toast.add({ title: 'Tab text cleaned up' })
 }
 </script>
 
@@ -358,72 +358,74 @@ async function cleanupActiveTab() {
         aria-label="Scratchpad tabs"
         class="flex min-w-0 items-center gap-1.5 overflow-x-auto"
       >
-        <div
-          v-for="pad in store.scratchpads.value"
-          :key="pad.id"
-          class="group flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-[13px] transition-colors duration-100"
-          :class="
-            activePadId === pad.id
-              ? 'bg-[var(--tote-surface)] text-[var(--tote-text)]'
-              : 'bg-transparent text-[var(--tote-text-muted)] hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)]'
-          "
-        >
-          <UInput
-            v-if="renamingPadId === pad.id"
-            ref="renameInputRef"
-            v-model="renameDraft"
-            size="xs"
-            variant="subtle"
-            :maxlength="60"
-            autocomplete="off"
-            spellcheck="false"
-            aria-label="Rename tab"
-            class="w-28"
-            @pointerdown.stop
-            @click.stop
-            @keydown.stop
-            @keydown.enter.prevent="void commitRename()"
-            @keydown.esc.prevent="cancelRename()"
-            @blur="void commitRename()"
-          />
-          <template v-else>
-            <button
-              type="button"
-              role="tab"
-              :aria-selected="activePadId === pad.id"
-              class="max-w-[140px] cursor-pointer truncate font-medium focus-visible:outline-none"
-              :title="pad.title"
-              @click="activePadId = pad.id"
-              @dblclick.stop="startRename(pad.id)"
-            >
-              {{ pad.title }}
-            </button>
-
-            <button
-              v-if="activePadId === pad.id"
-              type="button"
-              class="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-[var(--tote-text-muted)] opacity-0 transition-[opacity,color,background-color] duration-100 hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)] group-hover:opacity-100 focus-visible:opacity-100"
-              title="Rename tab (double-click)"
+        <TransitionGroup name="tote-tab-item" tag="div" class="flex min-w-0 items-center gap-1.5">
+          <div
+            v-for="pad in store.scratchpads.value"
+            :key="pad.id"
+            class="group flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-[13px] transition-colors duration-100"
+            :class="
+              activePadId === pad.id
+                ? 'bg-[var(--tote-surface)] text-[var(--tote-text)]'
+                : 'bg-transparent text-[var(--tote-text-muted)] hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)]'
+            "
+          >
+            <UInput
+              v-if="renamingPadId === pad.id"
+              ref="renameInputRef"
+              v-model="renameDraft"
+              size="xs"
+              variant="subtle"
+              :maxlength="60"
+              autocomplete="off"
+              spellcheck="false"
               aria-label="Rename tab"
-              @click.stop="startRename(pad.id)"
-            >
-              <UIcon name="i-coolicons-pencil-round" class="size-3" />
-            </button>
+              class="w-28"
+              @pointerdown.stop
+              @click.stop
+              @keydown.stop
+              @keydown.enter.prevent="void commitRename()"
+              @keydown.esc.prevent="cancelRename()"
+              @blur="void commitRename()"
+            />
+            <template v-else>
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="activePadId === pad.id"
+                class="max-w-[140px] cursor-pointer truncate font-medium focus-visible:outline-none"
+                :title="pad.title"
+                @click="activePadId = pad.id"
+                @dblclick.stop="startRename(pad.id)"
+              >
+                {{ pad.title }}
+              </button>
 
-            <button
-              v-if="store.scratchpads.value.length > 1"
-              type="button"
-              class="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-[var(--tote-text-muted)] transition-[opacity,color,background-color] duration-100 hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)]"
-              :class="activePadId === pad.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'"
-              :disabled="deletingTab"
-              title="Close tab"
-              aria-label="Close tab"
-              @click.stop="void removeTab(pad.id)"
-            >
-              <UIcon name="i-coolicons-close-round" class="size-3" />
-            </button>
-          </template>
-        </div>
+              <button
+                v-if="activePadId === pad.id"
+                type="button"
+                class="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-[var(--tote-text-muted)] opacity-0 transition-[opacity,color,background-color] duration-100 hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)] group-hover:opacity-100 focus-visible:opacity-100"
+                title="Rename tab (double-click)"
+                aria-label="Rename tab"
+                @click.stop="startRename(pad.id)"
+              >
+                <UIcon name="i-coolicons-pencil-round" class="size-3" />
+              </button>
+
+              <button
+                v-if="store.scratchpads.value.length > 1"
+                type="button"
+                class="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-[var(--tote-text-muted)] transition-[opacity,color,background-color] duration-100 hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)]"
+                :class="activePadId === pad.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'"
+                :disabled="deletingTab"
+                title="Close tab"
+                aria-label="Close tab"
+                @click.stop="void removeTab(pad.id)"
+              >
+                <UIcon name="i-coolicons-close-round" class="size-3" />
+              </button>
+            </template>
+          </div>
+        </TransitionGroup>
 
         <UTooltip v-if="store.scratchpads.value.length < MAX_TABS" text="New tab">
           <UButton
@@ -440,9 +442,15 @@ async function cleanupActiveTab() {
       </div>
 
       <div class="flex shrink-0 items-center gap-1">
-        <span class="tote-meta-mono pr-1 text-[11px] text-[var(--tote-text-muted)]">
-          {{ saveState === 'saving' ? 'Saving...' : saveState === 'saved' ? 'Saved' : '' }}
-        </span>
+        <Transition name="tote-status-fade" mode="out-in">
+          <span
+            v-if="saveState !== 'idle'"
+            :key="saveState"
+            class="tote-meta-mono pr-1 text-[11px] text-[var(--tote-text-muted)]"
+          >
+            {{ saveState === 'saving' ? 'Saving...' : 'Saved' }}
+          </span>
+        </Transition>
 
         <UButton
           v-if="activePad && canPreviewMarkdown"

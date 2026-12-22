@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+const pkgVersion = (JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as { version: string }).version
+
 function collectBundledIcons(dir: string): string[] {
   const icons = new Set<string>()
   const walk = (current: string) => {
@@ -31,6 +33,12 @@ export default defineNuxtConfig({
   compatibilityDate: '2026-12-01',
   ssr: false,
   devtools: { enabled: false },
+
+  runtimeConfig: {
+    public: {
+      appVersion: pkgVersion,
+    },
+  },
 
   nitro: {
     preset: 'static',

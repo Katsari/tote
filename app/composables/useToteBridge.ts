@@ -18,6 +18,7 @@ import type {
 } from '~/types/tote'
 import { DEFAULT_APP_SETTINGS } from '~/utils/aiConfig'
 import {
+  DEFAULT_COLLECTIONS,
   isDescendantOrSameCollection,
   matchesCollectionFilter,
   normalizeCollectionOrder,
@@ -44,6 +45,7 @@ let mockMcpAuditLog: McpAuditEntry[] | null = null
 let mockCollectionRules: CollectionRule[] | null = null
 let mockAppSettings: AppSettings | null = null
 let mockActiveBundle: string | null = null
+let mockCollections: Set<string> | null = null
 let mockCollectionOrder: string[] = []
 let mockDocked = false
 
@@ -53,6 +55,16 @@ function resolveMockClipCount(): number | undefined {
   if (!raw) return undefined
   const parsed = Number.parseInt(raw, 10)
   return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 10_000) : undefined
+}
+
+function ensureMockCollections(clips: Clip[]): Set<string> {
+  if (!mockCollections) {
+    mockCollections = new Set<string>(DEFAULT_COLLECTIONS)
+    for (const clip of clips) {
+      if (clip.collection) mockCollections.add(clip.collection)
+    }
+  }
+  return mockCollections
 }
 
 function ensureMocks() {
@@ -171,7 +183,7 @@ export function useToteBridge() {
     const { clips } = ensureMocks()
     return {
       app: 'tote',
-      version: '0.5.3',
+      version: useRuntimeConfig().public.appVersion,
       displayServer: 'browser',
       docked: mockDocked,
       globalShortcut: DEFAULT_APP_SETTINGS.globalShortcut,
@@ -295,7 +307,9 @@ export function useToteBridge() {
     const { clips } = ensureMocks()
     const clip = clips.find(c => c.id === id)
     if (!clip) throw new Error('Clip not found')
-    clip.collection = normalizeCollectionPath(collection)
+    const clean = normalizeCollectionPath(collection)
+    clip.collection = clean
+    if (clean) ensureMockCollections(clips).add(clean)
     clip.updatedAt = Date.now()
     mockSearchHaystack.set(clip.id, buildSearchHaystack(clip))
     return { ...clip }
@@ -327,7 +341,7 @@ export function useToteBridge() {
   async function listCollections(): Promise<string[]> {
     if (isTauri()) return tauriInvoke<string[]>('list_collections')
     const { clips } = ensureMocks()
-    return Array.from(new Set(clips.map(c => c.collection).filter((v): v is string => Boolean(v)))).sort()
+    return Array.from(ensureMockCollections(clips)).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
   }
 
   async function getCollectionOrder(): Promise<string[]> {
@@ -351,6 +365,7 @@ export function useToteBridge() {
       throw new Error('Cannot move a collection inside its own sub-collection')
     }
     const { clips } = ensureMocks()
+    const collections = ensureMockCollections(clips)
     let updated = 0
     for (const clip of clips) {
       if (clip.collection && isDescendantOrSameCollection(cleanFrom, clip.collection)) {
@@ -359,6 +374,17 @@ export function useToteBridge() {
         updated += 1
       }
     }
+    const nextCols = new Set<string>()
+    for (const col of collections) {
+      if (isDescendantOrSameCollection(cleanFrom, col)) {
+        nextCols.add(rewriteCollectionPrefix(col, cleanFrom, cleanTo))
+      }
+      else {
+        nextCols.add(col)
+      }
+    }
+    nextCols.add(cleanTo)
+    mockCollections = nextCols
     mockCollectionOrder = normalizeCollectionOrder(
       mockCollectionOrder.map(p => rewriteCollectionPrefix(p, cleanFrom, cleanTo)),
     )
@@ -370,12 +396,18 @@ export function useToteBridge() {
     const clean = normalizeCollectionPath(path)
     if (!clean) return 0
     const { clips } = ensureMocks()
+    const collections = ensureMockCollections(clips)
     let updated = 0
     for (const clip of clips) {
       if (clip.collection && isDescendantOrSameCollection(clean, clip.collection)) {
         clip.collection = null
         mockSearchHaystack.set(clip.id, buildSearchHaystack(clip))
         updated += 1
+      }
+    }
+    for (const col of Array.from(collections)) {
+      if (isDescendantOrSameCollection(clean, col)) {
+        collections.delete(col)
       }
     }
     mockCollectionOrder = mockCollectionOrder.filter(p => !isDescendantOrSameCollection(clean, p))

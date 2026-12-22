@@ -1,4 +1,5 @@
 export type ClipKind = 'text' | 'code' | 'image' | 'link' | 'color' | 'file'
+export type SettingsSection = 'general' | 'clipboard' | 'rules' | 'ai' | 'backup' | 'about'
 
 export interface Clip {
   id: string

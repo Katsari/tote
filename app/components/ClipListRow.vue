@@ -23,7 +23,6 @@ const emit = defineEmits<{
   openPreview: [clip: Clip]
   toggleBundle: [clip: Clip]
   quickCopy: [clip: Clip]
-  contextmenu: [clip: Clip, event: MouseEvent]
 }>()
 
 const imageSrc = computed(() =>
@@ -39,6 +38,7 @@ watch(imageSrc, () => {
 <template>
   <div
     :id="`tote-clip-${props.clip.id}`"
+    :data-clip-id="props.clip.id"
     role="option"
     :aria-selected="props.selected"
     draggable="true"
@@ -52,7 +52,6 @@ watch(imageSrc, () => {
     :style="{ transform: `translateY(${props.start}px)` }"
     @click="emit('select', props.clip)"
     @dblclick="emit('openPreview', props.clip)"
-    @contextmenu.prevent.stop="emit('contextmenu', props.clip, $event)"
     @dragstart="handleClipDragStart(props.clip, $event)"
   >
     <button
@@ -61,7 +60,7 @@ watch(imageSrc, () => {
       class="tote-meta-mono flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-xs border font-mono text-[11px] tabular-nums transition-colors duration-100"
       :class="
         props.bundlePos > 0
-          ? 'border-[var(--tote-accent)] bg-[var(--tote-accent)] text-[var(--tote-bg)]'
+          ? 'tote-badge-pop border-[var(--tote-accent)] bg-[var(--tote-accent)] text-[var(--tote-bg)]'
           : 'border-[var(--tote-border-strong)] text-transparent hover:border-[var(--tote-text-muted)]'
       "
       :aria-label="props.bundlePos > 0 ? 'Remove clip from bundle' : 'Add clip to bundle'"

@@ -261,18 +261,128 @@ p {
   transform: translateX(8px);
 }
 
-/* Top-level view transition */
+/* Top-level overlapping view crossfade (zero blank frame, WebKitGTK-safe without scroll-layer transforms) */
 .tote-view-enter-active {
   transition: opacity var(--tote-duration-fast) var(--tote-ease);
 }
 
 .tote-view-leave-active {
-  transition: opacity var(--tote-duration-exit) var(--tote-ease);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition: opacity 90ms var(--tote-ease);
 }
 
 .tote-view-enter-from,
 .tote-view-leave-to {
   opacity: 0;
+}
+
+/* Bundle footer and shortcut bar swap */
+.tote-footer-swap-enter-active {
+  transition:
+    opacity var(--tote-duration-fast) var(--tote-ease),
+    transform var(--tote-duration-fast) var(--tote-ease);
+}
+
+.tote-footer-swap-leave-active {
+  transition:
+    opacity var(--tote-duration-exit) var(--tote-ease),
+    transform var(--tote-duration-exit) var(--tote-ease);
+}
+
+.tote-footer-swap-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.tote-footer-swap-leave-to {
+  opacity: 0;
+  transform: translateY(3px);
+}
+
+/* Scratchpad tab add/remove/reorder glide */
+.tote-tab-item-move {
+  transition: transform var(--tote-duration-base) var(--tote-ease);
+}
+
+.tote-tab-item-enter-active {
+  transition:
+    opacity var(--tote-duration-fast) var(--tote-ease),
+    transform var(--tote-duration-fast) var(--tote-ease);
+}
+
+.tote-tab-item-leave-active {
+  transition:
+    opacity var(--tote-duration-exit) var(--tote-ease),
+    transform var(--tote-duration-exit) var(--tote-ease);
+}
+
+.tote-tab-item-enter-from,
+.tote-tab-item-leave-to {
+  opacity: 0;
+  transform: scale(0.95);
+}
+
+/* Scratchpad save status crossfade */
+.tote-status-fade-enter-active {
+  transition:
+    opacity var(--tote-duration-fast) var(--tote-ease),
+    transform var(--tote-duration-fast) var(--tote-ease);
+}
+
+.tote-status-fade-leave-active {
+  transition:
+    opacity var(--tote-duration-exit) var(--tote-ease),
+    transform var(--tote-duration-exit) var(--tote-ease);
+}
+
+.tote-status-fade-enter-from {
+  opacity: 0;
+  transform: translateY(2px);
+}
+
+.tote-status-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-2px);
+}
+
+/* Collection reorder sibling glide */
+.tote-reorder-move {
+  transition: transform var(--tote-duration-base) var(--tote-ease);
+}
+
+/* MCP expandable clip panels */
+.tote-expand-enter-active {
+  transition:
+    opacity var(--tote-duration-base) var(--tote-ease),
+    transform var(--tote-duration-base) var(--tote-ease);
+}
+
+.tote-expand-leave-active {
+  transition:
+    opacity var(--tote-duration-exit) var(--tote-ease),
+    transform var(--tote-duration-exit) var(--tote-ease);
+}
+
+.tote-expand-enter-from,
+.tote-expand-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+/* Bundle badge count and checkbox pop */
+@keyframes tote-badge-pop {
+  0% {
+    transform: scale(0.84);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.tote-badge-pop {
+  animation: tote-badge-pop 140ms var(--tote-ease);
 }
 
 /* Copy checkmark swap */
@@ -440,7 +550,8 @@ p {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tote-reveal {
+  .tote-reveal,
+  .tote-badge-pop {
     animation: none;
   }
 
@@ -448,6 +559,14 @@ p {
   .tote-preview-leave-active,
   .tote-view-enter-active,
   .tote-view-leave-active,
+  .tote-footer-swap-enter-active,
+  .tote-footer-swap-leave-active,
+  .tote-tab-item-enter-active,
+  .tote-tab-item-leave-active,
+  .tote-status-fade-enter-active,
+  .tote-status-fade-leave-active,
+  .tote-expand-enter-active,
+  .tote-expand-leave-active,
   .tote-icon-swap-enter-active,
   .tote-icon-swap-leave-active,
   .tote-receipt-enter-active,
@@ -456,8 +575,21 @@ p {
     transition-duration: 100ms;
   }
 
+  .tote-tab-item-move,
+  .tote-reorder-move {
+    transition: none;
+  }
+
   .tote-preview-enter-from,
   .tote-preview-leave-to,
+  .tote-footer-swap-enter-from,
+  .tote-footer-swap-leave-to,
+  .tote-tab-item-enter-from,
+  .tote-tab-item-leave-to,
+  .tote-status-fade-enter-from,
+  .tote-status-fade-leave-to,
+  .tote-expand-enter-from,
+  .tote-expand-leave-to,
   .tote-icon-swap-enter-from,
   .tote-icon-swap-leave-to,
   .tote-receipt-enter-from,

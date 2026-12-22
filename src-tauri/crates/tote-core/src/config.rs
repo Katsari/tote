@@ -11,6 +11,7 @@ pub const DEFAULT_AI_EFFORT_QUICK: &str = "low";
 pub const DEFAULT_AI_EFFORT_COMPLEX: &str = "medium";
 pub const DEFAULT_AI_TRANSLATE_TARGET: &str = "Spanish";
 pub const MCP_AGENT_SOURCE_APP: &str = "MCP Agent";
+pub const DEFAULT_COLLECTIONS: &[&str] = &["Work", "Notes", "Commands", "Prompts", "Read later"];
 
 pub const DEFAULT_IGNORED_APPS: &[&str] = &[
     "1password",
@@ -50,6 +51,7 @@ pub mod setting_keys {
     pub const MCP_ALLOW_READ_LATEST: &str = "mcp_allow_read_latest";
     pub const ACTIVE_BUNDLE: &str = "active_bundle";
     pub const COLLECTION_ORDER: &str = "collection_order";
+    pub const COLLECTIONS_SEEDED: &str = "collections_seeded";
     pub const AI_PROVIDER: &str = "ai_provider";
     pub const AI_API_KEY: &str = "ai_api_key";
     pub const AI_BASE_URL: &str = "ai_base_url";

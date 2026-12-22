@@ -401,7 +401,7 @@ async function runTextCleanup() {
   const result = await store.runAiAction('cleanup-text', { text: targetClip.content })
   if (result) {
     await store.replaceClipWithUndo(targetClip, result, {
-      label: 'Cleaned up and copied',
+      label: 'Clip cleaned up and copied',
       icon: 'i-coolicons-sparkles-round',
       copy: true,
     })
