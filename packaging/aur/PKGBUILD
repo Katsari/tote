@@ -2,7 +2,7 @@
 # Update _repo if the upstream GitHub repository URL changes.
 _repo="Katsari/tote"
 pkgname=tote-bin
-pkgver=0.5.0
+pkgver=0.5.3
 pkgrel=1
 pkgdesc="Fast, local-first clipboard shelf, scratchpad, and local MCP bridge"
 arch=('x86_64')
@@ -18,8 +18,7 @@ provides=('tote')
 conflicts=('tote')
 install="${pkgname}.install"
 source=("${url}/releases/download/v${pkgver}/tote-${pkgver}-linux-x86_64.tar.gz")
-# Run `updpkgsums` on Arch/Omarchy after publishing the GitHub release tarball.
-sha256sums=('SKIP')
+sha256sums=('71d891dc48ce2988aeea24e0cffc8a55b6442a51d1d93413b2d86f41731600e8')
 
 package() {
   install -Dm755 "${srcdir}/tote" "${pkgdir}/usr/bin/tote"

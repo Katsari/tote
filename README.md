@@ -1,77 +1,84 @@
 <p align="center">
-  <img src="docs/assets/tote-readme-hero.png" alt="Tote: Carry everything you copy. Local-first clipboard, screenshot annotator, and MCP bridge in Carbon Graphite dark mode" width="100%" />
+  <img src="docs/assets/tote-readme-hero.png" alt="Tote: local-first clipboard manager, screenshot annotator, and MCP bridge in Carbon Graphite dark mode" width="100%" />
 </p>
 
-<p align="center">
-  <strong>A fast, local-first clipboard manager, screenshot annotator, and scratchpad for Linux and Windows.</strong><br />
-  Everything stays on your device. No account, no cloud sync, no subscription.
-</p>
+# Tote
 
-<p align="center">
-  <a href="#install">Install</a> &nbsp;|&nbsp;
-  <a href="#watch-it-in-action">Launch film</a> &nbsp;|&nbsp;
-  <a href="#keyboard-shortcuts">Shortcuts</a> &nbsp;|&nbsp;
-  <a href="#connect-a-coding-agent-mcp">MCP for agents</a> &nbsp;|&nbsp;
-  <a href="https://github.com/Katsari/tote/releases">Releases</a>
-</p>
+> Local-first clipboard manager, screenshot annotator, and scratchpad for Linux and Windows.
+
+Everything stays on your device. No account, no cloud sync, and no subscription.
 
 ## Watch it in action
 
 https://github.com/user-attachments/assets/74152790-2987-4118-a267-f7d57feb7813
 
-## What Tote does
+## Features
 
-- **Search and paste fast:** Opens under your cursor. Search text, code, files, links, colors, and text inside screenshots. Press `Enter` to paste, `Ctrl+Enter` to copy, `1` to `9` for quick paste, or drag and drop clips straight into other apps.
-- **Copy files, not just text and images:** Copy any file or folder in your file manager and paste it back later, or press `Shift+Enter` to paste its path.
-- **Annotate screenshots:** Switch to **Images** for a thumbnail gallery. Press `E` (or click **Annotate**) to draw arrows, boxes, lines, freehand notes, highlights, step numbers, text labels, pixelate redactions, or crop.
-- **Read text inside images offline:** Run local OCR on any screenshot to copy text or make it searchable, with no cloud uploads.
-- **Organize with nested collections:** Group clips with slash paths (`Work/Deploy`), reorder collections inline, or use **Manage** to rename, merge, or delete tags without deleting clips.
-- **Previews and instant transforms:** Edit code across 12+ languages, tweak copied colors with contrast checks, preview links safely, and run 18 offline transforms in place with multi-step Undo (unwrap lines, redact secrets, format JSON, HTML to Markdown, and more).
-- **Scratchpad and Context Bundles:** Keep up to 5 multi-language scratchpad tabs, or mark clips with `Ctrl+B` to build one redacted Markdown bundle.
-- **Private by default:** Ignores password managers and system keyrings automatically (1Password, Bitwarden, KeePassXC, GNOME Secrets, Keychain Access, Proton Pass, and more), expires 2FA codes after 2 minutes, and cleans up deleted screenshot files from disk.
-- **Optional MCP and AI:** Connect coding agents over local stdio (`tote-mcp`) with per-client approval and an audit log, or add your own API key (OpenAI, Anthropic, Gemini, OpenRouter, or local Ollama) in Settings.
+- **Search and paste under your cursor:** Search text, code, files, links, colors, and text inside screenshots. Press `Enter` to paste, `Ctrl+Enter` to copy, `1` to `9` for quick paste, or drag clips into other apps.
+- **Files and folders:** Copy files or folders in your file manager and paste them back later, or press `Shift+Enter` to paste the path.
+- **Screenshot annotation and offline OCR:** Browse images in a gallery, press `E` to draw arrows, boxes, step numbers, labels, redactions, or crop, and run local OCR with no cloud uploads.
+- **Nested collections and transforms:** Group clips with slash paths (`Work/Deploy`), edit code in 12+ languages, check color contrast, and run 18 offline transforms in place with multi-step Undo.
+- **Scratchpad and Context Bundles:** Keep up to 5 multi-language scratchpad tabs, or mark clips with `Ctrl+B` to assemble one secret-redacted Markdown bundle.
+- **Private by default:** Ignores password managers and system keyrings automatically (1Password, Bitwarden, KeePassXC, GNOME Secrets, Proton Pass, and others), expires 2FA codes after 2 minutes, and deletes removed screenshot files from disk.
+- **Optional local MCP and BYOK AI:** Connect coding agents over local stdio (`tote-mcp`) with per-client approval and an audit log, or add your own API key (OpenAI, Anthropic, Gemini, OpenRouter, or local Ollama) in Settings.
 
 ## Install
 
-Download the latest release from [GitHub Releases](https://github.com/Katsari/tote/releases).
+Download the latest release (`v0.5.3`) from [GitHub Releases](https://github.com/Katsari/tote/releases).
 
 ### Ubuntu, Pop!_OS, and Debian
 
-Download `Tote_0.5.0_amd64.deb`, then run:
-
 ```bash
-sudo apt install ./Tote_0.5.0_amd64.deb
+sudo apt install ./Tote_0.5.3_amd64.deb
 ```
 
 ### Omarchy and Arch Linux (Hyprland)
 
-Extract `tote-0.5.0-linux-x86_64.tar.gz`, then run `install-omarchy.sh` inside the extracted folder. It installs Tote and `wtype`, configures your Hyprland Lua or `.conf` files (`Super+Alt+V`), and starts Tote in the tray:
+Extract `tote-0.5.3-linux-x86_64.tar.gz` and run `install-omarchy.sh` to install Tote and `wtype`, configure Hyprland (`Super+Alt+V`), and start Tote in the tray:
 
 ```bash
-mkdir -p tote-0.5.0-linux-x86_64
-tar -xzf tote-0.5.0-linux-x86_64.tar.gz -C tote-0.5.0-linux-x86_64
-cd tote-0.5.0-linux-x86_64
+mkdir -p tote-0.5.3-linux-x86_64
+tar -xzf tote-0.5.3-linux-x86_64.tar.gz -C tote-0.5.3-linux-x86_64
+cd tote-0.5.3-linux-x86_64
 ./install-omarchy.sh
 ```
 
-To uninstall later, run `./install-omarchy.sh --uninstall`.
+Run `./install-omarchy.sh --uninstall` to remove it.
 
 ### Fedora and RHEL
 
-Download `Tote-0.5.0-1.x86_64.rpm`, then run:
-
 ```bash
-sudo dnf install ./Tote-0.5.0-1.x86_64.rpm
+sudo dnf install ./Tote-0.5.3-1.x86_64.rpm
 ```
 
 ### Windows 10 and 11
 
-1. Download `Tote_0.5.0_x64-setup.exe` and run it.
-2. Since the open-source installer is not code-signed yet, click **More info** then **Run anyway** if Windows SmartScreen prompts you.
-3. Open **Tote** and press `Win+Alt+V` to show or hide it (or change the shortcut in Settings).
-4. For coding agents over MCP, extract `tote-mcp.exe` from `tote-0.5.0-windows-x86_64.zip` and point your MCP client to it.
+1. Download and run `Tote_0.5.3_x64-setup.exe`.
+2. Because the installer is not code-signed yet, select **More info** then **Run anyway** if Windows SmartScreen prompts you.
+3. Open **Tote** and press `Win+Alt+V` to show or hide it (change the shortcut anytime in Settings).
+4. For coding agents over MCP, extract `tote-mcp.exe` from `tote-0.5.3-windows-x86_64.zip` and point your MCP client to it.
 
-## Keyboard shortcuts
+## Connect a coding agent (MCP)
+
+Add `tote-mcp` to your agent's MCP config, then approve the client in Tote's **MCP** tab:
+
+```json
+{
+  "mcpServers": {
+    "tote": {
+      "command": "tote-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+Available tools: `tote_get_pinned`, `tote_search`, `tote_read_scratchpad`, `tote_bundle`, `tote_push`, `tote_push_image`, and `tote_read_latest` (off by default). Secrets are redacted before text is returned, and every call is logged locally.
+
+---
+
+<details>
+<summary><strong>Keyboard shortcuts</strong></summary>
 
 | Action | Shortcut |
 | --- | --- |
@@ -94,24 +101,10 @@ sudo dnf install ./Tote-0.5.0-1.x86_64.rpm
 | Help and shortcuts | `?` or `Ctrl+/` |
 | Clear search or hide window | `Esc` |
 
-## Connect a coding agent (MCP)
+</details>
 
-Add `tote-mcp` to your agent's MCP config, then approve the client in Tote's **MCP** tab:
-
-```json
-{
-  "mcpServers": {
-    "tote": {
-      "command": "tote-mcp",
-      "args": []
-    }
-  }
-}
-```
-
-Available tools: `tote_get_pinned`, `tote_search`, `tote_read_scratchpad`, `tote_bundle`, `tote_push`, `tote_push_image`, and `tote_read_latest` (off by default). Secrets are redacted before text is returned, and every call is recorded in the local audit log.
-
-## Build from source
+<details>
+<summary><strong>Build from source</strong></summary>
 
 Requires Node.js 26+, pnpm, and Rust 1.95+.
 
@@ -137,6 +130,8 @@ To install locally without a `.deb` (add `--autostart` to launch hidden on login
 ./scripts/install-local.sh [--autostart]
 ```
 
+</details>
+
 ## License
 
-MIT. See [LICENSE](LICENSE) for details.
+[MIT](./LICENSE)

@@ -1,9 +1,0 @@
-# Rendered videos and generated media
-*.mp4
-audio/*.wav
-captures/
-proof/
-assets/shots/
-logo-concepts/*.png
-__pycache__/
-*.pyc

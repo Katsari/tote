@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
-      <g transform="rotate(-11 48 44)">
-        <rect x="27" y="16" width="44" height="42" rx="9" fill="#eef1ef" opacity="0.45"/>
-      </g>
-      <path fill-rule="evenodd" clip-rule="evenodd" d="M34 34h32c6.627 0 12 5.373 12 12v24c0 6.627-5.373 12-12 12H34c-6.627 0-12-5.373-12-12V46c0-6.627 5.373-12 12-12Zm2 15a3.25 3.25 0 0 0 0 6.5h28a3.25 3.25 0 0 0 0-6.5H36Zm0 12a3.25 3.25 0 0 0 0 6.5h18a3.25 3.25 0 0 0 0-6.5H36Z" fill="#eef1ef"/>
-    </svg>

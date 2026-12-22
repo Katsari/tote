@@ -5,7 +5,7 @@ set -euo pipefail
 #
 # Usage:
 #   ./install-omarchy.sh              # Install from current extracted tarball, or fetch latest release
-#   ./install-omarchy.sh --version v0.5.0
+#   ./install-omarchy.sh --version v0.5.3
 #   ./install-omarchy.sh --no-hypr    # Skip Hyprland bindings.conf update
 #   ./install-omarchy.sh --uninstall  # Remove binaries, desktop entry, and Hyprland block
 

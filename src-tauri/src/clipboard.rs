@@ -1134,12 +1134,12 @@ mod tests {
 
     #[test]
     fn parses_wayland_uri_list_skipping_comments() {
-        let raw = "# comment\r\nfile:///home/daniela/a.png\r\n\nfile:///home/daniela/b%20c.txt\n";
+        let raw = "# comment\r\nfile:///home/user/a.png\r\n\nfile:///home/user/b%20c.txt\n";
         assert_eq!(
             parse_uri_list(raw),
             vec![
-                "file:///home/daniela/a.png".to_string(),
-                "file:///home/daniela/b%20c.txt".to_string(),
+                "file:///home/user/a.png".to_string(),
+                "file:///home/user/b%20c.txt".to_string(),
             ]
         );
     }
