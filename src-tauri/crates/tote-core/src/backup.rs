@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -59,9 +59,8 @@ struct BackupPayload {
 fn derive_key(passphrase: &str, salt: &[u8; SALT_LEN]) -> ToteResult<[u8; 32]> {
     let params = Params::new(19_456, 2, 1, Some(32))
         .map_err(|err| ToteError::InvalidInput(format!("Key derivation setup failed: {err}")))?;
-    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut key = [0u8; 32];
-    argon2
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password_into(passphrase.as_bytes(), salt, &mut key)
         .map_err(|err| ToteError::InvalidInput(format!("Key derivation failed: {err}")))?;
     Ok(key)
@@ -74,6 +73,23 @@ fn random_bytes<const N: usize>() -> ToteResult<[u8; N]> {
     Ok(buf)
 }
 
+fn decode_b64_array<const N: usize>(raw: &str, label: &str) -> ToteResult<[u8; N]> {
+    B64.decode(raw)
+        .map_err(|_| ToteError::InvalidInput(format!("Backup {label} is corrupted.")))?
+        .try_into()
+        .map_err(|_| ToteError::InvalidInput(format!("Backup {label} has invalid length.")))
+}
+
+fn set_private_file_mode(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 fn validate_passphrase(passphrase: &str) -> ToteResult<()> {
     if passphrase.len() < MIN_PASSPHRASE_LEN {
         return Err(ToteError::InvalidInput(format!(
@@ -83,8 +99,6 @@ fn validate_passphrase(passphrase: &str) -> ToteResult<()> {
     Ok(())
 }
 
-/// Exports clips, managed images, scratchpads, auto-rules, and non-secret settings
-/// into a single passphrase-encrypted `.tote-backup` archive.
 pub fn export_encrypted_backup(
     db: &Db,
     images_dir: &Path,
@@ -97,13 +111,13 @@ pub fn export_encrypted_backup(
     let scratchpads = db.list_scratchpads()?;
     let rules = db.list_collection_rules()?;
     let mut settings = db.list_all_settings()?;
-    // Never export raw BYOK API keys into portable backup files.
+    // Never write raw BYOK API keys into portable backup files.
     settings.remove(setting_keys::AI_API_KEY);
 
     let mut images = Vec::new();
-    let mut seen_files = std::collections::HashSet::new();
+    let mut seen_files = HashSet::new();
     for clip in &clips {
-        let Some(ref raw_path) = clip.image_path else {
+        let Some(raw_path) = clip.image_path.as_deref() else {
             continue;
         };
         let path = Path::new(raw_path);
@@ -149,8 +163,7 @@ pub fn export_encrypted_backup(
     let salt = random_bytes::<SALT_LEN>()?;
     let nonce_bytes = random_bytes::<NONCE_LEN>()?;
     let key = derive_key(passphrase, &salt)?;
-    let cipher = ChaCha20Poly1305::new(&key.into());
-    let ciphertext = cipher
+    let ciphertext = ChaCha20Poly1305::new(&key.into())
         .encrypt(Nonce::from_slice(&nonce_bytes), plaintext.as_ref())
         .map_err(|_| ToteError::InvalidInput("Could not encrypt backup payload.".to_string()))?;
 
@@ -168,16 +181,10 @@ pub fn export_encrypted_backup(
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(dest_path, encoded)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(dest_path, std::fs::Permissions::from_mode(0o600));
-    }
-
+    set_private_file_mode(dest_path);
     Ok(summary)
 }
 
-/// Decrypts a `.tote-backup` archive and merges its contents into `db` and `images_dir`.
 pub fn import_encrypted_backup(
     db: &Db,
     images_dir: &Path,
@@ -196,26 +203,14 @@ pub fn import_encrypted_backup(
         )));
     }
 
-    let salt_vec = B64
-        .decode(&envelope.salt_b64)
-        .map_err(|_| ToteError::InvalidInput("Backup salt is corrupted.".into()))?;
-    let nonce_vec = B64
-        .decode(&envelope.nonce_b64)
-        .map_err(|_| ToteError::InvalidInput("Backup nonce is corrupted.".into()))?;
+    let salt = decode_b64_array::<SALT_LEN>(&envelope.salt_b64, "salt")?;
+    let nonce_bytes = decode_b64_array::<NONCE_LEN>(&envelope.nonce_b64, "nonce")?;
     let ciphertext = B64
         .decode(&envelope.ciphertext_b64)
         .map_err(|_| ToteError::InvalidInput("Backup data is corrupted.".into()))?;
 
-    let salt: [u8; SALT_LEN] = salt_vec
-        .try_into()
-        .map_err(|_| ToteError::InvalidInput("Backup salt has invalid length.".into()))?;
-    let nonce_bytes: [u8; NONCE_LEN] = nonce_vec
-        .try_into()
-        .map_err(|_| ToteError::InvalidInput("Backup nonce has invalid length.".into()))?;
-
     let key = derive_key(passphrase, &salt)?;
-    let cipher = ChaCha20Poly1305::new(&key.into());
-    let plaintext = cipher
+    let plaintext = ChaCha20Poly1305::new(&key.into())
         .decrypt(Nonce::from_slice(&nonce_bytes), ciphertext.as_ref())
         .map_err(|_| {
             ToteError::InvalidInput(
@@ -230,7 +225,7 @@ pub fn import_encrypted_backup(
     std::fs::create_dir_all(images_dir)?;
     let mut restored_images = 0usize;
     for img in &payload.images {
-        // Reject path separators to prevent directory traversal from tampered backups.
+        // Block path traversal from tampered backup archives.
         if img.file_name.contains('/')
             || img.file_name.contains('\\')
             || img.file_name.contains("..")
@@ -241,11 +236,7 @@ pub fn import_encrypted_backup(
             let dest = images_dir.join(&img.file_name);
             if !dest.exists() {
                 std::fs::write(&dest, bytes)?;
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
-                }
+                set_private_file_mode(&dest);
             }
             restored_images += 1;
         }
@@ -376,8 +367,7 @@ mod tests {
         assert_eq!(exported.rule_count, 1);
 
         let db2 = Db::open_in_memory().unwrap();
-        let wrong = import_encrypted_backup(&db2, &dst_images, &archive, "wrong-passphrase");
-        assert!(wrong.is_err());
+        assert!(import_encrypted_backup(&db2, &dst_images, &archive, "wrong-passphrase").is_err());
 
         let imported =
             import_encrypted_backup(&db2, &dst_images, &archive, "correct-horse-battery").unwrap();

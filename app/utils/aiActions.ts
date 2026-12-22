@@ -65,9 +65,7 @@ export interface RunAiActionOptions {
   fetchFn?: typeof fetch
   /** Optional request timeout override in milliseconds. */
   timeoutMs?: number
-  /** Optional external abort signal for user-initiated cancellation. */
   signal?: AbortSignal
-  /** Optional streaming callback invoked with accumulated text as chunks arrive. */
   onChunk?: (accumulatedText: string) => void
 }
 
@@ -500,10 +498,6 @@ export async function runAiAction(
   }
 }
 
-/**
- * Sends a minimal probe request to verify the configured provider, API key,
- * base URL, and model respond without errors.
- */
 export async function testAiConnection(
   settings: AppSettings,
   options: Pick<RunAiActionOptions, 'model' | 'fetchFn' | 'timeoutMs' | 'signal'> = {},

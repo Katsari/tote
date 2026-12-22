@@ -621,7 +621,6 @@ mod tests {
                 .is_empty()
         );
 
-        // Revoke push permission and confirm tote_push is denied.
         server
             .db()
             .set_mcp_client_permissions(

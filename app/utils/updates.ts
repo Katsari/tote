@@ -17,10 +17,6 @@ function parseSemver(raw: string): [number, number, number] | null {
   return [major, minor, patch]
 }
 
-/**
- * Compares two semantic version strings (accepting an optional `v` prefix).
- * Returns `1` when `latest` is newer than `current`, `0` when equal, and `-1` otherwise.
- */
 export function compareVersions(current: string, latest: string): number {
   const a = parseSemver(current)
   const b = parseSemver(latest)
@@ -32,10 +28,6 @@ export function compareVersions(current: string, latest: string): number {
   return 0
 }
 
-/**
- * Queries the GitHub Releases API once on explicit user action to check
- * whether a newer version of Tote is available.
- */
 export async function checkForUpdates(
   currentVersion: string,
   fetchFn: typeof fetch = fetch,

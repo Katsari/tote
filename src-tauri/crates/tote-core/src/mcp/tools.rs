@@ -41,47 +41,49 @@ struct ToolSpec {
     handler: fn(&McpServer, &McpClient, &Value) -> Value,
 }
 
-const READ_ONLY_ANNOTATIONS: ToolAnnotations = ToolAnnotations {
+const READ_ONLY: ToolAnnotations = ToolAnnotations {
     read_only: true,
     destructive: false,
     idempotent: true,
 };
 
-const WRITE_ANNOTATIONS: ToolAnnotations = ToolAnnotations {
+const WRITE_TOOL: ToolAnnotations = ToolAnnotations {
     read_only: false,
     destructive: false,
     idempotent: false,
 };
 
+fn empty_schema() -> Value {
+    json!({ "type": "object", "properties": {}, "additionalProperties": false })
+}
+
+fn collection_kind_props() -> Value {
+    json!({
+        "collection": {
+            "type": "string",
+            "description": "Optional collection path filter (exact path or nested sub-collections)."
+        },
+        "kind": {
+            "type": "string",
+            "enum": ["text", "code", "image", "link", "color", "file"],
+            "description": "Optional clip kind filter."
+        }
+    })
+}
+
 const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "tote_get_pinned",
-        description: "Return pinned or explicitly MCP-shared clips from Tote (text, code, or image metadata plus OCR text). Supports optional collection and kind filters. All text is deterministically redacted.",
+        description: "Return pinned or MCP-shared clips from Tote. Supports optional collection and kind filters. All text is deterministically redacted.",
         scope: ToolScope::Read,
-        annotations: READ_ONLY_ANNOTATIONS,
+        annotations: READ_ONLY,
         input_schema: || {
-            json!({
-                "type": "object",
-                "properties": {
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 100,
-                        "default": 25,
-                        "description": "Maximum number of clips to return."
-                    },
-                    "collection": {
-                        "type": "string",
-                        "description": "Optional collection path filter (matches exact path or nested sub-collections)."
-                    },
-                    "kind": {
-                        "type": "string",
-                        "enum": ["text", "code", "image", "link", "color", "file"],
-                        "description": "Optional clip kind filter."
-                    }
-                },
-                "additionalProperties": false
-            })
+            let mut props = collection_kind_props();
+            props["limit"] = json!({
+                "type": "integer", "minimum": 1, "maximum": 100, "default": 25,
+                "description": "Maximum number of clips to return."
+            });
+            json!({ "type": "object", "properties": props, "additionalProperties": false })
         },
         handler: tool_get_pinned,
     },
@@ -89,48 +91,24 @@ const TOOLS: &[ToolSpec] = &[
         name: "tote_read_latest",
         description: "Return the latest clipboard clip with metadata (redacted). Disabled by default unless the user enables 'Allow latest clip' in Tote.",
         scope: ToolScope::Read,
-        annotations: READ_ONLY_ANNOTATIONS,
-        input_schema: || {
-            json!({
-                "type": "object",
-                "properties": {},
-                "additionalProperties": false
-            })
-        },
+        annotations: READ_ONLY,
+        input_schema: empty_schema,
         handler: tool_read_latest,
     },
     ToolSpec {
         name: "tote_search",
-        description: "Full-text search (FTS5) over pinned or explicitly MCP-shared clips only. Supports optional collection and kind filters. Never returns private/unshared clips.",
+        description: "Full-text search (FTS5) over pinned or MCP-shared clips only. Supports optional collection and kind filters.",
         scope: ToolScope::Read,
-        annotations: READ_ONLY_ANNOTATIONS,
+        annotations: READ_ONLY,
         input_schema: || {
-            json!({
-                "type": "object",
-                "properties": {
-                    "query": {
-                        "type": "string",
-                        "description": "Search terms matching clip content, OCR text, source app, or collection."
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 100,
-                        "default": 20
-                    },
-                    "collection": {
-                        "type": "string",
-                        "description": "Optional collection path filter (matches exact path or nested sub-collections)."
-                    },
-                    "kind": {
-                        "type": "string",
-                        "enum": ["text", "code", "image", "link", "color", "file"],
-                        "description": "Optional clip kind filter."
-                    }
-                },
-                "required": ["query"],
-                "additionalProperties": false
-            })
+            let mut props = collection_kind_props();
+            props["query"] = json!({
+                "type": "string",
+                "description": "Search terms matching clip content, OCR text, source app, or collection."
+            });
+            props["limit"] =
+                json!({ "type": "integer", "minimum": 1, "maximum": 100, "default": 20 });
+            json!({ "type": "object", "properties": props, "required": ["query"], "additionalProperties": false })
         },
         handler: tool_search,
     },
@@ -138,16 +116,11 @@ const TOOLS: &[ToolSpec] = &[
         name: "tote_get_image",
         description: "Return a pinned or MCP-shared image clip as a native MCP image content block plus redacted OCR metadata.",
         scope: ToolScope::Read,
-        annotations: READ_ONLY_ANNOTATIONS,
+        annotations: READ_ONLY,
         input_schema: || {
             json!({
                 "type": "object",
-                "properties": {
-                    "id": {
-                        "type": "string",
-                        "description": "Clip ID of a pinned or MCP-shared image returned by tote_get_pinned or tote_search."
-                    }
-                },
+                "properties": { "id": { "type": "string", "description": "Clip ID of a pinned or MCP-shared image." } },
                 "required": ["id"],
                 "additionalProperties": false
             })
@@ -158,44 +131,27 @@ const TOOLS: &[ToolSpec] = &[
         name: "tote_list_collections",
         description: "List collection names visible to this MCP client.",
         scope: ToolScope::Read,
-        annotations: READ_ONLY_ANNOTATIONS,
-        input_schema: || {
-            json!({
-                "type": "object",
-                "properties": {},
-                "additionalProperties": false
-            })
-        },
+        annotations: READ_ONLY,
+        input_schema: empty_schema,
         handler: tool_list_collections,
     },
     ToolSpec {
         name: "tote_list_scratchpads",
         description: "List active scratchpad tab titles, pinned status, and last-updated timestamps in Tote.",
         scope: ToolScope::Read,
-        annotations: READ_ONLY_ANNOTATIONS,
-        input_schema: || {
-            json!({
-                "type": "object",
-                "properties": {},
-                "additionalProperties": false
-            })
-        },
+        annotations: READ_ONLY,
+        input_schema: empty_schema,
         handler: tool_list_scratchpads,
     },
     ToolSpec {
         name: "tote_read_scratchpad",
         description: "Read a named scratchpad tab from Tote (case-insensitive match, redacted).",
         scope: ToolScope::Read,
-        annotations: READ_ONLY_ANNOTATIONS,
+        annotations: READ_ONLY,
         input_schema: || {
             json!({
                 "type": "object",
-                "properties": {
-                    "title": {
-                        "type": "string",
-                        "description": "Title of the scratchpad tab (for example, 'Notes' or 'Bug #412')."
-                    }
-                },
+                "properties": { "title": { "type": "string", "description": "Title of the scratchpad tab." } },
                 "required": ["title"],
                 "additionalProperties": false
             })
@@ -206,25 +162,14 @@ const TOOLS: &[ToolSpec] = &[
         name: "tote_write_scratchpad",
         description: "Create, replace, or append to a named scratchpad tab in Tote.",
         scope: ToolScope::WriteScratchpad,
-        annotations: WRITE_ANNOTATIONS,
+        annotations: WRITE_TOOL,
         input_schema: || {
             json!({
                 "type": "object",
                 "properties": {
-                    "title": {
-                        "type": "string",
-                        "description": "Title of the scratchpad tab to update or create."
-                    },
-                    "content": {
-                        "type": "string",
-                        "description": "Markdown or plain text content to write."
-                    },
-                    "mode": {
-                        "type": "string",
-                        "enum": ["replace", "append"],
-                        "default": "replace",
-                        "description": "Whether to replace existing tab content or append to it."
-                    }
+                    "title": { "type": "string", "description": "Title of the scratchpad tab." },
+                    "content": { "type": "string", "description": "Markdown or plain text content." },
+                    "mode": { "type": "string", "enum": ["replace", "append"], "default": "replace" }
                 },
                 "required": ["title", "content"],
                 "additionalProperties": false
@@ -234,26 +179,16 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "tote_push",
-        description: "Insert a clean snippet, command, SQL query, or draft at the top of Tote so it is one click from pasting.",
+        description: "Insert a snippet, command, SQL query, or draft at the top of Tote so it is one click from pasting.",
         scope: ToolScope::Push,
-        annotations: WRITE_ANNOTATIONS,
+        annotations: WRITE_TOOL,
         input_schema: || {
             json!({
                 "type": "object",
                 "properties": {
-                    "content": {
-                        "type": "string",
-                        "description": "Text or code snippet to push onto the clipboard shelf."
-                    },
-                    "collection": {
-                        "type": "string",
-                        "description": "Optional collection name (for example, 'SQL' or 'Commands')."
-                    },
-                    "pinned": {
-                        "type": "boolean",
-                        "default": false,
-                        "description": "Whether to pin the pushed clip."
-                    }
+                    "content": { "type": "string", "description": "Text or code snippet to push." },
+                    "collection": { "type": "string", "description": "Optional collection name." },
+                    "pinned": { "type": "boolean", "default": false }
                 },
                 "required": ["content"],
                 "additionalProperties": false
@@ -263,30 +198,17 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "tote_push_image",
-        description: "Push a local image file (PNG, JPEG, WebP, or GIF, up to 20 MB) into Tote's image shelf under From agent so it renders as a thumbnail with optional OCR text.",
+        description: "Push a local PNG, JPEG, WebP, or GIF image (up to 20 MB) into Tote's From agent shelf.",
         scope: ToolScope::Push,
-        annotations: WRITE_ANNOTATIONS,
+        annotations: WRITE_TOOL,
         input_schema: || {
             json!({
                 "type": "object",
                 "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "Absolute local filesystem path to a PNG, JPEG, WebP, or GIF image."
-                    },
-                    "collection": {
-                        "type": "string",
-                        "description": "Optional collection name (for example, 'Work/UI')."
-                    },
-                    "pinned": {
-                        "type": "boolean",
-                        "default": false,
-                        "description": "Whether to pin the pushed image clip."
-                    },
-                    "ocr_text": {
-                        "type": "string",
-                        "description": "Optional caption or extracted text stored with the image for search."
-                    }
+                    "path": { "type": "string", "description": "Absolute local path to a PNG, JPEG, WebP, or GIF image." },
+                    "collection": { "type": "string" },
+                    "pinned": { "type": "boolean", "default": false },
+                    "ocr_text": { "type": "string", "description": "Optional caption or extracted text for search." }
                 },
                 "required": ["path"],
                 "additionalProperties": false
@@ -298,14 +220,8 @@ const TOOLS: &[ToolSpec] = &[
         name: "tote_bundle",
         description: "Return the active redacted multi-item Context Bundle compiled in Tote.",
         scope: ToolScope::Read,
-        annotations: READ_ONLY_ANNOTATIONS,
-        input_schema: || {
-            json!({
-                "type": "object",
-                "properties": {},
-                "additionalProperties": false
-            })
-        },
+        annotations: READ_ONLY,
+        input_schema: empty_schema,
         handler: tool_bundle,
     },
 ];
@@ -342,30 +258,31 @@ pub(super) fn dispatch_tool(
 ) -> Value {
     match TOOLS.iter().find(|spec| spec.name == name) {
         Some(spec) => (spec.handler)(server, client, args),
-        None => {
-            server.audit(name, "failure", 0, Some("unknown tool"));
-            tool_error(&format!("Unknown tool: {name}"))
-        }
+        None => fail_tool(
+            server,
+            name,
+            "failure",
+            "unknown tool",
+            &format!("Unknown tool: {name}"),
+        ),
     }
 }
 
 pub(super) fn tool_error(message: &str) -> Value {
-    json!({
-        "content": [{ "type": "text", "text": message }],
-        "isError": true,
-    })
+    json!({ "content": [{ "type": "text", "text": message }], "isError": true })
+}
+
+fn fail_tool(server: &McpServer, tool: &str, outcome: &str, reason: &str, message: &str) -> Value {
+    server.audit(tool, outcome, 0, Some(reason));
+    tool_error(message)
 }
 
 fn tool_text(text: &str) -> Value {
-    json!({
-        "content": [{ "type": "text", "text": text }],
-        "isError": false,
-    })
+    json!({ "content": [{ "type": "text", "text": text }], "isError": false })
 }
 
 fn tool_json(value: &Value) -> Value {
-    let text = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string());
-    tool_text(&text)
+    tool_text(&serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string()))
 }
 
 fn is_false(value: &bool) -> bool {
@@ -506,8 +423,7 @@ fn tool_get_pinned(server: &McpServer, client: &McpClient, args: &Value) -> Valu
         }
         Err(err) => {
             let msg = err.to_string();
-            server.audit("tote_get_pinned", "failure", 0, Some(&msg));
-            tool_error(&msg)
+            fail_tool(server, "tote_get_pinned", "failure", &msg, &msg)
         }
     }
 }
@@ -517,21 +433,19 @@ fn tool_read_latest(server: &McpServer, _client: &McpClient, _args: &Value) -> V
         .db()
         .get_bool_setting(setting_keys::MCP_ALLOW_READ_LATEST)
     {
-        let msg = "tote_read_latest is disabled by default. Enable 'Allow latest clip' in Tote -> MCP or Settings.";
-        server.audit(
+        return fail_tool(
+            server,
             "tote_read_latest",
             "denied",
-            0,
-            Some("read_latest disabled"),
+            "read_latest disabled",
+            "tote_read_latest is disabled by default. Enable 'Allow latest clip' in Tote -> MCP or Settings.",
         );
-        return tool_error(msg);
     }
 
     match server.db().get_latest_clip() {
         Ok(Some(clip)) => {
-            let dto = RedactedClipDto::from(&clip);
             server.audit("tote_read_latest", "success", 1, None);
-            tool_json(&json!(dto))
+            tool_json(&json!(RedactedClipDto::from(&clip)))
         }
         Ok(None) => {
             server.audit("tote_read_latest", "success", 0, None);
@@ -539,16 +453,20 @@ fn tool_read_latest(server: &McpServer, _client: &McpClient, _args: &Value) -> V
         }
         Err(err) => {
             let msg = err.to_string();
-            server.audit("tote_read_latest", "failure", 0, Some(&msg));
-            tool_error(&msg)
+            fail_tool(server, "tote_read_latest", "failure", &msg, &msg)
         }
     }
 }
 
 fn tool_search(server: &McpServer, client: &McpClient, args: &Value) -> Value {
     let Some(query) = args.get("query").and_then(Value::as_str) else {
-        server.audit("tote_search", "failure", 0, Some("missing query"));
-        return tool_error("Missing required argument: query");
+        return fail_tool(
+            server,
+            "tote_search",
+            "failure",
+            "missing query",
+            "Missing required argument: query",
+        );
     };
     let limit = args
         .get("limit")
@@ -565,8 +483,7 @@ fn tool_search(server: &McpServer, client: &McpClient, args: &Value) -> Value {
         }
         Err(err) => {
             let msg = err.to_string();
-            server.audit("tote_search", "failure", 0, Some(&msg));
-            tool_error(&msg)
+            fail_tool(server, "tote_search", "failure", &msg, &msg)
         }
     }
 }
@@ -588,77 +505,95 @@ fn tool_get_image(server: &McpServer, client: &McpClient, args: &Value) -> Value
         .map(str::trim)
         .filter(|s| !s.is_empty())
     else {
-        server.audit("tote_get_image", "failure", 0, Some("missing id"));
-        return tool_error("Missing required argument: id");
+        return fail_tool(
+            server,
+            "tote_get_image",
+            "failure",
+            "missing id",
+            "Missing required argument: id",
+        );
     };
 
     let clip = match server.db().get_mcp_allowed_clip(id) {
         Ok(Some(clip)) => clip,
         Ok(None) => {
-            server.audit(
+            return fail_tool(
+                server,
                 "tote_get_image",
                 "denied",
-                0,
-                Some("clip not shared or missing"),
+                "clip not shared or missing",
+                "Image clip not found or not shared with MCP clients.",
             );
-            return tool_error("Image clip not found or not shared with MCP clients.");
         }
         Err(err) => {
             let msg = err.to_string();
-            server.audit("tote_get_image", "failure", 0, Some(&msg));
-            return tool_error(&msg);
+            return fail_tool(server, "tote_get_image", "failure", &msg, &msg);
         }
     };
 
     if !client.allows_collection(clip.collection.as_deref()) {
-        server.audit("tote_get_image", "denied", 0, Some("collection restricted"));
-        return tool_error("This client is not allowed to read clips from that collection.");
+        return fail_tool(
+            server,
+            "tote_get_image",
+            "denied",
+            "collection restricted",
+            "This client is not allowed to read clips from that collection.",
+        );
     }
-
     if clip.kind != ClipKind::Image {
-        server.audit("tote_get_image", "failure", 0, Some("clip is not an image"));
-        return tool_error("Requested clip is not an image.");
+        return fail_tool(
+            server,
+            "tote_get_image",
+            "failure",
+            "clip is not an image",
+            "Requested clip is not an image.",
+        );
     }
-
-    let Some(ref raw_path) = clip.image_path else {
-        server.audit("tote_get_image", "failure", 0, Some("missing image path"));
-        return tool_error("Image clip has no stored file path.");
+    let Some(raw_path) = clip.image_path.as_deref() else {
+        return fail_tool(
+            server,
+            "tote_get_image",
+            "failure",
+            "missing image path",
+            "Image clip has no stored file path.",
+        );
     };
 
     let path = Path::new(raw_path);
-    let meta = match std::fs::metadata(path) {
-        Ok(m) if m.is_file() => m,
-        _ => {
-            server.audit("tote_get_image", "failure", 0, Some("image file missing"));
-            return tool_error("Stored image file is missing on disk.");
-        }
-    };
-    if meta.len() == 0 || meta.len() > MAX_READ_IMAGE_BYTES {
-        server.audit(
+    let Some(meta) = std::fs::metadata(path).ok().filter(|m| m.is_file()) else {
+        return fail_tool(
+            server,
             "tote_get_image",
             "failure",
-            0,
-            Some("image exceeds size limit"),
+            "image file missing",
+            "Stored image file is missing on disk.",
         );
-        return tool_error("Image file is empty or exceeds the 12 MB MCP transfer limit.");
+    };
+    if meta.len() == 0 || meta.len() > MAX_READ_IMAGE_BYTES {
+        return fail_tool(
+            server,
+            "tote_get_image",
+            "failure",
+            "image exceeds size limit",
+            "Image file is empty or exceeds the 12 MB MCP transfer limit.",
+        );
     }
 
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
         Err(err) => {
             let msg = format!("Could not read image file: {err}");
-            server.audit("tote_get_image", "failure", 0, Some(&msg));
-            return tool_error(&msg);
+            return fail_tool(server, "tote_get_image", "failure", &msg, &msg);
         }
     };
     let Some(mime) = mime_type_for_image_bytes(&bytes) else {
-        server.audit(
+        return fail_tool(
+            server,
             "tote_get_image",
             "failure",
-            0,
-            Some("unsupported image format"),
+            "unsupported image format",
+            "Stored image has an unsupported format.",
         );
-        return tool_error("Stored image has an unsupported format.");
     };
 
     let metadata = json!({
@@ -673,15 +608,8 @@ fn tool_get_image(server: &McpServer, client: &McpClient, args: &Value) -> Value
     server.audit("tote_get_image", "success", 1, None);
     json!({
         "content": [
-            {
-                "type": "image",
-                "data": B64.encode(bytes),
-                "mimeType": mime,
-            },
-            {
-                "type": "text",
-                "text": serde_json::to_string(&metadata).unwrap_or_else(|_| "{}".to_string()),
-            }
+            { "type": "image", "data": B64.encode(bytes), "mimeType": mime },
+            { "type": "text", "text": serde_json::to_string(&metadata).unwrap_or_else(|_| "{}".to_string()) }
         ],
         "isError": false,
     })
@@ -690,15 +618,13 @@ fn tool_get_image(server: &McpServer, client: &McpClient, args: &Value) -> Value
 fn tool_list_collections(server: &McpServer, client: &McpClient, _args: &Value) -> Value {
     match server.db().list_mcp_allowed_clips(200) {
         Ok(clips) => {
-            let mut set = BTreeSet::new();
-            for clip in clips {
-                if let Some(ref col) = clip.collection
-                    && client.allows_collection(Some(col))
-                {
-                    set.insert(col.clone());
-                }
-            }
-            let collections: Vec<String> = set.into_iter().collect();
+            let collections: Vec<String> = clips
+                .into_iter()
+                .filter_map(|c| c.collection)
+                .filter(|col| client.allows_collection(Some(col)))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
             server.audit(
                 "tote_list_collections",
                 "success",
@@ -709,8 +635,7 @@ fn tool_list_collections(server: &McpServer, client: &McpClient, _args: &Value) 
         }
         Err(err) => {
             let msg = err.to_string();
-            server.audit("tote_list_collections", "failure", 0, Some(&msg));
-            tool_error(&msg)
+            fail_tool(server, "tote_list_collections", "failure", &msg, &msg)
         }
     }
 }
@@ -732,37 +657,42 @@ fn tool_list_scratchpads(server: &McpServer, _client: &McpClient, _args: &Value)
         }
         Err(err) => {
             let msg = err.to_string();
-            server.audit("tote_list_scratchpads", "failure", 0, Some(&msg));
-            tool_error(&msg)
+            fail_tool(server, "tote_list_scratchpads", "failure", &msg, &msg)
         }
     }
 }
 
 fn tool_read_scratchpad(server: &McpServer, _client: &McpClient, args: &Value) -> Value {
     let Some(title) = args.get("title").and_then(Value::as_str) else {
-        server.audit("tote_read_scratchpad", "failure", 0, Some("missing title"));
-        return tool_error("Missing required argument: title");
+        return fail_tool(
+            server,
+            "tote_read_scratchpad",
+            "failure",
+            "missing title",
+            "Missing required argument: title",
+        );
     };
 
     match server.db().get_scratchpad_by_title(title) {
         Ok(Some(pad)) => {
             server.audit("tote_read_scratchpad", "success", 1, None);
-            let dto = RedactedScratchpadDto {
+            tool_json(&json!(RedactedScratchpadDto {
                 title: pad.title,
                 content: redact_text(&pad.content),
                 pinned: pad.pinned,
                 updated: format_iso_utc(pad.updated_at),
-            };
-            tool_json(&json!(dto))
+            }))
         }
-        Ok(None) => {
-            server.audit("tote_read_scratchpad", "failure", 0, Some("not found"));
-            tool_error(&format!("Scratchpad tab '{title}' not found"))
-        }
+        Ok(None) => fail_tool(
+            server,
+            "tote_read_scratchpad",
+            "failure",
+            "not found",
+            &format!("Scratchpad tab '{title}' not found"),
+        ),
         Err(err) => {
             let msg = err.to_string();
-            server.audit("tote_read_scratchpad", "failure", 0, Some(&msg));
-            tool_error(&msg)
+            fail_tool(server, "tote_read_scratchpad", "failure", &msg, &msg)
         }
     }
 }
@@ -774,17 +704,22 @@ fn tool_write_scratchpad(server: &McpServer, _client: &McpClient, args: &Value) 
         .map(str::trim)
         .filter(|s| !s.is_empty())
     else {
-        server.audit("tote_write_scratchpad", "failure", 0, Some("missing title"));
-        return tool_error("Missing required argument: title");
-    };
-    let Some(content) = args.get("content").and_then(Value::as_str) else {
-        server.audit(
+        return fail_tool(
+            server,
             "tote_write_scratchpad",
             "failure",
-            0,
-            Some("missing content"),
+            "missing title",
+            "Missing required argument: title",
         );
-        return tool_error("Missing required argument: content");
+    };
+    let Some(content) = args.get("content").and_then(Value::as_str) else {
+        return fail_tool(
+            server,
+            "tote_write_scratchpad",
+            "failure",
+            "missing content",
+            "Missing required argument: content",
+        );
     };
     let mode = args
         .get("mode")
@@ -813,28 +748,35 @@ fn tool_write_scratchpad(server: &McpServer, _client: &McpClient, args: &Value) 
     match result {
         Ok(pad) => {
             server.audit("tote_write_scratchpad", "success", 1, Some(mode));
-            tool_json(&json!({
-                "id": pad.id,
-                "title": pad.title,
-                "updated": format_iso_utc(pad.updated_at),
-            }))
+            tool_json(
+                &json!({ "id": pad.id, "title": pad.title, "updated": format_iso_utc(pad.updated_at) }),
+            )
         }
         Err(err) => {
             let msg = err.to_string();
-            server.audit("tote_write_scratchpad", "failure", 0, Some(&msg));
-            tool_error(&msg)
+            fail_tool(server, "tote_write_scratchpad", "failure", &msg, &msg)
         }
     }
 }
 
 fn tool_push(server: &McpServer, _client: &McpClient, args: &Value) -> Value {
     let Some(content) = args.get("content").and_then(Value::as_str) else {
-        server.audit("tote_push", "failure", 0, Some("missing content"));
-        return tool_error("Missing required argument: content");
+        return fail_tool(
+            server,
+            "tote_push",
+            "failure",
+            "missing content",
+            "Missing required argument: content",
+        );
     };
     if content.trim().is_empty() {
-        server.audit("tote_push", "failure", 0, Some("empty content"));
-        return tool_error("content must not be empty");
+        return fail_tool(
+            server,
+            "tote_push",
+            "failure",
+            "empty content",
+            "content must not be empty",
+        );
     }
     let collection = args
         .get("collection")
@@ -857,15 +799,11 @@ fn tool_push(server: &McpServer, _client: &McpClient, args: &Value) -> Value {
     match server.db().upsert_clip_at(new_clip, ts) {
         Ok(clip) => {
             server.audit("tote_push", "success", 1, None);
-            tool_json(&json!({
-                "id": clip.id,
-                "kind": clip.kind.as_str(),
-            }))
+            tool_json(&json!({ "id": clip.id, "kind": clip.kind.as_str() }))
         }
         Err(err) => {
             let msg = err.to_string();
-            server.audit("tote_push", "failure", 0, Some(&msg));
-            tool_error(&msg)
+            fail_tool(server, "tote_push", "failure", &msg, &msg)
         }
     }
 }
@@ -897,63 +835,80 @@ fn parse_png_dimensions(bytes: &[u8]) -> Option<(i64, i64)> {
 
 fn tool_push_image(server: &McpServer, _client: &McpClient, args: &Value) -> Value {
     let Some(raw_path) = args.get("path").and_then(Value::as_str).map(str::trim) else {
-        server.audit("tote_push_image", "failure", 0, Some("missing path"));
-        return tool_error("Missing required argument: path");
-    };
-    if raw_path.is_empty() {
-        server.audit("tote_push_image", "failure", 0, Some("empty path"));
-        return tool_error("path must not be empty");
-    }
-    let Some(images_dir) = server.images_dir() else {
-        server.audit(
+        return fail_tool(
+            server,
             "tote_push_image",
             "failure",
-            0,
-            Some("images dir unavailable"),
+            "missing path",
+            "Missing required argument: path",
         );
-        return tool_error("Tote images directory is not configured for this MCP instance.");
+    };
+    if raw_path.is_empty() {
+        return fail_tool(
+            server,
+            "tote_push_image",
+            "failure",
+            "empty path",
+            "path must not be empty",
+        );
+    }
+    let Some(images_dir) = server.images_dir() else {
+        return fail_tool(
+            server,
+            "tote_push_image",
+            "failure",
+            "images dir unavailable",
+            "Tote images directory is not configured for this MCP instance.",
+        );
     };
 
     let src = Path::new(raw_path);
     let meta = match std::fs::metadata(src) {
         Ok(m) if m.is_file() => m,
         Ok(_) => {
-            server.audit("tote_push_image", "failure", 0, Some("not a regular file"));
-            return tool_error("path must point to a regular image file");
+            return fail_tool(
+                server,
+                "tote_push_image",
+                "failure",
+                "not a regular file",
+                "path must point to a regular image file",
+            );
         }
         Err(err) => {
             let msg = format!("Could not read image file: {err}");
-            server.audit("tote_push_image", "failure", 0, Some(&msg));
-            return tool_error(&msg);
+            return fail_tool(server, "tote_push_image", "failure", &msg, &msg);
         }
     };
     if meta.len() == 0 || meta.len() > MAX_PUSH_IMAGE_BYTES {
-        server.audit("tote_push_image", "failure", 0, Some("invalid image size"));
-        return tool_error("Image file must be non-empty and at most 20 MB.");
+        return fail_tool(
+            server,
+            "tote_push_image",
+            "failure",
+            "invalid image size",
+            "Image file must be non-empty and at most 20 MB.",
+        );
     }
 
     let bytes = match std::fs::read(src) {
         Ok(b) => b,
         Err(err) => {
             let msg = format!("Could not read image bytes: {err}");
-            server.audit("tote_push_image", "failure", 0, Some(&msg));
-            return tool_error(&msg);
+            return fail_tool(server, "tote_push_image", "failure", &msg, &msg);
         }
     };
     let Some(ext) = detect_image_extension(&bytes) else {
-        server.audit(
+        return fail_tool(
+            server,
             "tote_push_image",
             "failure",
-            0,
-            Some("unsupported image format"),
+            "unsupported image format",
+            "Unsupported image format. Use PNG, JPEG, WebP, or GIF.",
         );
-        return tool_error("Unsupported image format. Use PNG, JPEG, WebP, or GIF.");
     };
 
     if let Err(err) = std::fs::create_dir_all(images_dir) {
         let msg = format!("Could not create images directory: {err}");
-        server.audit("tote_push_image", "failure", 0, Some(&msg));
-        return tool_error(&msg);
+        return fail_tool(server, "tote_push_image", "failure", &msg, &msg);
     }
 
     let content_hash = hash_bytes(&bytes);
@@ -961,8 +916,7 @@ fn tool_push_image(server: &McpServer, _client: &McpClient, args: &Value) -> Val
     let dest = images_dir.join(format!("{file_id}.{ext}"));
     if let Err(err) = std::fs::write(&dest, &bytes) {
         let msg = format!("Could not store image copy: {err}");
-        server.audit("tote_push_image", "failure", 0, Some(&msg));
-        return tool_error(&msg);
+        return fail_tool(server, "tote_push_image", "failure", &msg, &msg);
     }
     #[cfg(unix)]
     {
@@ -1021,7 +975,6 @@ fn tool_push_image(server: &McpServer, _client: &McpClient, args: &Value) -> Val
     match server.db().upsert_clip_at(new_clip, ts) {
         Ok(clip) => {
             if clip.image_path.as_deref() != Some(dest_str.as_str()) {
-                // Duplicate image matched an existing row; drop the unused copy.
                 let _ = std::fs::remove_file(&dest);
             }
             server.audit("tote_push_image", "success", 1, None);
@@ -1037,8 +990,7 @@ fn tool_push_image(server: &McpServer, _client: &McpClient, args: &Value) -> Val
         Err(err) => {
             let _ = std::fs::remove_file(&dest);
             let msg = err.to_string();
-            server.audit("tote_push_image", "failure", 0, Some(&msg));
-            tool_error(&msg)
+            fail_tool(server, "tote_push_image", "failure", &msg, &msg)
         }
     }
 }
@@ -1046,9 +998,8 @@ fn tool_push_image(server: &McpServer, _client: &McpClient, args: &Value) -> Val
 fn tool_bundle(server: &McpServer, _client: &McpClient, _args: &Value) -> Value {
     match server.db().get_setting(setting_keys::ACTIVE_BUNDLE) {
         Ok(Some(raw)) if !raw.trim().is_empty() => {
-            let redacted = redact_text(&raw);
             server.audit("tote_bundle", "success", 1, None);
-            tool_text(&redacted)
+            tool_text(&redact_text(&raw))
         }
         Ok(_) => {
             server.audit("tote_bundle", "success", 0, None);
@@ -1058,8 +1009,7 @@ fn tool_bundle(server: &McpServer, _client: &McpClient, _args: &Value) -> Value 
         }
         Err(err) => {
             let msg = err.to_string();
-            server.audit("tote_bundle", "failure", 0, Some(&msg));
-            tool_error(&msg)
+            fail_tool(server, "tote_bundle", "failure", &msg, &msg)
         }
     }
 }

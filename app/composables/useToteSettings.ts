@@ -97,9 +97,7 @@ export function useToteSettings({
     try {
       collectionRules.value = await bridge.listCollectionRules()
     }
-    catch {
-      // Non-fatal metadata fetch.
-    }
+    catch {}
   }
 
   async function toggleDocked() {

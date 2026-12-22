@@ -209,8 +209,6 @@ impl Db {
         Ok(affected > 0)
     }
 
-    /// Evaluates enabled auto-rules in creation order and applies the first
-    /// matching collection and shortest matching expiry to `clip`.
     pub fn apply_collection_rules(&self, clip: &mut NewClip, now: i64) -> ToteResult<()> {
         let rules = self.list_collection_rules()?;
         for rule in rules {

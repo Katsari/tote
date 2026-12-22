@@ -47,8 +47,6 @@ pub struct McpClient {
 }
 
 impl McpClient {
-    /// Returns true when the client is allowed to access a clip in `collection`.
-    /// When `allowed_collections` is unset or empty, all collections are allowed.
     pub fn allows_collection(&self, collection: Option<&str>) -> bool {
         let Some(ref allowed) = self.allowed_collections else {
             return true;

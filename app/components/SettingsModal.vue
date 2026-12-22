@@ -398,16 +398,7 @@ async function addCollectionRule() {
 }
 
 function toggleRuleEnabled(rule: CollectionRule, enabled: boolean) {
-  void store.saveCollectionRule({
-    id: rule.id,
-    name: rule.name,
-    enabled,
-    matchSourceApp: rule.matchSourceApp,
-    matchUrlDomain: rule.matchUrlDomain,
-    matchRegex: rule.matchRegex,
-    targetCollection: rule.targetCollection,
-    expireAfterMinutes: rule.expireAfterMinutes,
-  })
+  void store.saveCollectionRule({ ...rule, enabled })
 }
 
 async function runExportBackup() {
@@ -662,131 +653,56 @@ async function openLogsFolder() {
               <div class="grid grid-cols-2 gap-2.5">
                 <label class="flex flex-col gap-1.5">
                   <span class="font-medium text-[var(--tote-text)]">Quick model (optional)</span>
-                  <UInput
-                    v-model="draft.aiModelQuick"
-                    size="sm"
-                    autocomplete="off"
-                    spellcheck="false"
-                    :placeholder="activeDefaults?.model"
-                    class="w-full font-mono"
-                  />
+                  <UInput v-model="draft.aiModelQuick" size="sm" autocomplete="off" spellcheck="false" :placeholder="activeDefaults?.model" class="w-full font-mono" />
                 </label>
-
                 <label class="flex flex-col gap-1.5">
                   <span class="font-medium text-[var(--tote-text)]">Complex model (optional)</span>
-                  <UInput
-                    v-model="draft.aiModelComplex"
-                    size="sm"
-                    autocomplete="off"
-                    spellcheck="false"
-                    :placeholder="activeDefaults?.model"
-                    class="w-full font-mono"
-                  />
+                  <UInput v-model="draft.aiModelComplex" size="sm" autocomplete="off" spellcheck="false" :placeholder="activeDefaults?.model" class="w-full font-mono" />
                 </label>
               </div>
 
               <label class="flex flex-col gap-1.5">
                 <span class="font-medium text-[var(--tote-text)]">Translate target language</span>
-                <USelect
-                  v-model="draft.aiTranslateTarget"
-                  :items="translateLanguageOptions"
-                  value-key="value"
-                  label-key="label"
-                  size="sm"
-                  :placeholder="DEFAULT_AI_TRANSLATE_TARGET"
-                  class="w-full"
-                />
+                <USelect v-model="draft.aiTranslateTarget" :items="translateLanguageOptions" value-key="value" label-key="label" size="sm" :placeholder="DEFAULT_AI_TRANSLATE_TARGET" class="w-full" />
               </label>
 
               <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
                 <div class="min-w-0">
-                  <p class="font-medium text-[var(--tote-text)]">
-                    Send screenshot images with AI
-                  </p>
-                  <p class="text-[11px] text-[var(--tote-text-muted)]">
-                    Attach the image file when running screenshot context. When off, only redacted OCR text is sent.
-                  </p>
+                  <p class="font-medium text-[var(--tote-text)]">Send screenshot images with AI</p>
+                  <p class="text-[11px] text-[var(--tote-text-muted)]">Attach the image file when running screenshot context. When off, only redacted OCR text is sent.</p>
                 </div>
                 <USwitch v-model="draft.aiVisionEnabled" size="sm" class="shrink-0" />
               </label>
 
-              <div class="flex flex-col gap-2">
-                <div class="flex items-center gap-2">
-                  <UButton
-                    type="button"
-                    size="xs"
-                    color="neutral"
-                    variant="soft"
-                    icon="i-coolicons-check-round"
-                    :loading="testingAi"
-                    @click="void runAiConnectionTest()"
-                  >
-                    Test connection
-                  </UButton>
-                  <span
-                    v-if="aiTestStatus"
-                    class="min-w-0 flex-1 text-[11px]"
-                    :class="aiTestStatus.ok ? 'text-[var(--tote-text-muted)]' : 'text-[var(--tote-danger)]'"
-                  >
-                    {{ aiTestStatus.message }}
-                  </span>
-                </div>
+              <div class="flex items-center gap-2">
+                <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-check-round" :loading="testingAi" @click="void runAiConnectionTest()">
+                  Test connection
+                </UButton>
+                <span v-if="aiTestStatus" class="min-w-0 flex-1 text-[11px]" :class="aiTestStatus.ok ? 'text-[var(--tote-text-muted)]' : 'text-[var(--tote-danger)]'">
+                  {{ aiTestStatus.message }}
+                </span>
               </div>
 
               <div class="flex flex-col gap-2 rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] p-3">
                 <span class="font-medium text-[var(--tote-text)]">Custom AI actions</span>
-                <div
-                  v-for="preset in draft.aiCustomActions"
-                  :key="preset.id"
-                  class="flex items-start justify-between gap-2 rounded-sm bg-[var(--tote-surface)] px-2.5 py-1.5"
-                >
+                <div v-for="preset in draft.aiCustomActions" :key="preset.id" class="flex items-start justify-between gap-2 rounded-sm bg-[var(--tote-surface)] px-2.5 py-1.5">
                   <div class="min-w-0">
-                    <p class="truncate font-medium text-[var(--tote-text)]">
-                      {{ preset.label }}
-                    </p>
-                    <p class="truncate text-[11px] text-[var(--tote-text-muted)]">
-                      {{ preset.prompt }}
-                    </p>
+                    <p class="truncate font-medium text-[var(--tote-text)]">{{ preset.label }}</p>
+                    <p class="truncate text-[11px] text-[var(--tote-text-muted)]">{{ preset.prompt }}</p>
                   </div>
-                  <UButton
-                    type="button"
-                    size="xs"
-                    color="neutral"
-                    variant="ghost"
-                    icon="i-coolicons-close-round"
-                    :aria-label="`Remove ${preset.label}`"
-                    @click="removeCustomAiAction(preset.id)"
-                  />
+                  <UButton type="button" size="xs" color="neutral" variant="ghost" icon="i-coolicons-close-round" :aria-label="`Remove ${preset.label}`" @click="removeCustomAiAction(preset.id)" />
                 </div>
                 <div class="grid grid-cols-1 gap-2 pt-1">
                   <label class="flex flex-col gap-1">
                     <span class="text-[11px] text-[var(--tote-text-muted)]">Action name</span>
-                    <UInput
-                      v-model="newCustomLabel"
-                      size="xs"
-                      placeholder="JSON to Zod"
-                      autocomplete="off"
-                    />
+                    <UInput v-model="newCustomLabel" size="xs" placeholder="JSON to Zod" autocomplete="off" />
                   </label>
                   <label class="flex flex-col gap-1">
                     <span class="text-[11px] text-[var(--tote-text-muted)]">Prompt instruction</span>
-                    <UInput
-                      v-model="newCustomPrompt"
-                      size="xs"
-                      placeholder="Convert this JSON object into a TypeScript Zod schema"
-                      autocomplete="off"
-                    />
+                    <UInput v-model="newCustomPrompt" size="xs" placeholder="Convert this JSON object into a TypeScript Zod schema" autocomplete="off" />
                   </label>
                   <div>
-                    <UButton
-                      type="button"
-                      size="xs"
-                      color="neutral"
-                      variant="soft"
-                      icon="i-coolicons-circle-plus-round"
-                      :disabled="!newCustomLabel.trim() || !newCustomPrompt.trim()"
-                      @click="addCustomAiAction"
-                    >
+                    <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-circle-plus-round" :disabled="!newCustomLabel.trim() || !newCustomPrompt.trim()" @click="addCustomAiAction">
                       Add action
                     </UButton>
                   </div>
@@ -1050,52 +966,21 @@ async function openLogsFolder() {
 
           <div class="flex flex-col gap-3 border-t border-[var(--tote-border)] pt-5">
             <div>
-              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
-                Auto-rules
-              </h3>
-              <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">
-                Route new clips into a collection or set an expiry time by app, domain, or regex.
-              </p>
+              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Auto-rules</h3>
+              <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Route new clips into a collection or set an expiry time by app, domain, or regex.</p>
             </div>
 
             <div v-if="store.collectionRules.value.length > 0" class="flex flex-col gap-1.5">
-              <div
-                v-for="rule in store.collectionRules.value"
-                :key="rule.id"
-                class="flex items-center justify-between gap-2 rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] px-2.5 py-2"
-              >
+              <div v-for="rule in store.collectionRules.value" :key="rule.id" class="flex items-center justify-between gap-2 rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] px-2.5 py-2">
                 <div class="min-w-0">
-                  <p class="truncate font-medium text-[var(--tote-text)]">
-                    {{ rule.name }}
-                  </p>
+                  <p class="truncate font-medium text-[var(--tote-text)]">{{ rule.name }}</p>
                   <p class="truncate font-mono text-[11px] text-[var(--tote-text-muted)]">
-                    {{
-                      [
-                        rule.matchSourceApp ? `app:${rule.matchSourceApp}` : '',
-                        rule.matchUrlDomain ? `domain:${rule.matchUrlDomain}` : '',
-                        rule.matchRegex ? `/${rule.matchRegex}/` : '',
-                        rule.targetCollection ? `-> ${rule.targetCollection}` : '',
-                        rule.expireAfterMinutes ? `expire ${rule.expireAfterMinutes}m` : '',
-                      ].filter(Boolean).join('  ')
-                    }}
+                    {{ [rule.matchSourceApp && `app:${rule.matchSourceApp}`, rule.matchUrlDomain && `domain:${rule.matchUrlDomain}`, rule.matchRegex && `/${rule.matchRegex}/`, rule.targetCollection && `-> ${rule.targetCollection}`, rule.expireAfterMinutes && `expire ${rule.expireAfterMinutes}m`].filter(Boolean).join('  ') }}
                   </p>
                 </div>
                 <div class="flex shrink-0 items-center gap-1.5">
-                  <USwitch
-                    :model-value="rule.enabled"
-                    size="xs"
-                    :aria-label="`Enable rule ${rule.name}`"
-                    @update:model-value="(val) => toggleRuleEnabled(rule, Boolean(val))"
-                  />
-                  <UButton
-                    type="button"
-                    size="xs"
-                    color="neutral"
-                    variant="ghost"
-                    icon="i-coolicons-close-round"
-                    :aria-label="`Delete rule ${rule.name}`"
-                    @click="void store.deleteCollectionRule(rule.id)"
-                  />
+                  <USwitch :model-value="rule.enabled" size="xs" :aria-label="`Enable rule ${rule.name}`" @update:model-value="(val) => toggleRuleEnabled(rule, Boolean(val))" />
+                  <UButton type="button" size="xs" color="neutral" variant="ghost" icon="i-coolicons-close-round" :aria-label="`Delete rule ${rule.name}`" @click="void store.deleteCollectionRule(rule.id)" />
                 </div>
               </div>
             </div>
@@ -1126,15 +1011,7 @@ async function openLogsFolder() {
                 <UInput v-model="newRuleExpireMinutes" size="xs" type="number" min="1" placeholder="60" autocomplete="off" class="font-mono" />
               </label>
               <div class="col-span-2 pt-0.5">
-                <UButton
-                  type="button"
-                  size="xs"
-                  color="neutral"
-                  variant="soft"
-                  icon="i-coolicons-circle-plus-round"
-                  :disabled="!newRuleName.trim()"
-                  @click="void addCollectionRule()"
-                >
+                <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-circle-plus-round" :disabled="!newRuleName.trim()" @click="void addCollectionRule()">
                   Add rule
                 </UButton>
               </div>
@@ -1143,57 +1020,22 @@ async function openLogsFolder() {
 
           <div class="flex flex-col gap-3 border-t border-[var(--tote-border)] pt-5">
             <div>
-              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
-                Encrypted backup
-              </h3>
-              <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">
-                Export or restore clips, images, scratchpads, and rules using a local passphrase. API keys are never exported.
-              </p>
+              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Encrypted backup</h3>
+              <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Export or restore clips, images, scratchpads, and rules using a local passphrase. API keys are never exported.</p>
             </div>
             <label class="flex flex-col gap-1">
               <span class="font-medium text-[var(--tote-text)]">Backup passphrase</span>
-              <UInput
-                v-model="backupPassphrase"
-                type="password"
-                size="sm"
-                placeholder="At least 6 characters"
-                autocomplete="off"
-                class="w-full font-mono"
-              />
+              <UInput v-model="backupPassphrase" type="password" size="sm" placeholder="At least 6 characters" autocomplete="off" class="w-full font-mono" />
             </label>
             <label class="flex flex-col gap-1">
               <span class="font-medium text-[var(--tote-text)]">Backup file path</span>
-              <UInput
-                v-model="backupPath"
-                size="sm"
-                placeholder="~/tote-backup-2026-12-22.tote-backup"
-                autocomplete="off"
-                class="w-full font-mono"
-              />
+              <UInput v-model="backupPath" size="sm" placeholder="~/tote-backup-2026-12-22.tote-backup" autocomplete="off" class="w-full font-mono" />
             </label>
             <div class="flex flex-wrap items-center gap-2">
-              <UButton
-                type="button"
-                size="xs"
-                color="neutral"
-                variant="soft"
-                icon="i-coolicons-download-round"
-                :loading="backupBusy"
-                :disabled="backupPassphrase.length < 6"
-                @click="void runExportBackup()"
-              >
+              <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-download-round" :loading="backupBusy" :disabled="backupPassphrase.length < 6" @click="void runExportBackup()">
                 Export backup
               </UButton>
-              <UButton
-                type="button"
-                size="xs"
-                color="neutral"
-                variant="ghost"
-                icon="i-coolicons-upload-round"
-                :loading="backupBusy"
-                :disabled="backupPassphrase.length < 6 || !backupPath.trim()"
-                @click="void runImportBackup()"
-              >
+              <UButton type="button" size="xs" color="neutral" variant="ghost" icon="i-coolicons-upload-round" :loading="backupBusy" :disabled="backupPassphrase.length < 6 || !backupPath.trim()" @click="void runImportBackup()">
                 Import backup
               </UButton>
             </div>
@@ -1201,40 +1043,16 @@ async function openLogsFolder() {
 
           <div class="flex flex-col gap-2.5 border-t border-[var(--tote-border)] pt-5">
             <div>
-              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
-                Updates
-              </h3>
-              <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">
-                Current version: v{{ store.health.value?.version || '0.5.3' }}. Checks GitHub Releases only when you click.
-              </p>
+              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Updates</h3>
+              <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Current version: v{{ store.health.value?.version || '0.5.3' }}. Checks GitHub Releases only when you click.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-              <UButton
-                type="button"
-                size="xs"
-                color="neutral"
-                variant="soft"
-                icon="i-coolicons-reload-round"
-                :loading="checkingUpdates"
-                @click="void runUpdateCheck()"
-              >
+              <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-reload-round" :loading="checkingUpdates" @click="void runUpdateCheck()">
                 Check for updates
               </UButton>
-              <span v-if="updateError" class="text-[11px] text-[var(--tote-danger)]">
-                {{ updateError }}
-              </span>
-              <span v-else-if="updateResult && !updateResult.updateAvailable" class="text-[11px] text-[var(--tote-text-muted)]">
-                You have the latest version (v{{ updateResult.latestVersion }}).
-              </span>
-              <UButton
-                v-else-if="updateResult?.updateAvailable"
-                type="button"
-                size="xs"
-                color="primary"
-                variant="soft"
-                icon="i-coolicons-arrow-up-right-round"
-                @click="void bridge.openExternalUrl(updateResult.releaseUrl)"
-              >
+              <span v-if="updateError" class="text-[11px] text-[var(--tote-danger)]">{{ updateError }}</span>
+              <span v-else-if="updateResult && !updateResult.updateAvailable" class="text-[11px] text-[var(--tote-text-muted)]">You have the latest version (v{{ updateResult.latestVersion }}).</span>
+              <UButton v-else-if="updateResult?.updateAvailable" type="button" size="xs" color="primary" variant="soft" icon="i-coolicons-arrow-up-right-round" @click="void bridge.openExternalUrl(updateResult.releaseUrl)">
                 Download v{{ updateResult.latestVersion }}
               </UButton>
             </div>

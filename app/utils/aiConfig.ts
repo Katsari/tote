@@ -128,10 +128,6 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
 
 const ERROR_LOG_RE = /\b(error|exception|traceback|panic|failed|stack trace|errno|unhandled|segfault|fatal)\b|^\s+at\s+\S+\s*\(/im
 
-/**
- * Resolves the model ID for an AI action using fast/smart overrides first,
- * then the base `aiModel` setting, then the provider default.
- */
 export function resolveModelForAction(
   action: AiActionId,
   settings: Partial<Pick<AppSettings, 'aiProvider' | 'aiModel' | 'aiModelQuick' | 'aiModelComplex'>>,
@@ -148,10 +144,6 @@ export function resolveModelForAction(
   return 'mock'
 }
 
-/**
- * Orders built-in AI clip actions so the most relevant action for the clip content
- * appears first in the transform palette.
- */
 export function suggestAiActionOrder(
   content: string,
 ): readonly AiClipTransformDefinition[] {

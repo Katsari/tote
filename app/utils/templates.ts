@@ -7,11 +7,6 @@ export interface TemplateBuiltins {
   clipboard?: string
 }
 
-/**
- * Extracts unique user-supplied `{{variable}}` names from a snippet template.
- * Built-in tokens (`date`, `time`, `datetime`, `clipboard`) are resolved automatically
- * and excluded from the returned prompt list.
- */
 export function extractTemplateVariables(content: string): string[] {
   const seen = new Set<string>()
   const names: string[] = []
@@ -26,7 +21,6 @@ export function extractTemplateVariables(content: string): string[] {
   return names
 }
 
-/** Returns true when `content` contains at least one `{{variable}}` or built-in token. */
 export function hasTemplatePlaceholders(content: string): boolean {
   PLACEHOLDER_RE.lastIndex = 0
   return PLACEHOLDER_RE.test(content)
@@ -45,10 +39,6 @@ function formatTimePart(date: Date): string {
   return `${hh}:${min}`
 }
 
-/**
- * Replaces `{{variable}}` placeholders and built-in tokens (`date`, `time`,
- * `datetime`, `clipboard`) without modifying the original template text.
- */
 export function renderTemplate(
   content: string,
   values: Record<string, string>,
