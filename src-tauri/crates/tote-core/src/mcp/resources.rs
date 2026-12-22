@@ -172,14 +172,7 @@ pub(super) fn get_prompt(
                 .iter()
                 .filter(|c| client.allows_collection(c.collection.as_deref()))
                 .filter(|c| match requested_col.as_deref() {
-                    Some(req) => {
-                        let Some(col) = c.collection.as_deref() else {
-                            return false;
-                        };
-                        let req_l = req.to_ascii_lowercase();
-                        let col_l = col.to_ascii_lowercase();
-                        col_l == req_l || col_l.starts_with(&format!("{req_l}/"))
-                    }
+                    Some(req) => crate::db::collection_matches_prefix(c.collection.as_deref(), req),
                     None => true,
                 })
                 .map(RedactedClipDto::from)

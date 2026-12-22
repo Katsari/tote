@@ -12,7 +12,9 @@ use rusqlite::Connection;
 use crate::error::ToteResult;
 
 pub use audit::{McpAuditEntry, McpClient, McpClientPermissions};
-pub use clips::{Clip, ClipFilter, ClipListItem, NewClip, normalize_collection_path};
+pub use clips::{
+    Clip, ClipFilter, ClipListItem, NewClip, collection_matches_prefix, normalize_collection_path,
+};
 pub use rules::{CollectionRule, CollectionRuleInput};
 pub use scratchpad::Scratchpad;
 
@@ -215,13 +217,17 @@ fn restrict_unix_permissions(path: &Path, mode: u32) {
 #[cfg(not(unix))]
 fn restrict_unix_permissions(_path: &Path, _mode: u32) {}
 
+pub fn restrict_private_file(path: &Path) {
+    restrict_unix_permissions(path, 0o600);
+}
+
 fn restrict_db_file_permissions(db_path: &Path) {
-    restrict_unix_permissions(db_path, 0o600);
+    restrict_private_file(db_path);
     if let Some(name) = db_path.file_name().and_then(|n| n.to_str()) {
         for suffix in ["-wal", "-shm"] {
             let sidecar = db_path.with_file_name(format!("{name}{suffix}"));
             if sidecar.exists() {
-                restrict_unix_permissions(&sidecar, 0o600);
+                restrict_private_file(&sidecar);
             }
         }
     }

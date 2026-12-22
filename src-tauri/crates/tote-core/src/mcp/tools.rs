@@ -10,7 +10,10 @@ use uuid::Uuid;
 
 use crate::classifier::{ClipKind, hash_bytes};
 use crate::config::{MCP_AGENT_SOURCE_APP, setting_keys};
-use crate::db::{Clip, McpClient, NewClip, normalize_collection_path, now_ms};
+use crate::db::{
+    Clip, McpClient, NewClip, collection_matches_prefix, normalize_collection_path, now_ms,
+    restrict_private_file,
+};
 use crate::redact::redact_text;
 
 use super::McpServer;
@@ -363,15 +366,6 @@ struct ScratchpadSummaryDto {
     #[serde(skip_serializing_if = "is_false")]
     pinned: bool,
     updated: String,
-}
-
-fn collection_matches_prefix(clip_collection: Option<&str>, requested: &str) -> bool {
-    let Some(col) = clip_collection.and_then(normalize_collection_path) else {
-        return false;
-    };
-    let req_lower = requested.to_ascii_lowercase();
-    let col_lower = col.to_ascii_lowercase();
-    col_lower == req_lower || col_lower.starts_with(&format!("{req_lower}/"))
 }
 
 fn filter_clips_for_query(
@@ -918,11 +912,7 @@ fn tool_push_image(server: &McpServer, _client: &McpClient, args: &Value) -> Val
         let msg = format!("Could not store image copy: {err}");
         return fail_tool(server, "tote_push_image", "failure", &msg, &msg);
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
-    }
+    restrict_private_file(&dest);
 
     let (width, height) = if ext == "png" {
         parse_png_dimensions(&bytes)

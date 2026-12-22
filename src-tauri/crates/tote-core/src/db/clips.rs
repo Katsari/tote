@@ -887,6 +887,18 @@ pub fn normalize_collection_path(raw: &str) -> Option<String> {
     }
 }
 
+pub fn collection_matches_prefix(collection: Option<&str>, prefix: &str) -> bool {
+    let (Some(col), Some(norm_prefix)) = (
+        collection.and_then(normalize_collection_path),
+        normalize_collection_path(prefix),
+    ) else {
+        return false;
+    };
+    let col_lower = col.to_ascii_lowercase();
+    let prefix_lower = norm_prefix.to_ascii_lowercase();
+    col_lower == prefix_lower || col_lower.starts_with(&format!("{prefix_lower}/"))
+}
+
 fn escape_like_prefix(value: &str) -> String {
     value
         .replace('\\', "\\\\")

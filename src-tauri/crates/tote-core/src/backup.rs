@@ -9,7 +9,10 @@ use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use serde::{Deserialize, Serialize};
 
 use crate::config::setting_keys;
-use crate::db::{Clip, CollectionRule, CollectionRuleInput, Db, NewClip, Scratchpad, now_ms};
+use crate::db::{
+    Clip, CollectionRule, CollectionRuleInput, Db, NewClip, Scratchpad, now_ms,
+    restrict_private_file,
+};
 use crate::error::{ToteError, ToteResult};
 
 const BACKUP_VERSION: u32 = 1;
@@ -78,16 +81,6 @@ fn decode_b64_array<const N: usize>(raw: &str, label: &str) -> ToteResult<[u8; N
         .map_err(|_| ToteError::InvalidInput(format!("Backup {label} is corrupted.")))?
         .try_into()
         .map_err(|_| ToteError::InvalidInput(format!("Backup {label} has invalid length.")))
-}
-
-fn set_private_file_mode(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
-    #[cfg(not(unix))]
-    let _ = path;
 }
 
 fn validate_passphrase(passphrase: &str) -> ToteResult<()> {
@@ -181,7 +174,7 @@ pub fn export_encrypted_backup(
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(dest_path, encoded)?;
-    set_private_file_mode(dest_path);
+    restrict_private_file(dest_path);
     Ok(summary)
 }
 
@@ -236,7 +229,7 @@ pub fn import_encrypted_backup(
             let dest = images_dir.join(&img.file_name);
             if !dest.exists() {
                 std::fs::write(&dest, bytes)?;
-                set_private_file_mode(&dest);
+                restrict_private_file(&dest);
             }
             restored_images += 1;
         }

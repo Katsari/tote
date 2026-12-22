@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::classifier::hash_bytes;
-use crate::db::normalize_collection_path;
+use crate::db::{collection_matches_prefix, normalize_collection_path};
 use crate::error::{ToteError, ToteResult};
 
 use super::{Db, bool_to_int, now_ms};
@@ -54,17 +54,9 @@ impl McpClient {
         if allowed.is_empty() {
             return true;
         }
-        let Some(clip_col) = collection.and_then(normalize_collection_path) else {
-            return false;
-        };
-        let clip_lower = clip_col.to_ascii_lowercase();
-        allowed.iter().any(|entry| {
-            let Some(norm) = normalize_collection_path(entry) else {
-                return false;
-            };
-            let entry_lower = norm.to_ascii_lowercase();
-            clip_lower == entry_lower || clip_lower.starts_with(&format!("{entry_lower}/"))
-        })
+        allowed
+            .iter()
+            .any(|entry| collection_matches_prefix(collection, entry))
     }
 }
 
