@@ -5401,7 +5401,7 @@ name = "tote-core"
 version = "0.6.0"
 dependencies = [
  "argon2",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chacha20poly1305",
  "chrono",
  "getrandom 0.2.17",
