@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AiProvider, AppSettings, ClipSortOrder } from '~/types/tote'
+import type { AiProvider, AppSettings, ClipSortOrder, CollectionRule, UpdateCheckResult } from '~/types/tote'
 import { isTauri, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
 import {
   activeModifiersFromKeyboardEvent,
@@ -12,14 +12,17 @@ import {
 } from '~/utils/format'
 import {
   AI_PROVIDER_DEFAULTS,
+  AI_TRANSLATE_LANGUAGES,
   DEFAULT_AI_EFFORT_COMPLEX,
   DEFAULT_AI_EFFORT_QUICK,
+  DEFAULT_AI_TRANSLATE_TARGET,
   DEFAULT_APP_SETTINGS,
   DEFAULT_GLOBAL_SHORTCUT,
   GLOBAL_SHORTCUT_PRESETS,
   resolveProviderBaseUrl,
   resolveProviderChange,
 } from '~/utils/aiConfig'
+import { checkForUpdates } from '~/utils/updates'
 
 const OMARCHY_LUA_SNIPPET = [
   '-- ~/.config/hypr/bindings.lua',
@@ -186,8 +189,12 @@ watch(open, (isOpen) => {
       next.aiBaseUrl = resolveProviderBaseUrl(next.aiProvider, next.aiBaseUrl)
     }
     hydratingDraft = true
-    draft.value = next
-    lastSavedSnapshot = JSON.stringify(next)
+    draft.value = {
+      ...next,
+      aiCustomActions: (next.aiCustomActions ?? []).map(a => ({ ...a })),
+    }
+    lastSavedSnapshot = JSON.stringify(draft.value)
+    void store.refreshCollectionRules()
     nextTick(() => {
       hydratingDraft = false
     })
@@ -203,12 +210,18 @@ watch(open, (isOpen) => {
 }, { immediate: true })
 
 function persistDraft(): Promise<void> {
-  const snapshot = { ...draft.value }
+  const snapshot = {
+    ...draft.value,
+    aiCustomActions: draft.value.aiCustomActions.map(a => ({ ...a })),
+  }
   const encoded = JSON.stringify(snapshot)
   if (encoded === lastSavedSnapshot) return saveQueue
 
   saveQueue = saveQueue.then(async () => {
-    const latest = { ...draft.value }
+    const latest = {
+      ...draft.value,
+      aiCustomActions: draft.value.aiCustomActions.map(a => ({ ...a })),
+    }
     const latestEncoded = JSON.stringify(latest)
     if (latestEncoded === lastSavedSnapshot) return
     saveState.value = 'saving'
@@ -247,6 +260,8 @@ watch(
     draft.value.aiProvider,
     draft.value.aiEffortQuick,
     draft.value.aiEffortComplex,
+    draft.value.aiTranslateTarget,
+    draft.value.aiVisionEnabled,
     draft.value.globalShortcut,
     draft.value.historyLimit,
     draft.value.clipSortOrder,
@@ -272,6 +287,8 @@ watch(
     draft.value.aiApiKey,
     draft.value.aiBaseUrl,
     draft.value.aiModel,
+    draft.value.aiModelQuick,
+    draft.value.aiModelComplex,
     draft.value.ignoredApps,
   ],
   () => {
@@ -284,11 +301,171 @@ const activeDefaults = computed(() => {
   return AI_PROVIDER_DEFAULTS[draft.value.aiProvider]
 })
 
+const translateLanguageOptions: Array<{ label: string, value: string }> = AI_TRANSLATE_LANGUAGES.map(lang => ({
+  label: lang,
+  value: lang,
+}))
+
+const testingAi = ref(false)
+const aiTestStatus = ref<{ ok: boolean, message: string } | null>(null)
+const newCustomLabel = ref('')
+const newCustomPrompt = ref('')
+
+const newRuleName = ref('')
+const newRuleApp = ref('')
+const newRuleDomain = ref('')
+const newRuleRegex = ref('')
+const newRuleCollection = ref('')
+const newRuleExpireMinutes = ref('')
+
+const backupPassphrase = ref('')
+const backupPath = ref('')
+const backupBusy = ref(false)
+
+const checkingUpdates = ref(false)
+const updateResult = ref<UpdateCheckResult | null>(null)
+const updateError = ref<string | null>(null)
+
 function handleProviderChange(provider: AiProvider) {
   const next = resolveProviderChange(draft.value, provider)
   draft.value.aiProvider = next.aiProvider
   draft.value.aiBaseUrl = next.aiBaseUrl
   draft.value.aiModel = next.aiModel
+  aiTestStatus.value = null
+}
+
+async function runAiConnectionTest() {
+  if (testingAi.value) return
+  testingAi.value = true
+  aiTestStatus.value = null
+  try {
+    const { testAiConnection } = await import('~/utils/aiActions')
+    const res = await testAiConnection({ ...draft.value })
+    aiTestStatus.value = {
+      ok: true,
+      message: `Connected to ${res.model} in ${res.latencyMs} ms.`,
+    }
+    toast.add({ title: 'AI connection verified' })
+  }
+  catch (err) {
+    aiTestStatus.value = {
+      ok: false,
+      message: formatUserError(err, 'Check your API key, base URL, and model name.'),
+    }
+  }
+  finally {
+    testingAi.value = false
+  }
+}
+
+function addCustomAiAction() {
+  const label = newCustomLabel.value.trim()
+  const prompt = newCustomPrompt.value.trim()
+  if (!label || !prompt) return
+  draft.value.aiCustomActions = [
+    ...draft.value.aiCustomActions,
+    { id: `custom-${Date.now()}`, label, prompt },
+  ]
+  newCustomLabel.value = ''
+  newCustomPrompt.value = ''
+  void persistDraft()
+}
+
+function removeCustomAiAction(id: string) {
+  draft.value.aiCustomActions = draft.value.aiCustomActions.filter(a => a.id !== id)
+  void persistDraft()
+}
+
+async function addCollectionRule() {
+  const mins = Number(newRuleExpireMinutes.value.trim())
+  const saved = await store.saveCollectionRule({
+    name: newRuleName.value.trim(),
+    enabled: true,
+    matchSourceApp: newRuleApp.value.trim() || null,
+    matchUrlDomain: newRuleDomain.value.trim() || null,
+    matchRegex: newRuleRegex.value.trim() || null,
+    targetCollection: newRuleCollection.value.trim() || null,
+    expireAfterMinutes: Number.isFinite(mins) && mins > 0 ? Math.floor(mins) : null,
+  })
+  if (saved) {
+    newRuleName.value = ''
+    newRuleApp.value = ''
+    newRuleDomain.value = ''
+    newRuleRegex.value = ''
+    newRuleCollection.value = ''
+    newRuleExpireMinutes.value = ''
+  }
+}
+
+function toggleRuleEnabled(rule: CollectionRule, enabled: boolean) {
+  void store.saveCollectionRule({ ...rule, enabled })
+}
+
+async function runExportBackup() {
+  if (backupBusy.value) return
+  backupBusy.value = true
+  try {
+    const res = await bridge.exportEncryptedBackup(backupPassphrase.value, backupPath.value || null)
+    backupPath.value = res.path
+    toast.add({
+      title: 'Backup exported',
+      description: `${res.clipCount} clips saved to ${res.path}.`,
+    })
+  }
+  catch (err) {
+    toast.add({
+      title: 'Backup export failed',
+      description: formatUserError(err, 'Enter a passphrase with at least 6 characters.'),
+      color: 'error',
+    })
+  }
+  finally {
+    backupBusy.value = false
+  }
+}
+
+async function runImportBackup() {
+  if (backupBusy.value) return
+  backupBusy.value = true
+  try {
+    const res = await bridge.importEncryptedBackup(backupPath.value, backupPassphrase.value)
+    await Promise.all([
+      store.refreshClips(),
+      store.refreshCollections(),
+      store.loadScratchpads(),
+      store.refreshCollectionRules(),
+    ])
+    toast.add({
+      title: 'Backup imported',
+      description: `${res.clipCount} clips and ${res.ruleCount} rules restored.`,
+    })
+  }
+  catch (err) {
+    toast.add({
+      title: 'Backup import failed',
+      description: formatUserError(err, 'Check the file path and passphrase, then try again.'),
+      color: 'error',
+    })
+  }
+  finally {
+    backupBusy.value = false
+  }
+}
+
+async function runUpdateCheck() {
+  if (checkingUpdates.value) return
+  checkingUpdates.value = true
+  updateError.value = null
+  try {
+    const current = store.health.value?.version || '0.5.3'
+    updateResult.value = await checkForUpdates(current)
+  }
+  catch (err) {
+    updateError.value = formatUserError(err, 'Could not reach GitHub Releases. Try again later.')
+  }
+  finally {
+    checkingUpdates.value = false
+  }
 }
 
 async function copyHyprlandConfig() {
@@ -471,6 +648,65 @@ async function openLogsFolder() {
                 <span class="text-[11px] leading-snug text-[var(--tote-text-muted)]">
                   Quick: clean up, summarize, translate. Complex: explain error, agent prompt, screenshot, bundle. Values: provider-default, none, minimal, low, medium, high, xhigh, max.
                 </span>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2.5">
+                <label class="flex flex-col gap-1.5">
+                  <span class="font-medium text-[var(--tote-text)]">Quick model (optional)</span>
+                  <UInput v-model="draft.aiModelQuick" size="sm" autocomplete="off" spellcheck="false" :placeholder="activeDefaults?.model" class="w-full font-mono" />
+                </label>
+                <label class="flex flex-col gap-1.5">
+                  <span class="font-medium text-[var(--tote-text)]">Complex model (optional)</span>
+                  <UInput v-model="draft.aiModelComplex" size="sm" autocomplete="off" spellcheck="false" :placeholder="activeDefaults?.model" class="w-full font-mono" />
+                </label>
+              </div>
+
+              <label class="flex flex-col gap-1.5">
+                <span class="font-medium text-[var(--tote-text)]">Translate target language</span>
+                <USelect v-model="draft.aiTranslateTarget" :items="translateLanguageOptions" value-key="value" label-key="label" size="sm" :placeholder="DEFAULT_AI_TRANSLATE_TARGET" class="w-full" />
+              </label>
+
+              <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
+                <div class="min-w-0">
+                  <p class="font-medium text-[var(--tote-text)]">Send screenshot images with AI</p>
+                  <p class="text-[11px] text-[var(--tote-text-muted)]">Attach the image file when running screenshot context. When off, only redacted OCR text is sent.</p>
+                </div>
+                <USwitch v-model="draft.aiVisionEnabled" size="sm" class="shrink-0" />
+              </label>
+
+              <div class="flex items-center gap-2">
+                <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-check-round" :loading="testingAi" @click="void runAiConnectionTest()">
+                  Test connection
+                </UButton>
+                <span v-if="aiTestStatus" class="min-w-0 flex-1 text-[11px]" :class="aiTestStatus.ok ? 'text-[var(--tote-text-muted)]' : 'text-[var(--tote-danger)]'">
+                  {{ aiTestStatus.message }}
+                </span>
+              </div>
+
+              <div class="flex flex-col gap-2 rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] p-3">
+                <span class="font-medium text-[var(--tote-text)]">Custom AI actions</span>
+                <div v-for="preset in draft.aiCustomActions" :key="preset.id" class="flex items-start justify-between gap-2 rounded-sm bg-[var(--tote-surface)] px-2.5 py-1.5">
+                  <div class="min-w-0">
+                    <p class="truncate font-medium text-[var(--tote-text)]">{{ preset.label }}</p>
+                    <p class="truncate text-[11px] text-[var(--tote-text-muted)]">{{ preset.prompt }}</p>
+                  </div>
+                  <UButton type="button" size="xs" color="neutral" variant="ghost" icon="i-coolicons-close-round" :aria-label="`Remove ${preset.label}`" @click="removeCustomAiAction(preset.id)" />
+                </div>
+                <div class="grid grid-cols-1 gap-2 pt-1">
+                  <label class="flex flex-col gap-1">
+                    <span class="text-[11px] text-[var(--tote-text-muted)]">Action name</span>
+                    <UInput v-model="newCustomLabel" size="xs" placeholder="JSON to Zod" autocomplete="off" />
+                  </label>
+                  <label class="flex flex-col gap-1">
+                    <span class="text-[11px] text-[var(--tote-text-muted)]">Prompt instruction</span>
+                    <UInput v-model="newCustomPrompt" size="xs" placeholder="Convert this JSON object into a TypeScript Zod schema" autocomplete="off" />
+                  </label>
+                  <div>
+                    <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-circle-plus-round" :disabled="!newCustomLabel.trim() || !newCustomPrompt.trim()" @click="addCustomAiAction">
+                      Add action
+                    </UButton>
+                  </div>
+                </div>
               </div>
             </template>
           </div>
@@ -725,6 +961,100 @@ async function openLogsFolder() {
                 </div>
                 <USwitch v-model="draft.mcpAllowReadLatest" size="sm" class="shrink-0" />
               </label>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-3 border-t border-[var(--tote-border)] pt-5">
+            <div>
+              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Auto-rules</h3>
+              <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Route new clips into a collection or set an expiry time by app, domain, or regex.</p>
+            </div>
+
+            <div v-if="store.collectionRules.value.length > 0" class="flex flex-col gap-1.5">
+              <div v-for="rule in store.collectionRules.value" :key="rule.id" class="flex items-center justify-between gap-2 rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] px-2.5 py-2">
+                <div class="min-w-0">
+                  <p class="truncate font-medium text-[var(--tote-text)]">{{ rule.name }}</p>
+                  <p class="truncate font-mono text-[11px] text-[var(--tote-text-muted)]">
+                    {{ [rule.matchSourceApp && `app:${rule.matchSourceApp}`, rule.matchUrlDomain && `domain:${rule.matchUrlDomain}`, rule.matchRegex && `/${rule.matchRegex}/`, rule.targetCollection && `-> ${rule.targetCollection}`, rule.expireAfterMinutes && `expire ${rule.expireAfterMinutes}m`].filter(Boolean).join('  ') }}
+                  </p>
+                </div>
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <USwitch :model-value="rule.enabled" size="xs" :aria-label="`Enable rule ${rule.name}`" @update:model-value="(val) => toggleRuleEnabled(rule, Boolean(val))" />
+                  <UButton type="button" size="xs" color="neutral" variant="ghost" icon="i-coolicons-close-round" :aria-label="`Delete rule ${rule.name}`" @click="void store.deleteCollectionRule(rule.id)" />
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] p-3">
+              <label class="col-span-2 flex flex-col gap-1">
+                <span class="text-[11px] text-[var(--tote-text-muted)]">Rule name</span>
+                <UInput v-model="newRuleName" size="xs" placeholder="GitHub pull requests" autocomplete="off" />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-[11px] text-[var(--tote-text-muted)]">Source app</span>
+                <UInput v-model="newRuleApp" size="xs" placeholder="DataGrip" autocomplete="off" />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-[11px] text-[var(--tote-text-muted)]">URL domain</span>
+                <UInput v-model="newRuleDomain" size="xs" placeholder="github.com" autocomplete="off" class="font-mono" />
+              </label>
+              <label class="col-span-2 flex flex-col gap-1">
+                <span class="text-[11px] text-[var(--tote-text-muted)]">Content regex</span>
+                <UInput v-model="newRuleRegex" size="xs" placeholder="/pull/\d+" autocomplete="off" class="font-mono" />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-[11px] text-[var(--tote-text-muted)]">Target collection</span>
+                <UInput v-model="newRuleCollection" size="xs" placeholder="Work/PRs" autocomplete="off" />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-[11px] text-[var(--tote-text-muted)]">Expire after (minutes)</span>
+                <UInput v-model="newRuleExpireMinutes" size="xs" type="number" min="1" placeholder="60" autocomplete="off" class="font-mono" />
+              </label>
+              <div class="col-span-2 pt-0.5">
+                <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-circle-plus-round" :disabled="!newRuleName.trim()" @click="void addCollectionRule()">
+                  Add rule
+                </UButton>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-3 border-t border-[var(--tote-border)] pt-5">
+            <div>
+              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Encrypted backup</h3>
+              <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Export or restore clips, images, scratchpads, and rules using a local passphrase. API keys are never exported.</p>
+            </div>
+            <label class="flex flex-col gap-1">
+              <span class="font-medium text-[var(--tote-text)]">Backup passphrase</span>
+              <UInput v-model="backupPassphrase" type="password" size="sm" placeholder="At least 6 characters" autocomplete="off" class="w-full font-mono" />
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="font-medium text-[var(--tote-text)]">Backup file path</span>
+              <UInput v-model="backupPath" size="sm" placeholder="~/tote-backup-2026-12-22.tote-backup" autocomplete="off" class="w-full font-mono" />
+            </label>
+            <div class="flex flex-wrap items-center gap-2">
+              <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-download-round" :loading="backupBusy" :disabled="backupPassphrase.length < 6" @click="void runExportBackup()">
+                Export backup
+              </UButton>
+              <UButton type="button" size="xs" color="neutral" variant="ghost" icon="i-coolicons-upload-round" :loading="backupBusy" :disabled="backupPassphrase.length < 6 || !backupPath.trim()" @click="void runImportBackup()">
+                Import backup
+              </UButton>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-2.5 border-t border-[var(--tote-border)] pt-5">
+            <div>
+              <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Updates</h3>
+              <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Current version: v{{ store.health.value?.version || '0.5.3' }}. Checks GitHub Releases only when you click.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-reload-round" :loading="checkingUpdates" @click="void runUpdateCheck()">
+                Check for updates
+              </UButton>
+              <span v-if="updateError" class="text-[11px] text-[var(--tote-danger)]">{{ updateError }}</span>
+              <span v-else-if="updateResult && !updateResult.updateAvailable" class="text-[11px] text-[var(--tote-text-muted)]">You have the latest version (v{{ updateResult.latestVersion }}).</span>
+              <UButton v-else-if="updateResult?.updateAvailable" type="button" size="xs" color="primary" variant="soft" icon="i-coolicons-arrow-up-right-round" @click="void bridge.openExternalUrl(updateResult.releaseUrl)">
+                Download v{{ updateResult.latestVersion }}
+              </UButton>
             </div>
           </div>
 

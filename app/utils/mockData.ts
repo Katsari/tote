@@ -307,7 +307,7 @@ const STRESS_THUMB_DATA_URI =
   )
 
 function generateExtraMockClips(extraCount: number, now: number, startNum: number): Clip[] {
-  const out: Clip[] = new Array(extraCount)
+  const out: Clip[] = Array.from({ length: extraCount })
   // Deterministic LCG for reproducible benchmarks.
   let seed = 0x517CC1B7
   const nextRand = () => {
@@ -453,8 +453,26 @@ export function createSeedScratchpads(): Scratchpad[] {
 export function createSeedMcpClients(): McpClient[] {
   const now = Date.now()
   return [
-    { id: 'mcp-1', name: 'Claude Code', approved: true, createdAt: now - 86_400_000 * 3 },
-    { id: 'mcp-2', name: 'Local client', approved: true, createdAt: now - 86_400_000 },
+    {
+      id: 'mcp-1',
+      name: 'Claude Code',
+      approved: true,
+      canRead: true,
+      canPush: true,
+      canWriteScratchpad: true,
+      allowedCollections: null,
+      createdAt: now - 86_400_000 * 3,
+    },
+    {
+      id: 'mcp-2',
+      name: 'Local client',
+      approved: true,
+      canRead: true,
+      canPush: false,
+      canWriteScratchpad: false,
+      allowedCollections: ['Work'],
+      createdAt: now - 86_400_000,
+    },
   ]
 }
 

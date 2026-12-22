@@ -234,10 +234,10 @@ impl Db {
         for row in rows {
             let (id, image_path) = row?;
             ids_to_delete.push(id);
-            if let Some(path) = image_path {
-                if !path.trim().is_empty() {
-                    orphaned_images.push(path);
-                }
+            if let Some(path) = image_path
+                && !path.trim().is_empty()
+            {
+                orphaned_images.push(path);
             }
         }
         drop(stmt);
@@ -572,12 +572,13 @@ impl Db {
             ));
         }
 
-        let (kind, language) = if existing.kind == ClipKind::Image || existing.kind == ClipKind::File {
-            (existing.kind, existing.language)
-        } else {
-            let class = classify_text(content);
-            (class.kind, class.language)
-        };
+        let (kind, language) =
+            if existing.kind == ClipKind::Image || existing.kind == ClipKind::File {
+                (existing.kind, existing.language)
+            } else {
+                let class = classify_text(content);
+                (class.kind, class.language)
+            };
         let preview = make_preview(content, PREVIEW_MAX_CHARS);
         let byte_size = content.len() as i64;
 
@@ -712,6 +713,37 @@ impl Db {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    pub fn get_mcp_allowed_clip(&self, id: &str) -> ToteResult<Option<Clip>> {
+        let now = now_ms();
+        let clip = self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {CLIP_COLUMNS_PREFIXED}
+                     FROM clips c
+                     WHERE c.id = ?1
+                       AND (c.pinned = 1 OR c.mcp_shared = 1)
+                       AND (c.expires_at IS NULL OR c.expires_at > ?2 OR c.pinned = 1)"
+                ),
+                params![id, now],
+                row_to_clip,
+            )
+            .optional()?;
+        Ok(clip)
+    }
+
+    pub fn list_all_clips_for_backup(&self) -> ToteResult<Vec<Clip>> {
+        let now = now_ms();
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CLIP_COLUMNS_PREFIXED}
+             FROM clips c
+             WHERE c.expires_at IS NULL OR c.expires_at > ?1 OR c.pinned = 1
+             ORDER BY c.updated_at DESC"
+        ))?;
+        let rows = stmt.query_map(params![now], row_to_clip)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     pub fn list_collections(&self) -> ToteResult<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT DISTINCT collection FROM clips
@@ -818,27 +850,27 @@ fn append_filter_clauses(sql: &mut String, values: &mut Vec<Value>, filter: &Cli
         values.push(Value::Integer(bool_to_int(pinned)));
         sql.push_str(&format!(" AND c.pinned = ?{}", values.len()));
     }
-    if let Some(ref collection) = filter.collection {
-        if let Some(normalized) = normalize_collection_path(collection) {
-            let prefix = format!("{}/%", escape_like_prefix(&normalized));
-            values.push(Value::Text(normalized));
-            let exact_idx = values.len();
-            values.push(Value::Text(prefix));
-            let prefix_idx = values.len();
-            sql.push_str(&format!(
-                " AND (c.collection = ?{exact_idx} OR c.collection LIKE ?{prefix_idx} ESCAPE '\\')"
-            ));
-        }
+    if let Some(ref collection) = filter.collection
+        && let Some(normalized) = normalize_collection_path(collection)
+    {
+        let prefix = format!("{}/%", escape_like_prefix(&normalized));
+        values.push(Value::Text(normalized));
+        let exact_idx = values.len();
+        values.push(Value::Text(prefix));
+        let prefix_idx = values.len();
+        sql.push_str(&format!(
+            " AND (c.collection = ?{exact_idx} OR c.collection LIKE ?{prefix_idx} ESCAPE '\\')"
+        ));
     }
     if let Some(mcp_shared) = filter.mcp_shared {
         values.push(Value::Integer(bool_to_int(mcp_shared)));
         sql.push_str(&format!(" AND c.mcp_shared = ?{}", values.len()));
     }
-    if let Some(ref source_app) = filter.source_app {
-        if !source_app.trim().is_empty() {
-            values.push(Value::Text(source_app.trim().to_string()));
-            sql.push_str(&format!(" AND c.source_app = ?{}", values.len()));
-        }
+    if let Some(ref source_app) = filter.source_app
+        && !source_app.trim().is_empty()
+    {
+        values.push(Value::Text(source_app.trim().to_string()));
+        sql.push_str(&format!(" AND c.source_app = ?{}", values.len()));
     }
 }
 
@@ -853,6 +885,18 @@ pub fn normalize_collection_path(raw: &str) -> Option<String> {
     } else {
         Some(parts.join("/"))
     }
+}
+
+pub fn collection_matches_prefix(collection: Option<&str>, prefix: &str) -> bool {
+    let (Some(col), Some(norm_prefix)) = (
+        collection.and_then(normalize_collection_path),
+        normalize_collection_path(prefix),
+    ) else {
+        return false;
+    };
+    let col_lower = col.to_ascii_lowercase();
+    let prefix_lower = norm_prefix.to_ascii_lowercase();
+    col_lower == prefix_lower || col_lower.starts_with(&format!("{prefix_lower}/"))
 }
 
 fn escape_like_prefix(value: &str) -> String {
@@ -1277,13 +1321,19 @@ mod tests {
             .upsert_clip_at(NewClip::from_text("root work".into(), None, t), t)
             .unwrap();
         let sub_clip = db
-            .upsert_clip_at(NewClip::from_text("client query".into(), None, t + 1), t + 1)
+            .upsert_clip_at(
+                NewClip::from_text("client query".into(), None, t + 1),
+                t + 1,
+            )
             .unwrap();
         let deep_clip = db
             .upsert_clip_at(NewClip::from_text("deep sql".into(), None, t + 2), t + 2)
             .unwrap();
         let sibling_prefix = db
-            .upsert_clip_at(NewClip::from_text("unrelated workflow".into(), None, t + 3), t + 3)
+            .upsert_clip_at(
+                NewClip::from_text("unrelated workflow".into(), None, t + 3),
+                t + 3,
+            )
             .unwrap();
 
         let root_clip = db.set_collection(&root_clip.id, Some("  Work  ")).unwrap();
@@ -1293,7 +1343,8 @@ mod tests {
         let deep_clip = db
             .set_collection(&deep_clip.id, Some("Work//Client A/SQL"))
             .unwrap();
-        db.set_collection(&sibling_prefix.id, Some("Workflow")).unwrap();
+        db.set_collection(&sibling_prefix.id, Some("Workflow"))
+            .unwrap();
 
         assert_eq!(root_clip.collection.as_deref(), Some("Work"));
         assert_eq!(sub_clip.collection.as_deref(), Some("Work/Client A"));
@@ -1356,7 +1407,11 @@ mod tests {
         let repaired = db.repair_image_paths(&tmp_dir).unwrap();
         assert_eq!(repaired, 1);
         assert_eq!(
-            db.get_clip(&saved.id).unwrap().unwrap().image_path.as_deref(),
+            db.get_clip(&saved.id)
+                .unwrap()
+                .unwrap()
+                .image_path
+                .as_deref(),
             Some(file_path.to_string_lossy().as_ref())
         );
         assert_eq!(
@@ -1375,20 +1430,35 @@ mod tests {
     fn clip_summaries_omit_large_text_but_keep_color_and_image_ocr_hint() {
         let db = Db::open_in_memory().unwrap();
         let big = "SELECT id FROM clips; ".repeat(200);
-        db.upsert_clip_at(NewClip::from_text(big, Some("DataGrip".into()), 1000), 1000).unwrap();
-        db.upsert_clip_at(NewClip::from_text("#295244".into(), Some("Figma".into()), 2000), 2000).unwrap();
+        db.upsert_clip_at(NewClip::from_text(big, Some("DataGrip".into()), 1000), 1000)
+            .unwrap();
+        db.upsert_clip_at(
+            NewClip::from_text("#295244".into(), Some("Figma".into()), 2000),
+            2000,
+        )
+        .unwrap();
 
-        let summaries = db.list_clip_summaries_at(&ClipFilter::default(), 3000).unwrap();
+        let summaries = db
+            .list_clip_summaries_at(&ClipFilter::default(), 3000)
+            .unwrap();
         assert_eq!(summaries.len(), 2);
-        let color = summaries.iter().find(|s| s.clip.kind == ClipKind::Color).unwrap();
-        let code = summaries.iter().find(|s| s.clip.kind == ClipKind::Code).unwrap();
+        let color = summaries
+            .iter()
+            .find(|s| s.clip.kind == ClipKind::Color)
+            .unwrap();
+        let code = summaries
+            .iter()
+            .find(|s| s.clip.kind == ClipKind::Code)
+            .unwrap();
         assert!(color.summary);
         assert_eq!(color.clip.content, "#295244");
         assert!(code.summary);
         assert_eq!(code.clip.content, "");
         assert!(!code.clip.preview.is_empty());
 
-        let search_res = db.search_clip_summaries_at("clips", &ClipFilter::default(), 3000).unwrap();
+        let search_res = db
+            .search_clip_summaries_at("clips", &ClipFilter::default(), 3000)
+            .unwrap();
         assert_eq!(search_res.len(), 1);
         assert_eq!(search_res[0].clip.content, "");
     }
@@ -1396,20 +1466,33 @@ mod tests {
     #[test]
     fn rename_merge_and_delete_collection_updates_descendants_and_order() {
         let db = Db::open_in_memory().unwrap();
-        let c1 = db.upsert_clip_at(NewClip::from_text("one".into(), None, 100), 100).unwrap();
-        let c2 = db.upsert_clip_at(NewClip::from_text("two".into(), None, 200), 200).unwrap();
-        let c3 = db.upsert_clip_at(NewClip::from_text("three".into(), None, 300), 300).unwrap();
+        let c1 = db
+            .upsert_clip_at(NewClip::from_text("one".into(), None, 100), 100)
+            .unwrap();
+        let c2 = db
+            .upsert_clip_at(NewClip::from_text("two".into(), None, 200), 200)
+            .unwrap();
+        let c3 = db
+            .upsert_clip_at(NewClip::from_text("three".into(), None, 300), 300)
+            .unwrap();
         db.set_collection(&c1.id, Some("Work")).unwrap();
         db.set_collection(&c2.id, Some("Work/Client A")).unwrap();
         db.set_collection(&c3.id, Some("Archive")).unwrap();
-        db.set_collection_order(&["Work".into(), "Work/Client A".into(), "Archive".into()]).unwrap();
+        db.set_collection_order(&["Work".into(), "Work/Client A".into(), "Archive".into()])
+            .unwrap();
 
         assert!(db.rename_collection("Work", "Work/Client A/Sub").is_err());
 
         let moved = db.rename_collection("Work", "Projects").unwrap();
         assert_eq!(moved, 2);
-        assert_eq!(db.get_clip(&c1.id).unwrap().unwrap().collection.as_deref(), Some("Projects"));
-        assert_eq!(db.get_clip(&c2.id).unwrap().unwrap().collection.as_deref(), Some("Projects/Client A"));
+        assert_eq!(
+            db.get_clip(&c1.id).unwrap().unwrap().collection.as_deref(),
+            Some("Projects")
+        );
+        assert_eq!(
+            db.get_clip(&c2.id).unwrap().unwrap().collection.as_deref(),
+            Some("Projects/Client A")
+        );
         assert_eq!(
             db.get_collection_order().unwrap(),
             vec!["Projects", "Projects/Client A", "Archive"]
@@ -1417,8 +1500,14 @@ mod tests {
 
         let merged = db.rename_collection("Projects", "Archive").unwrap();
         assert_eq!(merged, 2);
-        assert_eq!(db.get_clip(&c1.id).unwrap().unwrap().collection.as_deref(), Some("Archive"));
-        assert_eq!(db.get_clip(&c2.id).unwrap().unwrap().collection.as_deref(), Some("Archive/Client A"));
+        assert_eq!(
+            db.get_clip(&c1.id).unwrap().unwrap().collection.as_deref(),
+            Some("Archive")
+        );
+        assert_eq!(
+            db.get_clip(&c2.id).unwrap().unwrap().collection.as_deref(),
+            Some("Archive/Client A")
+        );
 
         let cleared = db.delete_collection("Archive").unwrap();
         assert_eq!(cleared, 3);

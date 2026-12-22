@@ -68,10 +68,10 @@ fn extract_host_and_query(raw: &str) -> Option<(String, String, Option<String>)>
 
 fn strip_port(authority: &str) -> &str {
     // Handle IPv6 bracketed host `[::1]:8080`
-    if let Some(rest) = authority.strip_prefix('[') {
-        if let Some((host, _)) = rest.split_once(']') {
-            return host;
-        }
+    if let Some(rest) = authority.strip_prefix('[')
+        && let Some((host, _)) = rest.split_once(']')
+    {
+        return host;
     }
     authority.split(':').next().unwrap_or(authority)
 }
@@ -177,7 +177,12 @@ fn has_sensitive_query(query: Option<&str>) -> bool {
         return false;
     };
     q.split('&').any(|pair| {
-        let key = pair.split('=').next().unwrap_or("").trim().to_ascii_lowercase();
+        let key = pair
+            .split('=')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
         SENSITIVE_QUERY_KEYS.contains(&key.as_str())
     })
 }
@@ -241,12 +246,12 @@ fn extract_meta_content(html: &str, key: &str) -> Option<String> {
     for m in tag_re.find_iter(html) {
         let tag = m.as_str();
         let name = extract_attr(tag, "property").or_else(|| extract_attr(tag, "name"));
-        if name.as_deref().map(str::to_ascii_lowercase).as_deref() == Some(key_lower.as_str()) {
-            if let Some(content) = extract_attr(tag, "content") {
-                let cleaned = decode_html_entities(&content);
-                if !cleaned.is_empty() {
-                    return Some(cleaned);
-                }
+        if name.as_deref().map(str::to_ascii_lowercase).as_deref() == Some(key_lower.as_str())
+            && let Some(content) = extract_attr(tag, "content")
+        {
+            let cleaned = decode_html_entities(&content);
+            if !cleaned.is_empty() {
+                return Some(cleaned);
             }
         }
     }
@@ -317,10 +322,10 @@ fn build_http_agent() -> ureq::Agent {
 
 pub fn fetch_url_preview(raw_url: &str) -> ToteResult<UrlPreview> {
     let trimmed = raw_url.trim();
-    if let Ok(cache) = preview_cache().lock() {
-        if let Some(hit) = cache.get(trimmed) {
-            return Ok(hit.clone());
-        }
+    if let Ok(cache) = preview_cache().lock()
+        && let Some(hit) = cache.get(trimmed)
+    {
+        return Ok(hit.clone());
     }
 
     let (mut current_url, mut domain) = match validate_public_url(trimmed) {
@@ -360,11 +365,17 @@ pub fn fetch_url_preview(raw_url: &str) -> ToteResult<UrlPreview> {
             .header("User-Agent", "Mozilla/5.0 (compatible; Tote/0.1)")
             .header("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1")
             .call()
-            .map_err(|err| ToteError::InvalidInput(format!("Could not fetch URL preview: {err}")))?;
+            .map_err(|err| {
+                ToteError::InvalidInput(format!("Could not fetch URL preview: {err}"))
+            })?;
 
         let status = response.status().as_u16();
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
-            let Some(location) = response.headers().get("location").and_then(|v| v.to_str().ok()) else {
+            let Some(location) = response
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+            else {
                 final_response = Some(response);
                 break;
             };
@@ -512,9 +523,12 @@ mod tests {
             resolve_redirect_url("https://example.com/a", "/b").as_deref(),
             Some("https://example.com/b")
         );
-        assert!(validate_public_url(
-            &resolve_redirect_url("https://example.com/a", "http://127.0.0.1:8080/secret").unwrap()
-        )
-        .is_err());
+        assert!(
+            validate_public_url(
+                &resolve_redirect_url("https://example.com/a", "http://127.0.0.1:8080/secret")
+                    .unwrap()
+            )
+            .is_err()
+        );
     }
 }

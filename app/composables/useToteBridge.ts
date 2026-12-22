@@ -1,10 +1,14 @@
 import type {
   AppSettings,
+  BackupSummary,
   Clip,
   ClipFilter,
+  CollectionRule,
+  CollectionRuleInput,
   HealthStatus,
   McpAuditEntry,
   McpClient,
+  McpClientPermissions,
   McpSettings,
   OcrStatus,
   PasteOptions,
@@ -37,6 +41,7 @@ let mockSearchHaystack = new Map<string, string>()
 let mockScratchpads: Scratchpad[] | null = null
 let mockMcpClients: McpClient[] | null = null
 let mockMcpAuditLog: McpAuditEntry[] | null = null
+let mockCollectionRules: CollectionRule[] | null = null
 let mockAppSettings: AppSettings | null = null
 let mockActiveBundle: string | null = null
 let mockCollectionOrder: string[] = []
@@ -166,7 +171,7 @@ export function useToteBridge() {
     const { clips } = ensureMocks()
     return {
       app: 'tote',
-      version: '0.1.0',
+      version: '0.5.3',
       displayServer: 'browser',
       docked: mockDocked,
       globalShortcut: DEFAULT_APP_SETTINGS.globalShortcut,
@@ -454,6 +459,108 @@ export function useToteBridge() {
       entryHash: `mock-hash-${Date.now()}`,
     })
     return { ...client }
+  }
+
+  async function setMcpClientPermissions(
+    id: string,
+    permissions: McpClientPermissions,
+  ): Promise<McpClient> {
+    if (isTauri()) {
+      return tauriInvoke<McpClient>('set_mcp_client_permissions', { id, permissions })
+    }
+    const { mcpClients, mcpAuditLog } = ensureMocks()
+    const client = mcpClients.find(c => c.id === id)
+    if (!client) throw new Error('MCP client not found')
+    client.canRead = permissions.canRead
+    client.canPush = permissions.canPush
+    client.canWriteScratchpad = permissions.canWriteScratchpad
+    client.allowedCollections = permissions.allowedCollections?.length
+      ? [...permissions.allowedCollections]
+      : null
+    mcpAuditLog.unshift({
+      id: `audit-${Date.now()}`,
+      timestamp: Date.now(),
+      clientName: client.name,
+      toolName: 'mcp.client.permissions',
+      outcome: 'success',
+      clipCount: 0,
+      reason: null,
+      prevHash: mcpAuditLog[0]?.entryHash ?? '0'.repeat(64),
+      entryHash: `mock-hash-${Date.now()}`,
+    })
+    return { ...client }
+  }
+
+  async function listCollectionRules(): Promise<CollectionRule[]> {
+    if (isTauri()) return tauriInvoke<CollectionRule[]>('list_collection_rules')
+    if (!mockCollectionRules) mockCollectionRules = []
+    return mockCollectionRules.map(r => ({ ...r }))
+  }
+
+  async function upsertCollectionRule(rule: CollectionRuleInput): Promise<CollectionRule> {
+    if (isTauri()) return tauriInvoke<CollectionRule>('upsert_collection_rule', { rule })
+    if (!mockCollectionRules) mockCollectionRules = []
+    const id = rule.id?.trim() || `rule-${Date.now()}`
+    const existingIdx = mockCollectionRules.findIndex(r => r.id === id)
+    const next: CollectionRule = {
+      id,
+      name: rule.name.trim(),
+      enabled: rule.enabled,
+      matchSourceApp: rule.matchSourceApp?.trim() || null,
+      matchUrlDomain: rule.matchUrlDomain?.trim() || null,
+      matchRegex: rule.matchRegex?.trim() || null,
+      targetCollection: rule.targetCollection?.trim() || null,
+      expireAfterMinutes: rule.expireAfterMinutes && rule.expireAfterMinutes > 0 ? rule.expireAfterMinutes : null,
+      createdAt: existingIdx >= 0 ? mockCollectionRules[existingIdx]!.createdAt : Date.now(),
+    }
+    if (existingIdx >= 0) mockCollectionRules[existingIdx] = next
+    else mockCollectionRules.push(next)
+    return { ...next }
+  }
+
+  async function deleteCollectionRule(id: string): Promise<boolean> {
+    if (isTauri()) return tauriInvoke<boolean>('delete_collection_rule', { id })
+    if (!mockCollectionRules) return false
+    const idx = mockCollectionRules.findIndex(r => r.id === id)
+    if (idx < 0) return false
+    mockCollectionRules.splice(idx, 1)
+    return true
+  }
+
+  async function exportEncryptedBackup(
+    passphrase: string,
+    path?: string | null,
+  ): Promise<BackupSummary> {
+    if (isTauri()) {
+      return tauriInvoke<BackupSummary>('export_encrypted_backup', { passphrase, path: path ?? null })
+    }
+    if (passphrase.length < 6) throw new Error('Passphrase must be at least 6 characters.')
+    const { clips, scratchpads } = ensureMocks()
+    return {
+      clipCount: clips.length,
+      imageCount: clips.filter(c => c.kind === 'image').length,
+      scratchpadCount: scratchpads.length,
+      ruleCount: mockCollectionRules?.length ?? 0,
+      path: path?.trim() || '~/tote-backup-preview.tote-backup',
+    }
+  }
+
+  async function importEncryptedBackup(
+    path: string,
+    passphrase: string,
+  ): Promise<BackupSummary> {
+    if (isTauri()) {
+      return tauriInvoke<BackupSummary>('import_encrypted_backup', { path, passphrase })
+    }
+    if (!path.trim()) throw new Error('Enter the path to a .tote-backup file.')
+    if (passphrase.length < 6) throw new Error('Passphrase must be at least 6 characters.')
+    return {
+      clipCount: 0,
+      imageCount: 0,
+      scratchpadCount: 0,
+      ruleCount: 0,
+      path: path.trim(),
+    }
   }
 
   async function listMcpAuditLog(limit = 50): Promise<McpAuditEntry[]> {
@@ -751,10 +858,16 @@ export function useToteBridge() {
     deleteScratchpad,
     listMcpClients,
     setMcpClientApproved,
+    setMcpClientPermissions,
     listMcpAuditLog,
     verifyMcpAuditChain,
     getMcpSettings,
     setMcpSettings,
+    listCollectionRules,
+    upsertCollectionRule,
+    deleteCollectionRule,
+    exportEncryptedBackup,
+    importEncryptedBackup,
     getAppSettings,
     setAppSettings,
     saveActiveBundle,

@@ -65,8 +65,8 @@ fn encode_file_uri_list(paths: &[String]) -> String {
     for path in paths {
         out.push_str("file://");
         for &byte in path.as_bytes() {
-            let keep = byte.is_ascii_alphanumeric()
-                || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~');
+            let keep =
+                byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~');
             if keep {
                 out.push(byte as char);
             } else {
@@ -80,7 +80,10 @@ fn encode_file_uri_list(paths: &[String]) -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn try_wayland_copy(bytes: Vec<u8>, mime: wl_clipboard_rs::copy::MimeType) -> Option<ToteResult<()>> {
+fn try_wayland_copy(
+    bytes: Vec<u8>,
+    mime: wl_clipboard_rs::copy::MimeType,
+) -> Option<ToteResult<()>> {
     use wl_clipboard_rs::copy::{Error as WlCopyError, Options, Source};
 
     if !crate::clipboard::is_wayland_session() {
@@ -227,7 +230,10 @@ impl PasteBackend for SystemPasteBackend {
             PasteStrategy::Wayland => {
                 // Allow the compositor to return focus to the previous app.
                 std::thread::sleep(Duration::from_millis(FOCUS_SETTLE_MS));
-                match Command::new("wtype").args(wtype_args(opts.shift_paste)).status() {
+                match Command::new("wtype")
+                    .args(wtype_args(opts.shift_paste))
+                    .status()
+                {
                     Ok(status) if status.success() => PasteResult {
                         pasted: true,
                         copied: true,
@@ -261,7 +267,10 @@ impl PasteBackend for SystemPasteBackend {
                         reason: None,
                     },
                     Ok(status) => {
-                        warn!(?status, "osascript paste failed (check macOS Accessibility permission)");
+                        warn!(
+                            ?status,
+                            "osascript paste failed (check macOS Accessibility permission)"
+                        );
                         PasteResult {
                             pasted: false,
                             copied: true,
@@ -542,7 +551,9 @@ pub fn current_session_type() -> String {
 
 pub fn wtype_args(shift_paste: bool) -> &'static [&'static str] {
     if shift_paste {
-        &["-M", "ctrl", "-M", "shift", "v", "-m", "shift", "-m", "ctrl"]
+        &[
+            "-M", "ctrl", "-M", "shift", "v", "-m", "shift", "-m", "ctrl",
+        ]
     } else {
         &["-M", "ctrl", "v", "-m", "ctrl"]
     }
@@ -577,7 +588,10 @@ mod tests {
         assert_eq!(resolve_paste_strategy("wayland"), PasteStrategy::Wayland);
         assert_eq!(resolve_paste_strategy("macos"), PasteStrategy::MacOS);
         assert_eq!(resolve_paste_strategy("windows"), PasteStrategy::Windows);
-        assert_eq!(resolve_paste_strategy("unknown"), PasteStrategy::ClipboardOnly);
+        assert_eq!(
+            resolve_paste_strategy("unknown"),
+            PasteStrategy::ClipboardOnly
+        );
         assert!(macos_paste_script(false).contains("{command down}"));
         assert!(macos_paste_script(true).contains("{command down, shift down}"));
     }
@@ -587,7 +601,9 @@ mod tests {
         assert_eq!(wtype_args(false), &["-M", "ctrl", "v", "-m", "ctrl"]);
         assert_eq!(
             wtype_args(true),
-            &["-M", "ctrl", "-M", "shift", "v", "-m", "shift", "-m", "ctrl"]
+            &[
+                "-M", "ctrl", "-M", "shift", "v", "-m", "shift", "-m", "ctrl"
+            ]
         );
     }
 }

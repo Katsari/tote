@@ -41,7 +41,7 @@ fi
 
 if [ ! -x "$MCP_BIN" ]; then
   echo "Missing release binary: ${MCP_BIN}" >&2
-  echo "Build it first with: cargo build --manifest-path src-tauri/Cargo.toml --release --bin tote-mcp" >&2
+  echo "Build it first with: cargo build --manifest-path src-tauri/Cargo.toml -p tote-core --release --bin tote-mcp" >&2
   exit 1
 fi
 

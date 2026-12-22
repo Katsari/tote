@@ -72,16 +72,18 @@ impl JsonFieldCollector {
             self.message = Some(redact_secrets(value).output);
             return;
         }
-        if name == EVLOG_FIELDS_KEY {
-            if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(value) {
-                for (k, v) in map {
-                    self.fields.insert(k, redact_json_value(v));
-                }
-                return;
+        if name == EVLOG_FIELDS_KEY
+            && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(value)
+        {
+            for (k, v) in map {
+                self.fields.insert(k, redact_json_value(v));
             }
+            return;
         }
-        self.fields
-            .insert(name.to_string(), Value::String(redact_secrets(value).output));
+        self.fields.insert(
+            name.to_string(),
+            Value::String(redact_secrets(value).output),
+        );
     }
 }
 
@@ -211,13 +213,12 @@ impl FieldCollector {
             self.message = Some(value);
             return;
         }
-        if name == EVLOG_FIELDS_KEY {
-            if let Ok(parsed) = serde_json::from_str::<Value>(&value) {
-                if parsed.is_object() {
-                    flatten_json("", &parsed, &mut self.fields);
-                    return;
-                }
-            }
+        if name == EVLOG_FIELDS_KEY
+            && let Ok(parsed) = serde_json::from_str::<Value>(&value)
+            && parsed.is_object()
+        {
+            flatten_json("", &parsed, &mut self.fields);
+            return;
         }
         self.fields.push((name.to_string(), value));
     }
@@ -361,10 +362,7 @@ pub fn default_logs_dir() -> Option<PathBuf> {
 }
 
 pub fn active_logs_dir() -> Option<PathBuf> {
-    ACTIVE_LOGS_DIR
-        .get()
-        .cloned()
-        .or_else(default_logs_dir)
+    ACTIVE_LOGS_DIR.get().cloned().or_else(default_logs_dir)
 }
 
 fn ensure_private_dir(dir: &Path) -> io::Result<()> {
@@ -542,10 +540,10 @@ impl io::Write for RotatingFileWriter {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if let Ok(mut guard) = self.inner.lock() {
-            if let Some(ref mut file) = guard.file {
-                let _ = file.flush();
-            }
+        if let Ok(mut guard) = self.inner.lock()
+            && let Some(ref mut file) = guard.file
+        {
+            let _ = file.flush();
         }
         Ok(())
     }
@@ -629,7 +627,7 @@ mod tests {
     struct SharedBuf(Arc<Mutex<Vec<u8>>>);
 
     impl SharedBuf {
-        fn into_string(&self) -> String {
+        fn to_utf8_string(&self) -> String {
             String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
         }
     }
@@ -675,7 +673,7 @@ mod tests {
             );
         });
 
-        let out = buf.into_string();
+        let out = buf.to_utf8_string();
         assert!(!out.contains("\x1b["), "unexpected ANSI escape in: {out}");
         assert!(out.contains("INFO  [tote] plain message\n"));
         assert!(out.contains("INFO  [tote:ui] clip.ocr\n"));
@@ -701,7 +699,7 @@ mod tests {
             tracing::warn!(target: "tote_lib::window", shortcut = "Super+Alt+V", "shortcut busy");
         });
 
-        let out = buf.into_string();
+        let out = buf.to_utf8_string();
         assert!(out.contains("\x1b["), "expected ANSI escapes in: {out}");
         assert!(out.contains("WARN "));
         assert!(out.contains("[tote:window]"));
@@ -738,7 +736,10 @@ mod tests {
         });
 
         let files = list_evlog_files(&tmp);
-        assert!(files.len() >= 2, "expected rotated .jsonl files, got: {files:?}");
+        assert!(
+            files.len() >= 2,
+            "expected rotated .jsonl files, got: {files:?}"
+        );
 
         let tail = read_recent_logs(&tmp, 10);
         let lines: Vec<&str> = tail.lines().collect();
@@ -749,13 +750,21 @@ mod tests {
         assert_eq!(first["service"], "tote-ui");
         assert_eq!(first["why"], "token expired");
         assert_eq!(first["fix"], "Re-enter key in Settings");
-        assert!(!lines[0].contains("abc1234567890"), "token leaked: {}", lines[0]);
+        assert!(
+            !lines[0].contains("abc1234567890"),
+            "token leaked: {}",
+            lines[0]
+        );
 
         let second: Value = serde_json::from_str(lines[1]).expect("valid json line 2");
         assert_eq!(second["level"], "warn");
         assert_eq!(second["service"], "tote");
         assert_eq!(second["why"], "wtype binary not found");
-        assert!(!lines[1].contains("user@example.com"), "email leaked: {}", lines[1]);
+        assert!(
+            !lines[1].contains("user@example.com"),
+            "email leaked: {}",
+            lines[1]
+        );
 
         let _ = fs::remove_dir_all(&tmp);
     }

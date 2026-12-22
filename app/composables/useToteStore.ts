@@ -1,5 +1,5 @@
 import { createSharedComposable } from '@vueuse/core'
-import type { Clip, HealthStatus, ToteTab } from '~/types/tote'
+import type { Clip, HealthStatus, PasteOptions, ToteTab } from '~/types/tote'
 import { logClientEvent } from '~/utils/logger'
 import { preloadImageResolver, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
 import { useToteClips } from '~/composables/useToteClips'
@@ -18,6 +18,8 @@ export const useToteStore = createSharedComposable(() => {
   const paletteOpen = ref(false)
   const collectionPickerClip = ref<Clip | null>(null)
   const collectionManagerOpen = ref(false)
+  const templateFillClip = ref<Clip | null>(null)
+  const templateFillOptions = ref<PasteOptions | undefined>(undefined)
   const editingClip = ref(false)
   const revealTick = ref(0)
   const liveAnnouncement = ref('')
@@ -72,6 +74,10 @@ export const useToteStore = createSharedComposable(() => {
     announce,
     onBundleRemove: clipId => scratchpadStore.removeBundleClip(clipId),
     onMcpChanged: () => void settingsStore.refreshMcpData(),
+    onTemplateFillRequested: (clip, options) => {
+      templateFillClip.value = clip
+      templateFillOptions.value = options
+    },
   })
   const scratchpadStore = useToteScratchpad({
     bridge,
@@ -196,6 +202,24 @@ export const useToteStore = createSharedComposable(() => {
     }
   }
 
+  async function pasteFilledTemplate(text: string) {
+    const clip = templateFillClip.value
+    templateFillClip.value = null
+    templateFillOptions.value = undefined
+    try {
+      await writeSystemClipboard(text)
+      if (clip) {
+        clipsStore.triggerClipPulse(clip.id)
+        clipsStore.triggerClipCopied(clip.id)
+      }
+      announce('Filled snippet copied')
+      toast.add({ title: 'Filled snippet copied' })
+    }
+    catch {
+      toast.add({ title: 'Could not copy filled snippet', color: 'error' })
+    }
+  }
+
   const { dispose: _disposeClips, ...clipsApi } = clipsStore
   const { removeBundleClip: _removeBundleClip, ...scratchpadApi } = scratchpadStore
 
@@ -208,10 +232,13 @@ export const useToteStore = createSharedComposable(() => {
     paletteOpen,
     collectionPickerClip,
     collectionManagerOpen,
+    templateFillClip,
+    templateFillOptions,
     openCollectionPicker: (clip: Clip) => {
       collectionPickerClip.value = clip
     },
     saveGeneratedClip,
+    pasteFilledTemplate,
     openClipInPreview: async (clip: Clip) => {
       clipsStore.searchQuery.value = ''
       clipsStore.quickFilter.value = 'all'

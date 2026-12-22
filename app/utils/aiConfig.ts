@@ -44,16 +44,36 @@ export const AI_CLIP_TRANSFORMS: readonly AiClipTransformDefinition[] = [
   },
   {
     id: 'translate-clip',
-    label: 'Translate (EN / ES)',
-    description: 'Translate between English and Spanish',
+    label: 'Translate text',
+    description: 'Translate using your target language',
     icon: 'i-coolicons-translate-round',
   },
 ] as const
+
+export const COMPLEX_AI_ACTIONS = new Set<AiActionId>([
+  'explain-error',
+  'format-agent-prompt',
+  'screenshot-to-context',
+  'polish-bundle',
+])
 
 export const DEFAULT_GLOBAL_SHORTCUT = 'Super+Alt+V'
 export const DEFAULT_HISTORY_LIMIT = 1000
 export const DEFAULT_AI_EFFORT_QUICK: AiReasoningEffort = 'low'
 export const DEFAULT_AI_EFFORT_COMPLEX: AiReasoningEffort = 'medium'
+export const DEFAULT_AI_TRANSLATE_TARGET = 'Spanish'
+
+export const AI_TRANSLATE_LANGUAGES = [
+  'Spanish',
+  'English',
+  'French',
+  'German',
+  'Portuguese',
+  'Japanese',
+  'Chinese',
+  'Korean',
+  'Italian',
+] as const
 
 export const AI_REASONING_EFFORTS: readonly AiReasoningEffort[] = [
   'provider-default',
@@ -88,8 +108,13 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   aiApiKey: '',
   aiBaseUrl: '',
   aiModel: '',
+  aiModelQuick: '',
+  aiModelComplex: '',
   aiEffortQuick: DEFAULT_AI_EFFORT_QUICK,
   aiEffortComplex: DEFAULT_AI_EFFORT_COMPLEX,
+  aiTranslateTarget: DEFAULT_AI_TRANSLATE_TARGET,
+  aiVisionEnabled: false,
+  aiCustomActions: [],
   ignoredApps: '',
   mcpAllowReadLatest: false,
   globalShortcut: DEFAULT_GLOBAL_SHORTCUT,
@@ -99,6 +124,41 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   showShortcutBar: true,
   autostart: true,
   openAtCursor: true,
+}
+
+const ERROR_LOG_RE = /\b(error|exception|traceback|panic|failed|stack trace|errno|unhandled|segfault|fatal)\b|^\s+at\s+\S+\s*\(/im
+
+export function resolveModelForAction(
+  action: AiActionId,
+  settings: Partial<Pick<AppSettings, 'aiProvider' | 'aiModel' | 'aiModelQuick' | 'aiModelComplex'>>,
+): string {
+  const override = COMPLEX_AI_ACTIONS.has(action)
+    ? settings.aiModelComplex?.trim()
+    : settings.aiModelQuick?.trim()
+  if (override) return override
+  const base = settings.aiModel?.trim()
+  if (base) return base
+  if (settings.aiProvider && settings.aiProvider !== 'disabled') {
+    return AI_PROVIDER_DEFAULTS[settings.aiProvider].model
+  }
+  return 'mock'
+}
+
+export function suggestAiActionOrder(
+  content: string,
+): readonly AiClipTransformDefinition[] {
+  const trimmed = content.trim()
+  let preferredId: AiClipTransformDefinition['id'] | null = null
+  if (ERROR_LOG_RE.test(trimmed)) {
+    preferredId = 'explain-error'
+  }
+  else if (trimmed.length > 600) {
+    preferredId = 'summarize-clip'
+  }
+  if (!preferredId) return AI_CLIP_TRANSFORMS
+  const first = AI_CLIP_TRANSFORMS.find(a => a.id === preferredId)
+  if (!first) return AI_CLIP_TRANSFORMS
+  return [first, ...AI_CLIP_TRANSFORMS.filter(a => a.id !== preferredId)]
 }
 
 export const AI_PROVIDER_DEFAULTS: Record<Exclude<AiProvider, 'disabled'>, AiProviderDefaults> = {

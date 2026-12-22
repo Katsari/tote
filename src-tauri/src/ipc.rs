@@ -10,7 +10,8 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    args.into_iter().any(|arg| arg.as_ref() == HIDDEN_LAUNCH_FLAG)
+    args.into_iter()
+        .any(|arg| arg.as_ref() == HIDDEN_LAUNCH_FLAG)
 }
 
 pub fn is_hidden_launch() -> bool {
@@ -81,21 +82,22 @@ mod unix {
         if let Ok(meta) = std::fs::metadata("/proc/self") {
             return meta.uid();
         }
-        if let Ok(output) = Command::new("id").arg("-u").output() {
-            if output.status.success() {
-                if let Ok(uid) = String::from_utf8_lossy(&output.stdout).trim().parse::<u32>() {
-                    return uid;
-                }
-            }
+        if let Ok(output) = Command::new("id").arg("-u").output()
+            && output.status.success()
+            && let Ok(uid) = String::from_utf8_lossy(&output.stdout)
+                .trim()
+                .parse::<u32>()
+        {
+            return uid;
         }
         0
     }
 
     pub fn socket_path() -> PathBuf {
-        if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-            if !runtime_dir.is_empty() {
-                return PathBuf::from(runtime_dir).join("tote.sock");
-            }
+        if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR")
+            && !runtime_dir.is_empty()
+        {
+            return PathBuf::from(runtime_dir).join("tote.sock");
         }
         PathBuf::from(format!("/tmp/tote-{}.sock", current_uid()))
     }
@@ -237,9 +239,9 @@ mod unix {
 
 #[cfg(not(unix))]
 mod fallback {
+    use crate::window::WindowState;
     use std::sync::Arc;
     use tauri::AppHandle;
-    use crate::window::WindowState;
 
     pub fn handle_cli_ipc() -> bool {
         false
@@ -258,7 +260,10 @@ fn dispatch_window_command(app: &AppHandle, state: &WindowState, cmd: IpcCommand
 }
 
 #[cfg(unix)]
-pub use unix::{handle_cli_ipc, send_command, send_command_to, socket_path, spawn_ipc_listener, start_listener_at};
+pub use unix::{
+    handle_cli_ipc, send_command, send_command_to, socket_path, spawn_ipc_listener,
+    start_listener_at,
+};
 
 #[cfg(not(unix))]
 pub use fallback::{handle_cli_ipc, spawn_ipc_listener};
@@ -286,9 +291,18 @@ mod tests {
         assert_eq!(IpcCommand::parse("unknown"), None);
         assert_eq!(IpcCommand::parse(""), None);
 
-        assert_eq!(IpcCommand::from_cli_args(["--toggle"]), Some(IpcCommand::Toggle));
-        assert_eq!(IpcCommand::from_cli_args(["--show"]), Some(IpcCommand::Show));
-        assert_eq!(IpcCommand::from_cli_args(["--hide"]), Some(IpcCommand::Hide));
+        assert_eq!(
+            IpcCommand::from_cli_args(["--toggle"]),
+            Some(IpcCommand::Toggle)
+        );
+        assert_eq!(
+            IpcCommand::from_cli_args(["--show"]),
+            Some(IpcCommand::Show)
+        );
+        assert_eq!(
+            IpcCommand::from_cli_args(["--hide"]),
+            Some(IpcCommand::Hide)
+        );
         assert_eq!(IpcCommand::from_cli_args(["--other"]), None);
         assert_eq!(IpcCommand::from_cli_args(Vec::<&str>::new()), None);
 

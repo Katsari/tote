@@ -3,11 +3,11 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 #[cfg(not(target_os = "linux"))]
+use tauri::Wry;
+#[cfg(not(target_os = "linux"))]
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 #[cfg(not(target_os = "linux"))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-#[cfg(not(target_os = "linux"))]
-use tauri::Wry;
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tracing::{info, warn};
@@ -73,10 +73,17 @@ impl std::fmt::Debug for WindowState {
         #[cfg(target_os = "linux")]
         s.field(
             "has_linux_tray_handle",
-            &self.linux_tray_handle.lock().ok().is_some_and(|g| g.is_some()),
+            &self
+                .linux_tray_handle
+                .lock()
+                .ok()
+                .is_some_and(|g| g.is_some()),
         );
         s.field("active_shortcut", &self.active_shortcut.lock().ok())
-            .field("shortcut_registered", &self.shortcut_registered.load(Ordering::SeqCst))
+            .field(
+                "shortcut_registered",
+                &self.shortcut_registered.load(Ordering::SeqCst),
+            )
             .field("shortcut_error", &self.shortcut_error.lock().ok())
             .finish()
     }
@@ -216,7 +223,12 @@ impl WindowState {
         self.shortcut_error.lock().ok().and_then(|g| g.clone())
     }
 
-    fn set_shortcut_status(&self, shortcut: Option<String>, registered: bool, error: Option<String>) {
+    fn set_shortcut_status(
+        &self,
+        shortcut: Option<String>,
+        registered: bool,
+        error: Option<String>,
+    ) {
         if let Ok(mut guard) = self.active_shortcut.lock() {
             *guard = shortcut;
         }
@@ -250,6 +262,7 @@ const CURSOR_OFFSET_X_LOGICAL: f64 = 120.0;
 const CURSOR_OFFSET_Y_LOGICAL: f64 = 142.0;
 const WORK_AREA_MARGIN_LOGICAL: f64 = 8.0;
 
+#[allow(clippy::too_many_arguments)]
 pub fn compute_cursor_window_position(
     cursor_x: f64,
     cursor_y: f64,
@@ -552,11 +565,11 @@ fn capture_previous_window() -> Option<PreviousWindow> {
                 return None;
             }
             let raw_class = crate::clipboard::x11_window_class(&id);
-            if let Some(ref cls) = raw_class {
-                if cls.eq_ignore_ascii_case("tote") || cls.eq_ignore_ascii_case("dev.tote.desktop")
-                {
-                    return None;
-                }
+            if let Some(ref cls) = raw_class
+                && (cls.eq_ignore_ascii_case("tote")
+                    || cls.eq_ignore_ascii_case("dev.tote.desktop"))
+            {
+                return None;
             }
             let app_name = raw_class.as_deref().and_then(humanize_app_name);
             return Some(PreviousWindow {
@@ -680,6 +693,7 @@ const EDITOR_MARGIN_LOGICAL: f64 = 32.0;
 /// Computes expanded Image Editor window bounds anchored to the window's
 /// current center (clamped to the active monitor's work area) so opening
 /// Annotate never jumps the window to the monitor center.
+#[allow(clippy::too_many_arguments)]
 pub fn compute_expanded_editor_bounds(
     cur_x: i32,
     cur_y: i32,
@@ -744,10 +758,10 @@ pub fn set_editor_window_expanded(
             return Ok(());
         };
 
-        if let Ok(mut guard) = state.saved_editor_bounds.lock() {
-            if guard.is_none() {
-                *guard = Some((cur_pos, cur_size));
-            }
+        if let Ok(mut guard) = state.saved_editor_bounds.lock()
+            && guard.is_none()
+        {
+            *guard = Some((cur_pos, cur_size));
         }
 
         let monitor = window
@@ -836,7 +850,10 @@ pub(crate) fn set_docked_with_tray_sync(
         mode: if docked { "docked" } else { "floating" },
     };
     let _ = app.emit(WINDOW_MODE_EVENT, payload);
-    info!(mode = if docked { "docked" } else { "floating" }, "window mode updated");
+    info!(
+        mode = if docked { "docked" } else { "floating" },
+        "window mode updated"
+    );
     Ok(docked)
 }
 
@@ -847,10 +864,10 @@ pub fn setup_window_events(app: &AppHandle, state: Arc<WindowState>) {
     };
     let handle = app.clone();
     window.on_window_event(move |event| match event {
-        WindowEvent::Focused(false) => {
-            if !state.is_docked() && !state.within_focus_grace() && !state.is_dragging() {
-                let _ = hide_main_window(&handle);
-            }
+        WindowEvent::Focused(false)
+            if !state.is_docked() && !state.within_focus_grace() && !state.is_dragging() =>
+        {
+            let _ = hide_main_window(&handle);
         }
         WindowEvent::CloseRequested { api, .. } => {
             // Keep the webview alive so reopen is fast.
@@ -876,18 +893,17 @@ fn bind_shortcut_handler(
         .map_err(|err| err.to_string())
 }
 
-pub fn register_global_shortcut(
-    app: &AppHandle,
-    state: &Arc<WindowState>,
-    shortcut: &str,
-) -> bool {
+pub fn register_global_shortcut(app: &AppHandle, state: &Arc<WindowState>, shortcut: &str) -> bool {
     let trimmed = shortcut.trim();
     #[cfg(target_os = "linux")]
     if crate::clipboard::is_wayland_session() {
         // Wayland compositors (Hyprland, Sway, GNOME, KDE) own global shortcuts;
         // X11 XGrabKey only fires inside XWayland windows and misleads users.
         state.set_shortcut_status(Some(trimmed.to_string()), false, None);
-        info!(shortcut = trimmed, "skipping X11 global shortcut registration on Wayland (managed by compositor)");
+        info!(
+            shortcut = trimmed,
+            "skipping X11 global shortcut registration on Wayland (managed by compositor)"
+        );
         return false;
     }
 
@@ -933,10 +949,8 @@ pub fn rebind_global_shortcut(
         return Ok(trimmed.to_string());
     }
 
-    if was_registered {
-        if let Some(ref prev) = previous {
-            let _ = app.global_shortcut().unregister(prev.as_str());
-        }
+    if was_registered && let Some(ref prev) = previous {
+        let _ = app.global_shortcut().unregister(prev.as_str());
     }
 
     match bind_shortcut_handler(app, state, trimmed) {
@@ -951,13 +965,12 @@ pub fn rebind_global_shortcut(
             );
             warn!(shortcut = trimmed, error = %err, "failed to rebind global shortcut");
             // Restore the previous shortcut when possible so Tote stays reachable.
-            if was_registered {
-                if let Some(ref prev) = previous {
-                    if bind_shortcut_handler(app, state, prev).is_ok() {
-                        state.set_shortcut_status(Some(prev.clone()), true, None);
-                        return Err(ToteError::Window(msg));
-                    }
-                }
+            if was_registered
+                && let Some(ref prev) = previous
+                && bind_shortcut_handler(app, state, prev).is_ok()
+            {
+                state.set_shortcut_status(Some(prev.clone()), true, None);
+                return Err(ToteError::Window(msg));
             }
             state.set_shortcut_status(previous, false, Some(msg.clone()));
             Err(ToteError::Window(msg))
@@ -1116,7 +1129,10 @@ mod tests {
     #[test]
     fn humanizes_app_names_and_ignores_tote_and_shell_classes() {
         assert_eq!(humanize_app_name("chrome.exe"), Some("Chrome".to_string()));
-        assert_eq!(humanize_app_name("Google-chrome"), Some("Chrome".to_string()));
+        assert_eq!(
+            humanize_app_name("Google-chrome"),
+            Some("Chrome".to_string())
+        );
         assert_eq!(humanize_app_name("msedge"), Some("Edge".to_string()));
         assert_eq!(humanize_app_name("Code"), Some("VS Code".to_string()));
         assert_eq!(humanize_app_name("WINWORD.EXE"), Some("Word".to_string()));

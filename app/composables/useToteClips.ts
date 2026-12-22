@@ -17,6 +17,7 @@ import { redactSecrets, runTransform } from '~/utils/transforms'
 import { recordMcpAudit } from '~/utils/audit'
 import { formatUserError } from '~/utils/format'
 import { elapsedMs, logClientError, logClientEvent, nowMs } from '~/utils/logger'
+import { extractTemplateVariables, hasTemplatePlaceholders, renderTemplate } from '~/utils/templates'
 import type { ToteBridge } from '~/composables/useToteBridge'
 import { writeSystemClipboard } from '~/composables/useToteBridge'
 
@@ -36,9 +37,19 @@ export interface UseToteClipsDeps {
   announce?: (message: string) => void
   onBundleRemove: (clipId: string) => void
   onMcpChanged: () => void
+  onTemplateFillRequested?: (clip: Clip, options?: PasteOptions) => void
 }
 
-export function useToteClips({ bridge, toast, previewOpen, clipSortOrder, announce, onBundleRemove, onMcpChanged }: UseToteClipsDeps) {
+export function useToteClips({
+  bridge,
+  toast,
+  previewOpen,
+  clipSortOrder,
+  announce,
+  onBundleRemove,
+  onMcpChanged,
+  onTemplateFillRequested,
+}: UseToteClipsDeps) {
   const clips = shallowRef<Clip[]>([])
   const loadingClips = ref(true)
   const searchQuery = ref('')
@@ -433,6 +444,23 @@ export function useToteClips({ bridge, toast, previewOpen, clipSortOrder, announ
   }
 
   async function pasteClip(clip: Clip, options?: PasteOptions) {
+    if (!options?.skipTemplate && clip.pinned && (clip.kind === 'text' || clip.kind === 'code')) {
+      const fullClip = clip.summary ? (await bridge.getClip(clip.id)) ?? clip : clip
+      const vars = extractTemplateVariables(fullClip.content)
+      if (vars.length > 0 && onTemplateFillRequested) {
+        onTemplateFillRequested(fullClip, options)
+        return
+      }
+      if (hasTemplatePlaceholders(fullClip.content)) {
+        const rendered = renderTemplate(fullClip.content, {})
+        await writeSystemClipboard(rendered)
+        triggerClipPulse(fullClip.id)
+        triggerClipCopied(fullClip.id)
+        toast.add({ title: 'Snippet rendered and copied' })
+        return
+      }
+    }
+
     const startedAt = nowMs()
     try {
       const res = await bridge.pasteClip(clip.id, options)

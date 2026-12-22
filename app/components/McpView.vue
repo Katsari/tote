@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Clip } from '~/types/tote'
+import type { Clip, McpClient, McpClientPermissions } from '~/types/tote'
 import { resolveImageSrc, writeSystemClipboard } from '~/composables/useToteBridge'
 import { formatCollectionBreadcrumb } from '~/utils/collections'
 import { clipTypeIcon, clipTypeLabel, formatBytes, formatRelativeAge, formatUserError, lineCount } from '~/utils/format'
@@ -8,7 +8,9 @@ const store = useToteStore()
 const toast = useToast()
 const copiedConfig = ref(false)
 const expandedId = ref<string | null>(null)
+const collectionDrafts = ref<Record<string, string>>({})
 let copiedConfigTimer: ReturnType<typeof setTimeout> | null = null
+let pollTimer: ReturnType<typeof setInterval> | null = null
 
 function toggleExpanded(id: string) {
   expandedId.value = expandedId.value === id ? null : id
@@ -16,6 +18,47 @@ function toggleExpanded(id: string) {
 
 function isExpanded(id: string): boolean {
   return expandedId.value === id
+}
+
+function clientPermissionsOf(client: McpClient): McpClientPermissions {
+  return {
+    canRead: client.canRead,
+    canPush: client.canPush,
+    canWriteScratchpad: client.canWriteScratchpad,
+    allowedCollections: client.allowedCollections,
+  }
+}
+
+function updateClientScope(
+  client: McpClient,
+  patch: Partial<McpClientPermissions>,
+) {
+  void store.setMcpClientPermissions(client.id, {
+    ...clientPermissionsOf(client),
+    ...patch,
+  })
+}
+
+function collectionInputValue(client: McpClient): string {
+  if (Object.prototype.hasOwnProperty.call(collectionDrafts.value, client.id)) {
+    return collectionDrafts.value[client.id] ?? ''
+  }
+  return (client.allowedCollections ?? []).join(', ')
+}
+
+function commitAllowedCollections(client: McpClient) {
+  const raw = collectionInputValue(client)
+  const parsed = raw
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+  const nextList = parsed.length > 0 ? parsed : null
+  const prevJoined = (client.allowedCollections ?? []).join(', ')
+  const nextJoined = (nextList ?? []).join(', ')
+  collectionDrafts.value[client.id] = nextJoined
+  if (prevJoined !== nextJoined) {
+    updateClientScope(client, { allowedCollections: nextList })
+  }
 }
 
 function clipSummaryMeta(clip: Clip): string {
@@ -39,10 +82,17 @@ onBeforeUnmount(() => {
     clearTimeout(copiedConfigTimer)
     copiedConfigTimer = null
   }
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
 })
 
 onMounted(() => {
   void store.refreshMcpData()
+  pollTimer = setInterval(() => {
+    void store.refreshMcpData({ notifyNewAgentClips: true })
+  }, 3000)
 })
 
 const allowReadLatest = computed<boolean>({
@@ -379,22 +429,70 @@ async function copyConfigSnippet() {
         <p v-if="store.mcpClients.value.length === 0" class="py-1 text-xs text-[var(--tote-text-muted)]">
           No MCP clients connected yet. New clients show up here the first time they connect and wait for your approval.
         </p>
-        <div v-else class="flex flex-col gap-0.5">
+        <div v-else class="flex flex-col gap-1.5">
           <div
             v-for="client in store.mcpClients.value"
             :key="client.id"
-            class="-mx-2 flex items-center justify-between gap-3 rounded-md px-2 py-2 text-[13px] transition-colors duration-150 hover:bg-[var(--tote-surface-hover)]"
+            class="-mx-2 flex flex-col gap-2 rounded-md px-2 py-2 text-[13px] transition-colors duration-150 hover:bg-[var(--tote-surface-hover)]"
           >
-            <span class="min-w-0 truncate font-medium text-[var(--tote-text)]">{{ client.name }}</span>
-            <label class="inline-flex shrink-0 cursor-pointer items-center gap-2 text-xs text-[var(--tote-text-muted)]">
-              <span>{{ client.approved ? 'Approved' : 'Pending' }}</span>
-              <USwitch
-                :model-value="client.approved"
-                size="xs"
-                :aria-label="`Approve ${client.name}`"
-                @update:model-value="(val) => void store.setMcpClientApproved(client.id, Boolean(val))"
-              />
-            </label>
+            <div class="flex items-center justify-between gap-3">
+              <span class="min-w-0 truncate font-medium text-[var(--tote-text)]">{{ client.name }}</span>
+              <label class="inline-flex shrink-0 cursor-pointer items-center gap-2 text-xs text-[var(--tote-text-muted)]">
+                <span>{{ client.approved ? 'Approved' : 'Pending' }}</span>
+                <USwitch
+                  :model-value="client.approved"
+                  size="xs"
+                  :aria-label="`Approve ${client.name}`"
+                  @update:model-value="(val) => void store.setMcpClientApproved(client.id, Boolean(val))"
+                />
+              </label>
+            </div>
+
+            <div
+              v-if="client.approved"
+              class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[var(--tote-border)] pt-2 text-[11px] text-[var(--tote-text-muted)]"
+            >
+              <label class="inline-flex cursor-pointer items-center gap-1.5">
+                <USwitch
+                  :model-value="client.canRead"
+                  size="xs"
+                  :aria-label="`Allow ${client.name} to read shared clips`"
+                  @update:model-value="(val) => updateClientScope(client, { canRead: Boolean(val) })"
+                />
+                <span>Read shared</span>
+              </label>
+              <label class="inline-flex cursor-pointer items-center gap-1.5">
+                <USwitch
+                  :model-value="client.canPush"
+                  size="xs"
+                  :aria-label="`Allow ${client.name} to push clips`"
+                  @update:model-value="(val) => updateClientScope(client, { canPush: Boolean(val) })"
+                />
+                <span>Push clips</span>
+              </label>
+              <label class="inline-flex cursor-pointer items-center gap-1.5">
+                <USwitch
+                  :model-value="client.canWriteScratchpad"
+                  size="xs"
+                  :aria-label="`Allow ${client.name} to write scratchpads`"
+                  @update:model-value="(val) => updateClientScope(client, { canWriteScratchpad: Boolean(val) })"
+                />
+                <span>Write scratchpads</span>
+              </label>
+              <label class="flex min-w-[180px] flex-1 items-center gap-1.5">
+                <span class="shrink-0">Collections</span>
+                <UInput
+                  :model-value="collectionInputValue(client)"
+                  size="xs"
+                  placeholder="All (or Work, SQL)"
+                  autocomplete="off"
+                  class="w-full font-mono"
+                  @update:model-value="(val) => { collectionDrafts[client.id] = String(val) }"
+                  @blur="commitAllowedCollections(client)"
+                  @keydown.enter.prevent="commitAllowedCollections(client)"
+                />
+              </label>
+            </div>
           </div>
         </div>
       </section>

@@ -42,7 +42,14 @@ export interface Scratchpad {
   updatedAt: number
 }
 
-export interface McpClient {
+export interface McpClientPermissions {
+  canRead: boolean
+  canPush: boolean
+  canWriteScratchpad: boolean
+  allowedCollections: string[] | null
+}
+
+export interface McpClient extends McpClientPermissions {
   id: string
   name: string
   approved: boolean
@@ -87,6 +94,13 @@ export type AiActionId =
   | 'format-agent-prompt'
   | 'explain-error'
   | 'translate-clip'
+  | 'custom-prompt'
+
+export interface AiCustomAction {
+  id: string
+  label: string
+  prompt: string
+}
 
 export type ClipSortOrder = 'pinned-first' | 'recent'
 
@@ -95,8 +109,13 @@ export interface AppSettings {
   aiApiKey: string
   aiBaseUrl: string
   aiModel: string
+  aiModelQuick: string
+  aiModelComplex: string
   aiEffortQuick: string
   aiEffortComplex: string
+  aiTranslateTarget: string
+  aiVisionEnabled: boolean
+  aiCustomActions: AiCustomAction[]
   ignoredApps: string
   mcpAllowReadLatest: boolean
   globalShortcut: string
@@ -106,6 +125,45 @@ export interface AppSettings {
   showShortcutBar: boolean
   autostart: boolean
   openAtCursor: boolean
+}
+
+export interface CollectionRule {
+  id: string
+  name: string
+  enabled: boolean
+  matchSourceApp: string | null
+  matchUrlDomain: string | null
+  matchRegex: string | null
+  targetCollection: string | null
+  expireAfterMinutes: number | null
+  createdAt: number
+}
+
+export interface CollectionRuleInput {
+  id?: string | null
+  name: string
+  enabled: boolean
+  matchSourceApp?: string | null
+  matchUrlDomain?: string | null
+  matchRegex?: string | null
+  targetCollection?: string | null
+  expireAfterMinutes?: number | null
+}
+
+export interface BackupSummary {
+  clipCount: number
+  imageCount: number
+  scratchpadCount: number
+  ruleCount: number
+  path: string
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string
+  latestVersion: string
+  updateAvailable: boolean
+  releaseUrl: string
+  publishedAt: string | null
 }
 
 export type OcrAvailabilityStatus = 'ready' | 'model_not_installed' | 'onnx_runtime_pending'
@@ -133,6 +191,7 @@ export interface PasteOptions {
   plainText?: boolean
   shiftPaste?: boolean
   copyOnly?: boolean
+  skipTemplate?: boolean
 }
 
 export interface PasteResult {

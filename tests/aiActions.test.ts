@@ -8,10 +8,17 @@ import {
   DEFAULT_APP_SETTINGS,
   isAiConfigured,
   normalizeReasoningEffort,
+  resolveModelForAction,
   resolveProviderBaseUrl,
   resolveProviderChange,
+  suggestAiActionOrder,
 } from '~/utils/aiConfig'
-import { createByokModel, reasoningEffortForAction, runAiAction } from '~/utils/aiActions'
+import {
+  createByokModel,
+  reasoningEffortForAction,
+  runAiAction,
+  testAiConnection,
+} from '~/utils/aiActions'
 
 vi.mock('evlog/client', () => ({
   log: {
@@ -376,5 +383,77 @@ describe('runAiAction', () => {
         { fetchFn: hangingFetch, timeoutMs: 30 },
       ),
     ).rejects.toThrow(/AI request timed out/)
+  })
+
+  it('runs custom-prompt with redaction and honors configured translate target', async () => {
+    const customMock = makeMockModel('const schema = z.object({})')
+    const customRes = await runAiAction(
+      'custom-prompt',
+      {
+        text: '{"email":"ops@example.com"}',
+        customPrompt: 'Convert to a Zod schema',
+      },
+      enabledSettings,
+      { model: customMock },
+    )
+    expect(customRes.output).toContain('z.object')
+    expect(customRes.redactedCount).toBeGreaterThanOrEqual(1)
+    const sentCustom = JSON.stringify(customMock.doGenerateCalls[0]?.prompt)
+    expect(sentCustom).toContain('Convert to a Zod schema')
+    expect(sentCustom).not.toContain('ops@example.com')
+
+    const translateMock = makeMockModel('Bonjour le monde')
+    await runAiAction(
+      'translate-clip',
+      { text: 'Hello world' },
+      { ...enabledSettings, aiTranslateTarget: 'French' },
+      { model: translateMock },
+    )
+    expect(JSON.stringify(translateMock.doGenerateCalls[0]?.prompt)).toContain('French')
+  })
+
+  it('attaches multimodal image bytes for screenshot-to-context when provided', async () => {
+    const visionMock = makeMockModel('## Screen\nButton disabled')
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4E, 0x47])
+    const res = await runAiAction(
+      'screenshot-to-context',
+      {
+        imageBytes: pngBytes,
+        imageMimeType: 'image/png',
+        note: 'Settings dialog',
+      },
+      { ...enabledSettings, aiVisionEnabled: true },
+      { model: visionMock },
+    )
+    expect(res.output).toContain('Button disabled')
+    const sent = JSON.stringify(visionMock.doGenerateCalls[0]?.prompt)
+    expect(sent).not.toContain('no image attached')
+    expect(sent).toContain('Settings dialog')
+  })
+
+  it('resolves fast vs smart models and suggests context-aware AI action order', () => {
+    const splitSettings = {
+      ...enabledSettings,
+      aiModel: 'base-model',
+      aiModelQuick: 'fast-model',
+      aiModelComplex: 'smart-model',
+    }
+    expect(resolveModelForAction('cleanup-text', splitSettings)).toBe('fast-model')
+    expect(resolveModelForAction('explain-error', splitSettings)).toBe('smart-model')
+    expect(resolveModelForAction('cleanup-text', { ...enabledSettings, aiModel: 'base-model' })).toBe('base-model')
+
+    const errorOrder = suggestAiActionOrder('TypeError: Cannot read properties of undefined\n    at render (app.ts:12)')
+    expect(errorOrder[0]?.id).toBe('explain-error')
+
+    const longOrder = suggestAiActionOrder('word '.repeat(200))
+    expect(longOrder[0]?.id).toBe('summarize-clip')
+  })
+
+  it('tests AI provider connectivity via testAiConnection', async () => {
+    const mock = makeMockModel('OK')
+    const res = await testAiConnection(enabledSettings, { model: mock })
+    expect(res.ok).toBe(true)
+    expect(res.provider).toBe('openai')
+    expect(res.latencyMs).toBeGreaterThanOrEqual(0)
   })
 })

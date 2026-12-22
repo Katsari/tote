@@ -67,10 +67,10 @@ pub trait OcrEngine: Send + Sync {
 }
 
 pub fn default_ocr_model_dir() -> PathBuf {
-    if let Ok(override_dir) = std::env::var(OCR_MODEL_DIR_ENV) {
-        if !override_dir.trim().is_empty() {
-            return PathBuf::from(override_dir);
-        }
+    if let Ok(override_dir) = std::env::var(OCR_MODEL_DIR_ENV)
+        && !override_dir.trim().is_empty()
+    {
+        return PathBuf::from(override_dir);
     }
     #[cfg(target_os = "windows")]
     {
@@ -85,23 +85,23 @@ pub fn default_ocr_model_dir() -> PathBuf {
             }
         }
     }
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-        if !xdg.trim().is_empty() {
-            return PathBuf::from(xdg)
-                .join("tote")
-                .join("models")
-                .join("pp-ocrv5");
-        }
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
+        && !xdg.trim().is_empty()
+    {
+        return PathBuf::from(xdg)
+            .join("tote")
+            .join("models")
+            .join("pp-ocrv5");
     }
-    if let Ok(home) = std::env::var("HOME") {
-        if !home.trim().is_empty() {
-            return PathBuf::from(home)
-                .join(".local")
-                .join("share")
-                .join("tote")
-                .join("models")
-                .join("pp-ocrv5");
-        }
+    if let Ok(home) = std::env::var("HOME")
+        && !home.trim().is_empty()
+    {
+        return PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("tote")
+            .join("models")
+            .join("pp-ocrv5");
     }
     PathBuf::from(".local/share/tote/models/pp-ocrv5")
 }
@@ -228,12 +228,13 @@ fn extract_ort_library(
     #[cfg(target_os = "windows")]
     if archive_name.ends_with(".zip") {
         let file = std::fs::File::open(archive_path)?;
-        let mut archive = zip::ZipArchive::new(file)
-            .map_err(|err| ToteError::InvalidInput(format!("failed to open {archive_name}: {err}")))?;
+        let mut archive = zip::ZipArchive::new(file).map_err(|err| {
+            ToteError::InvalidInput(format!("failed to open {archive_name}: {err}"))
+        })?;
         for idx in 0..archive.len() {
-            let mut entry = archive
-                .by_index(idx)
-                .map_err(|err| ToteError::InvalidInput(format!("failed to read {archive_name}: {err}")))?;
+            let mut entry = archive.by_index(idx).map_err(|err| {
+                ToteError::InvalidInput(format!("failed to read {archive_name}: {err}"))
+            })?;
             let normalized = entry.name().replace('\\', "/");
             if !entry.is_dir() && normalized.ends_with(member_suffix) {
                 let mut out = std::fs::File::create(dest_tmp)?;
@@ -252,8 +253,7 @@ fn extract_ort_library(
     for entry in archive.entries()? {
         let mut entry = entry?;
         let path = entry.path()?;
-        if entry.header().entry_type().is_file()
-            && path.to_string_lossy().ends_with(member_suffix)
+        if entry.header().entry_type().is_file() && path.to_string_lossy().ends_with(member_suffix)
         {
             let mut out = std::fs::File::create(dest_tmp)?;
             let bytes = std::io::copy(&mut entry, &mut out)?;
@@ -261,10 +261,7 @@ fn extract_ort_library(
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(
-                    dest_tmp,
-                    std::fs::Permissions::from_mode(0o755),
-                );
+                let _ = std::fs::set_permissions(dest_tmp, std::fs::Permissions::from_mode(0o755));
             }
             return Ok(bytes);
         }
@@ -391,7 +388,8 @@ impl PpOcrV5Engine {
         download_file(&url, &archive_path, &archive_name)?;
 
         let tmp_lib = dest.with_extension("lib.part");
-        let extract_res = extract_ort_library(&archive_path, &archive_name, &member_suffix, &tmp_lib);
+        let extract_res =
+            extract_ort_library(&archive_path, &archive_name, &member_suffix, &tmp_lib);
 
         let _ = std::fs::remove_file(&archive_path);
         match extract_res {
@@ -449,7 +447,9 @@ impl PpOcrV5Engine {
             let pipeline = OAROCRBuilder::new(det_path, rec_path, dict_path)
                 .build()
                 .map_err(|err| {
-                    ToteError::InvalidInput(format!("failed to initialize PP-OCRv5 pipeline: {err}"))
+                    ToteError::InvalidInput(format!(
+                        "failed to initialize PP-OCRv5 pipeline: {err}"
+                    ))
                 })?;
             info!(
                 load_ms = load_start.elapsed().as_millis() as u64,
@@ -472,9 +472,9 @@ impl PpOcrV5Engine {
                 image_path.display()
             ))
         })?;
-        let pages = pipeline.predict(&[img]).map_err(|err| {
-            ToteError::InvalidInput(format!("PP-OCRv5 inference failed: {err}"))
-        })?;
+        let pages = pipeline
+            .predict(&[img])
+            .map_err(|err| ToteError::InvalidInput(format!("PP-OCRv5 inference failed: {err}")))?;
 
         let (text, confidence) = pages
             .first()
@@ -491,7 +491,9 @@ impl PpOcrV5Engine {
             engine = self.name(),
             duration_ms,
             chars = text.len(),
-            confidence = confidence.map(|c| format!("{c:.3}")).unwrap_or_else(|| "n/a".to_string()),
+            confidence = confidence
+                .map(|c| format!("{c:.3}"))
+                .unwrap_or_else(|| "n/a".to_string()),
             "OCR completed"
         );
 
@@ -562,7 +564,11 @@ impl TesseractEngine {
         }
     }
 
-    fn run_with_lang(&self, image_path: &Path, lang: &str) -> std::io::Result<std::process::Output> {
+    fn run_with_lang(
+        &self,
+        image_path: &Path,
+        lang: &str,
+    ) -> std::io::Result<std::process::Output> {
         Command::new(&self.binary)
             .arg(image_path)
             .arg("stdout")
@@ -729,7 +735,12 @@ mod tests {
         assert_eq!(status.engine.as_deref(), Some("pp-ocrv5-onnx"));
         assert!(!status.onnx_models_present);
         assert!(!status.tesseract_available);
-        assert!(status.hint.as_deref().is_some_and(|h| h.contains("first time you run OCR")));
+        assert!(
+            status
+                .hint
+                .as_deref()
+                .is_some_and(|h| h.contains("first time you run OCR"))
+        );
     }
 
     #[test]
@@ -778,7 +789,11 @@ mod tests {
         let sample = std::env::var("TOTE_OCR_TEST_IMAGE")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("/tmp/tote-ocr-sample.png"));
-        assert!(sample.exists(), "sample image missing at {}", sample.display());
+        assert!(
+            sample.exists(),
+            "sample image missing at {}",
+            sample.display()
+        );
 
         let model_dir = default_ocr_model_dir();
         let engine = PpOcrV5Engine::new(model_dir.clone());
@@ -793,12 +808,20 @@ mod tests {
         println!("TEXT_START\n{}\nTEXT_END", warm.text);
 
         assert_eq!(cold.engine, "pp-ocrv5-onnx");
-        assert!(warm.text.contains("Show Tote"), "missing 'Show Tote' in: {}", warm.text);
+        assert!(
+            warm.text.contains("Show Tote"),
+            "missing 'Show Tote' in: {}",
+            warm.text
+        );
         assert!(
             warm.text.contains("Toggle Docked"),
             "missing 'Toggle Docked' in: {}",
             warm.text
         );
-        assert!(warm.text.contains("Quit"), "missing 'Quit' in: {}", warm.text);
+        assert!(
+            warm.text.contains("Quit"),
+            "missing 'Quit' in: {}",
+            warm.text
+        );
     }
 }

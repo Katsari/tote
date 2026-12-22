@@ -15,7 +15,7 @@ export interface UseToteScratchpadDeps {
   onBundleClipCreated: (clip: Clip) => void
 }
 
-export function useToteScratchpad({ bridge, toast, getClipById, activeTab, onBundleClipCreated }: UseToteScratchpadDeps) {
+export function useToteScratchpad({ bridge, toast, getClipById, activeTab: _activeTab, onBundleClipCreated }: UseToteScratchpadDeps) {
   const scratchpads = ref<Scratchpad[]>([])
   const bundleClipIds = ref<string[]>([])
   const activeBundle = ref<string | null>(null)

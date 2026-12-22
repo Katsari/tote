@@ -6,9 +6,7 @@ use tauri::AppHandle;
 use tracing::warn;
 
 use crate::error::{ToteError, ToteResult};
-use crate::window::{
-    WindowState, set_docked_with_tray_sync, show_main_window, toggle_main_window,
-};
+use crate::window::{WindowState, set_docked_with_tray_sync, show_main_window, toggle_main_window};
 
 const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/tray-icon.png");
 
@@ -30,7 +28,7 @@ pub fn decode_png_to_argb32_icon(png_bytes: &[u8]) -> ToteResult<ksni::Icon> {
         .map_err(|_| ToteError::Window("tray icon height exceeds i32".to_string()))?;
     let rgba = image.rgba();
     let mut data = Vec::with_capacity(rgba.len());
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         data.push(px[3]); // A
         data.push(px[0]); // R
         data.push(px[1]); // G
@@ -134,6 +132,9 @@ mod tests {
         let icon = decode_png_to_argb32_icon(TRAY_ICON_PNG).expect("tray icon PNG should decode");
         assert!(icon.width > 0);
         assert!(icon.height > 0);
-        assert_eq!(icon.data.len(), (icon.width as usize) * (icon.height as usize) * 4);
+        assert_eq!(
+            icon.data.len(),
+            (icon.width as usize) * (icon.height as usize) * 4
+        );
     }
 }
