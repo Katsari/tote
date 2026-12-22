@@ -864,10 +864,10 @@ pub fn setup_window_events(app: &AppHandle, state: Arc<WindowState>) {
     };
     let handle = app.clone();
     window.on_window_event(move |event| match event {
-        WindowEvent::Focused(false) => {
-            if !state.is_docked() && !state.within_focus_grace() && !state.is_dragging() {
-                let _ = hide_main_window(&handle);
-            }
+        WindowEvent::Focused(false)
+            if !state.is_docked() && !state.within_focus_grace() && !state.is_dragging() =>
+        {
+            let _ = hide_main_window(&handle);
         }
         WindowEvent::CloseRequested { api, .. } => {
             // Keep the webview alive so reopen is fast.
