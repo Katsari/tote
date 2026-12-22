@@ -387,7 +387,7 @@ jobs:
           subject-path: dist-all/*
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           draft: false
           body_path: ${{ steps.git-cliff.outputs.changelog }}
