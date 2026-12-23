@@ -382,6 +382,7 @@ jobs:
           rm -f SHA256SUMS-*.txt
 
       - name: Attest build provenance
+        if: github.event.repository.private == false
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: dist-all/*
