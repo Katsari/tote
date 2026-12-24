@@ -69,6 +69,7 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: ci-linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
@@ -127,6 +128,7 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: release-linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
@@ -207,7 +209,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@1.95.0
@@ -217,6 +219,7 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: release-windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
@@ -289,6 +292,7 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: release-macos
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
