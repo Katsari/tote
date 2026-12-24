@@ -72,11 +72,12 @@ describe('splitShortcutKeys', () => {
 })
 
 describe('imageClipLabel', () => {
-  it('uses original filename when imagePath is not a UUID', () => {
+  it('uses original filename when imagePath is not a UUID on Linux or Windows', () => {
     expect(imageClipLabel({ imagePath: '/tmp/dashboard-mock.png', ocrText: null, sourceApp: 'Firefox' })).toBe('dashboard-mock.png')
+    expect(imageClipLabel({ imagePath: 'C:\\Users\\gaby\\Pictures\\release-notes.png', ocrText: null, sourceApp: 'Chrome' })).toBe('release-notes.png')
   })
 
-  it('falls back to first OCR line, then sourceApp, then Screenshot for UUID filenames', () => {
+  it('falls back to first OCR line, then sourceApp, then Screenshot for UUID filenames on Linux and Windows', () => {
     expect(
       imageClipLabel({
         imagePath: '/home/user/.local/share/dev.tote.desktop/images/550e8400-e29b-41d4-a716-446655440000.png',
@@ -84,6 +85,13 @@ describe('imageClipLabel', () => {
         sourceApp: 'Firefox',
       }),
     ).toBe('Release notes v2')
+    expect(
+      imageClipLabel({
+        imagePath: 'C:\\Users\\gaby\\AppData\\Roaming\\dev.tote.desktop\\images\\550e8400-e29b-41d4-a716-446655440000.png',
+        ocrText: null,
+        sourceApp: 'Edge',
+      }),
+    ).toBe('Edge')
     expect(
       imageClipLabel({
         imagePath: '/home/user/images/550e8400-e29b-41d4-a716-446655440000.png',

@@ -33,7 +33,9 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Lint
-        run: pnpm lint
+        run: |
+          pnpm lint
+          sh -n packaging/install.sh
 
       - name: Typecheck
         run: pnpm typecheck
@@ -108,12 +110,5 @@ jobs:
         shell: pwsh
         run: New-Item -ItemType Directory -Force -Path .output/public | Out-Null
 
-      - name: Check Windows compilation (PR)
-        if: github.event_name == 'pull_request'
-        run: |
-          cargo check --manifest-path src-tauri/Cargo.toml --workspace --all-targets
-          cargo test --manifest-path src-tauri/Cargo.toml -p tote-core --lib --bins
-
-      - name: Run Windows unit tests (main)
-        if: github.event_name != 'pull_request'
+      - name: Run Windows unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib --bins

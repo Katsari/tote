@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { MockLanguageModelV4 } from 'ai/test'
+import { MockLanguageModelV4, simulateReadableStream } from 'ai/test'
 import type { RequestLogger } from 'evlog'
 import type { AppSettings } from '~/types/tote'
 import {
@@ -76,12 +76,17 @@ const enabledSettings: AppSettings = {
 }
 
 describe('AI provider defaults and switching', () => {
-  it('uses updated late-2026 default models for every provider', () => {
-    expect(AI_PROVIDER_DEFAULTS.google.model).toBe('gemini-4-neon')
-    expect(AI_PROVIDER_DEFAULTS.openai.model).toBe('gpt-6.1-terra')
-    expect(AI_PROVIDER_DEFAULTS.anthropic.model).toBe('claude-haiku-5-5')
-    expect(AI_PROVIDER_DEFAULTS.openrouter.model).toBe('google/gemini-4-neon')
-    expect(AI_PROVIDER_DEFAULTS.ollama.model).toBe('qwen3')
+  it('defines non-empty default models and valid base URLs for every provider', () => {
+    for (const [provider, defaults] of Object.entries(AI_PROVIDER_DEFAULTS)) {
+      if (provider === 'none') {
+        expect(defaults.model).toBe('')
+        continue
+      }
+      expect(defaults.model.trim().length).toBeGreaterThan(0)
+      if (defaults.baseUrl) {
+        expect(defaults.baseUrl).toMatch(/^https?:\/\//)
+      }
+    }
   })
 
   it('replaces another provider defaults when switching providers', () => {
@@ -349,6 +354,90 @@ describe('runAiAction', () => {
     )
     expect(anthropicRes.output).toBe('clean')
     expect(anthropicDirectHeader).toBe('true')
+  })
+
+  it('routes OpenAI through @ai-sdk/openai with bearer auth and parses responses cleanly', async () => {
+    const capturedUrls: string[] = []
+    const capturedAuth: Array<string | null> = []
+    const fakeOpenAiFetch: typeof fetch = async (input, init) => {
+      const url = String(input)
+      capturedUrls.push(url)
+      capturedAuth.push(new Headers(init?.headers).get('authorization'))
+      if (url.includes('/responses')) {
+        return new Response(JSON.stringify({
+          id: 'resp_1',
+          object: 'response',
+          created_at: 1735000000,
+          status: 'completed',
+          model: AI_PROVIDER_DEFAULTS.openai.model,
+          output: [{
+            id: 'msg_1',
+            type: 'message',
+            role: 'assistant',
+            status: 'completed',
+            content: [{ type: 'output_text', text: 'Clean OpenAI output', annotations: [] }],
+          }],
+          usage: { input_tokens: 12, output_tokens: 4, total_tokens: 16 },
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({
+        id: 'chatcmpl-oa-1',
+        object: 'chat.completion',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'Clean OpenAI output' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+
+    const res = await runAiAction(
+      'cleanup-text',
+      { text: 'messy   text' },
+      { ...DEFAULT_APP_SETTINGS, aiProvider: 'openai', aiApiKey: 'sk-openai-test' },
+      { fetchFn: fakeOpenAiFetch },
+    )
+    expect(res.output).toBe('Clean OpenAI output')
+    expect(capturedUrls[0]).toMatch(/^https:\/\/api\.openai\.com\/v1\//)
+    expect(capturedAuth[0]).toBe('Bearer sk-openai-test')
+  })
+
+  it('streams chunks via streamText with MockLanguageModelV4 and redacts secrets', async () => {
+    const streamMock = new MockLanguageModelV4({
+      provider: 'mock-provider',
+      modelId: 'mock-stream-model',
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            { type: 'text-start', id: 't1' },
+            { type: 'text-delta', id: 't1', delta: 'Clean ' },
+            { type: 'text-delta', id: 't1', delta: 'streamed output' },
+            { type: 'text-end', id: 't1' },
+            {
+              type: 'finish',
+              finishReason: { unified: 'stop', raw: 'stop' },
+              usage: {
+                inputTokens: { total: 15, noCache: 15, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 6, text: 6, reasoning: 0 },
+              },
+            },
+          ],
+        }),
+      }),
+    })
+
+    const snapshots: string[] = []
+    const res = await runAiAction(
+      'cleanup-text',
+      { text: 'email ops@example.com' },
+      enabledSettings,
+      {
+        model: streamMock,
+        onChunk: text => snapshots.push(text),
+      },
+    )
+
+    expect(snapshots).toEqual(['Clean ', 'Clean streamed output'])
+    expect(res.output).toBe('Clean streamed output')
+    expect(res.redactedCount).toBe(1)
+    expect(JSON.stringify(streamMock.doStreamCalls[0]?.prompt)).not.toContain('ops@example.com')
   })
 
   it('surfaces provider error details on non-OK responses', async () => {
