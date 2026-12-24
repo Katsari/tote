@@ -95,4 +95,17 @@ describe('repository guardrails', () => {
 
     expect(conflicts).toEqual([])
   })
+
+  it('stamps GPG fingerprint once in packaging/install.sh without disabling verify_key', () => {
+    const installSh = readFileSync(join(ROOT, 'packaging/install.sh'), 'utf8')
+    const placeholderMatches = installSh.match(/@TOTE_GPG_FINGERPRINT@/g) ?? []
+    expect(placeholderMatches).toHaveLength(1)
+
+    const stamped = installSh.replaceAll('@TOTE_GPG_FINGERPRINT@', 'DEADBEEF1234567890')
+    expect(stamped).toContain('KEY_FINGERPRINT="DEADBEEF1234567890"')
+    expect(stamped).not.toMatch(/""\s*\|\s*"?DEADBEEF1234567890"?\)/)
+    expect(installSh).toContain('Architectures: amd64')
+    expect(installSh).toContain('DPkg::Lock::Timeout=60')
+    expect(installSh).toContain('</dev/null')
+  })
 })
