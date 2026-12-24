@@ -1,0 +1,66 @@
+name: Bug report
+description: Something isn't working or crashed.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Open **Settings (`Ctrl+,`) → Copy diagnostic log** in Tote to copy your version, display server, shortcut status, and recent logs.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Linux (Wayland — Hyprland / Omarchy)
+        - Linux (Wayland — GNOME / KDE / other)
+        - Linux (X11)
+        - Windows 11
+        - Windows 10
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: Version, OS, and install method
+      placeholder: "v0.1.0, Pop!_OS 24.04 (install.sh / .deb / .rpm / pacman / .msi / zip)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Clipboard / auto-paste
+        - Shortcut / window position
+        - OCR / screenshot annotation
+        - Scratchpad / Context Bundles / Transforms
+        - MCP (tote-mcp)
+        - AI actions
+        - Installer / updates
+        - Other
+    validations:
+      required: false
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: What did you do, what did you expect, and what happened instead?
+      placeholder: |
+        1. Press Super+Alt+V
+        2. Select an image and press Enter
+        3. Expected: pastes. Actual: window closes without pasting.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostic log
+      description: Output from Settings (Ctrl+,) → Copy diagnostic log.
+      render: text
+    validations:
+      required: false
