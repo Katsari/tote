@@ -50,7 +50,7 @@ Adds Tote's signed package repository (`apt`, `dnf`, `zypper`, or `pacman`) and 
 
 ### Windows
 
-Download and double-click `Tote_<version>_x64.msi` from [GitHub Releases](https://github.com/Katsari/tote/releases/latest) (includes `tote-mcp.exe`). A portable zip (`tote-<version>-windows-x86_64.zip`) is also available.
+Download and double-click `Tote_<version>_x64.msi` from [GitHub Releases](https://github.com/Katsari/tote/releases/latest), or use the portable zip (`tote-<version>-windows-x86_64.zip`).
 
 > [!NOTE]
 > The Windows installer is not code-signed yet. If Windows SmartScreen warns you, select **More info** and then **Run anyway**.
