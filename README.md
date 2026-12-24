@@ -174,6 +174,10 @@ To install locally without a `.deb` (add `--autostart` to launch hidden on login
 > [!TIP]
 > Questions, bug reports, and feature ideas are welcome in [GitHub Issues](https://github.com/Katsari/tote/issues).
 
+## Built with
+
+Tote uses [Rust](https://rust-lang.org/) and [Tauri](https://tauri.app/) for a fast, local-first native desktop core, and [Nuxt](https://nuxt.com/) and [Nuxt UI](https://ui.nuxt.com/) for the interface, because the Vue ecosystem is a joy to build with.
+
 ## License
 
 [GNU GPLv3](./LICENSE) (`GPL-3.0-or-later`)
