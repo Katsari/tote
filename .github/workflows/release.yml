@@ -246,7 +246,8 @@ jobs:
           Copy-Item "LICENSE" "$stage/LICENSE"
 
           Compress-Archive -Path "$stage/*" -DestinationPath "$out/tote-$version-windows-x86_64.zip" -Force
-          Copy-Item "src-tauri/target/release/bundle/msi/*.msi" "$out/"
+          $msi = Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
+          Copy-Item $msi.FullName "$out/Tote_${version}_x64.msi"
 
           $hashes = Get-ChildItem -Path $out -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
