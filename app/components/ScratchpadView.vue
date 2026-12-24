@@ -35,6 +35,12 @@ let renameCancelled = false
 let renaming = false
 let copiedTabTimer: ReturnType<typeof setTimeout> | null = null
 
+onMounted(() => {
+  if (store.scratchpads.value.length === 0) {
+    void store.loadScratchpads()
+  }
+})
+
 onBeforeUnmount(() => {
   if (copiedTabTimer) {
     clearTimeout(copiedTabTimer)

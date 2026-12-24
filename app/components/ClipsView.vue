@@ -10,6 +10,7 @@ import {
 } from '~/utils/collections'
 import { splitShortcutKeys } from '~/utils/format'
 
+const ClipImageGrid = defineAsyncComponent(() => import('~/components/ClipImageGrid.vue'))
 const ClipPreviewPane = defineAsyncComponent(() => import('~/components/ClipPreviewPane.vue'))
 const ImageAnnotationModal = defineAsyncComponent(() => import('~/components/ImageAnnotationModal.vue'))
 
@@ -27,10 +28,17 @@ function handleAnnotatedClipSaved(updated: Clip) {
   store.replaceClip(updated)
 }
 
-// Refresh relative ages and OTP countdowns while visible.
+// Refresh relative ages and OTP countdowns only while the window is visible.
 useIntervalFn(() => {
+  if (typeof document !== 'undefined' && document.hidden) return
   nowMs.value = Date.now()
 }, 10_000)
+
+function handleVisibilityChange() {
+  if (typeof document !== 'undefined' && !document.hidden) {
+    nowMs.value = Date.now()
+  }
+}
 
 const FILTER_LABELS: Record<ClipQuickFilter, string> = {
   all: 'All types',
@@ -459,6 +467,7 @@ function focusSearch(selectAll = true) {
 }
 
 watch(() => store.revealTick.value, () => {
+  nowMs.value = Date.now()
   if (store.activeTab.value === 'clips') {
     focusSearch()
   }
@@ -658,8 +667,14 @@ function handleKeydown(event: KeyboardEvent) {
   }
 }
 
-onMounted(() => window.addEventListener('keydown', handleKeydown))
-onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
+onMounted(() => {
+  window.addEventListener('keydown', handleKeydown)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeydown)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+})
 
 function bundlePosition(clipId: string): number {
   return bundlePosById.value.get(clipId) ?? 0

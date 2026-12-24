@@ -25,12 +25,6 @@ import {
   normalizeCollectionPath,
   rewriteCollectionPrefix,
 } from '~/utils/collections'
-import {
-  createSeedClips,
-  createSeedMcpAuditLog,
-  createSeedMcpClients,
-  createSeedScratchpads,
-} from '~/utils/mockData'
 
 export function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -67,11 +61,14 @@ function ensureMockCollections(clips: Clip[]): Set<string> {
   return mockCollections
 }
 
-function ensureMocks() {
-  if (!mockClips) mockClips = createSeedClips(resolveMockClipCount())
-  if (!mockScratchpads) mockScratchpads = createSeedScratchpads()
-  if (!mockMcpClients) mockMcpClients = createSeedMcpClients()
-  if (!mockMcpAuditLog) mockMcpAuditLog = createSeedMcpAuditLog()
+async function ensureMocks() {
+  if (!mockClips || !mockScratchpads || !mockMcpClients || !mockMcpAuditLog) {
+    const mock = await import('~/utils/mockData')
+    if (!mockClips) mockClips = mock.createSeedClips(resolveMockClipCount())
+    if (!mockScratchpads) mockScratchpads = mock.createSeedScratchpads()
+    if (!mockMcpClients) mockMcpClients = mock.createSeedMcpClients()
+    if (!mockMcpAuditLog) mockMcpAuditLog = mock.createSeedMcpAuditLog()
+  }
   if (!mockAppSettings) mockAppSettings = { ...DEFAULT_APP_SETTINGS }
   return {
     clips: mockClips,
@@ -180,7 +177,7 @@ export function resolveImageSrc(imagePath: string | null): string | null {
 export function useToteBridge() {
   async function getHealth(): Promise<HealthStatus> {
     if (isTauri()) return tauriInvoke<HealthStatus>('get_health')
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     return {
       app: 'tote',
       version: useRuntimeConfig().public.appVersion,
@@ -198,13 +195,13 @@ export function useToteBridge() {
 
   async function listClips(filter?: ClipFilter): Promise<Clip[]> {
     if (isTauri()) return tauriInvoke<Clip[]>('list_clips', { filter: filter ?? null })
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     return applyMockFilter(clips, filter).map(c => ({ ...c }))
   }
 
   async function searchClips(query: string, filter?: ClipFilter): Promise<Clip[]> {
     if (isTauri()) return tauriInvoke<Clip[]>('search_clips', { query, filter: filter ?? null })
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
     if (terms.length === 0) return applyMockFilter(clips, filter).map(c => ({ ...c }))
     const matched = clips.filter((c) => {
@@ -225,13 +222,13 @@ export function useToteBridge() {
 
   async function listClipSummaries(filter?: ClipFilter): Promise<Clip[]> {
     if (isTauri()) return tauriInvoke<Clip[]>('list_clip_summaries', { filter: filter ?? null })
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     return applyMockFilter(clips, filter).map(toMockSummary)
   }
 
   async function searchClipSummaries(query: string, filter?: ClipFilter): Promise<Clip[]> {
     if (isTauri()) return tauriInvoke<Clip[]>('search_clip_summaries', { query, filter: filter ?? null })
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
     if (terms.length === 0) return applyMockFilter(clips, filter).map(toMockSummary)
     const matched = clips.filter((c) => {
@@ -243,7 +240,7 @@ export function useToteBridge() {
 
   async function getClip(id: string): Promise<Clip | null> {
     if (isTauri()) return tauriInvoke<Clip | null>('get_clip', { id })
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     const found = clips.find(c => c.id === id)
     return found ? { ...found } : null
   }
@@ -266,7 +263,7 @@ export function useToteBridge() {
 
   async function deleteClip(id: string): Promise<boolean> {
     if (isTauri()) return tauriInvoke<boolean>('delete_clip', { id })
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     const idx = clips.findIndex(c => c.id === id)
     if (idx === -1) return false
     clips.splice(idx, 1)
@@ -281,7 +278,7 @@ export function useToteBridge() {
 
   async function restoreClip(clip: Clip): Promise<Clip> {
     if (isTauri()) return tauriInvoke<Clip>('restore_clip', { clip })
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     const existingIdx = clips.findIndex(c => c.id === clip.id || c.contentHash === clip.contentHash)
     if (existingIdx !== -1) {
       clips.splice(existingIdx, 1)
@@ -294,7 +291,7 @@ export function useToteBridge() {
 
   async function togglePin(id: string): Promise<Clip> {
     if (isTauri()) return tauriInvoke<Clip>('toggle_pin', { id })
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     const clip = clips.find(c => c.id === id)
     if (!clip) throw new Error('Clip not found')
     clip.pinned = !clip.pinned
@@ -304,7 +301,7 @@ export function useToteBridge() {
 
   async function setCollection(id: string, collection: string | null): Promise<Clip> {
     if (isTauri()) return tauriInvoke<Clip>('set_collection', { id, collection })
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     const clip = clips.find(c => c.id === id)
     if (!clip) throw new Error('Clip not found')
     const clean = normalizeCollectionPath(collection)
@@ -317,7 +314,7 @@ export function useToteBridge() {
 
   async function toggleMcpShared(id: string): Promise<Clip> {
     if (isTauri()) return tauriInvoke<Clip>('toggle_mcp_shared', { id })
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     const clip = clips.find(c => c.id === id)
     if (!clip) throw new Error('Clip not found')
     clip.mcpShared = !clip.mcpShared
@@ -327,7 +324,7 @@ export function useToteBridge() {
 
   async function updateClipContent(id: string, content: string): Promise<Clip> {
     if (isTauri()) return tauriInvoke<Clip>('update_clip_content', { id, content })
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     const clip = clips.find(c => c.id === id)
     if (!clip) throw new Error('Clip not found')
     clip.content = content
@@ -340,7 +337,7 @@ export function useToteBridge() {
 
   async function listCollections(): Promise<string[]> {
     if (isTauri()) return tauriInvoke<string[]>('list_collections')
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     return Array.from(ensureMockCollections(clips)).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
   }
 
@@ -364,7 +361,7 @@ export function useToteBridge() {
     if (isDescendantOrSameCollection(cleanFrom, cleanTo)) {
       throw new Error('Cannot move a collection inside its own sub-collection')
     }
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     const collections = ensureMockCollections(clips)
     let updated = 0
     for (const clip of clips) {
@@ -395,7 +392,7 @@ export function useToteBridge() {
     if (isTauri()) return tauriInvoke<number>('delete_collection', { path })
     const clean = normalizeCollectionPath(path)
     if (!clean) return 0
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     const collections = ensureMockCollections(clips)
     let updated = 0
     for (const clip of clips) {
@@ -416,7 +413,7 @@ export function useToteBridge() {
 
   async function listScratchpads(): Promise<Scratchpad[]> {
     if (isTauri()) return tauriInvoke<Scratchpad[]>('list_scratchpads')
-    return ensureMocks().scratchpads.map(p => ({ ...p }))
+    return (await ensureMocks()).scratchpads.map(p => ({ ...p }))
   }
 
   async function saveScratchpad(
@@ -433,7 +430,7 @@ export function useToteBridge() {
         pinned: pinned ?? null,
       })
     }
-    const { scratchpads } = ensureMocks()
+    const { scratchpads } = await ensureMocks()
     const pad = scratchpads.find(p => p.id === id)
     if (!pad) throw new Error('Scratchpad not found')
     pad.content = content
@@ -445,7 +442,7 @@ export function useToteBridge() {
 
   async function createScratchpad(title: string): Promise<Scratchpad> {
     if (isTauri()) return tauriInvoke<Scratchpad>('create_scratchpad', { title })
-    const { scratchpads } = ensureMocks()
+    const { scratchpads } = await ensureMocks()
     const now = Date.now()
     const pad: Scratchpad = {
       id: `pad-${now}`,
@@ -461,7 +458,7 @@ export function useToteBridge() {
 
   async function deleteScratchpad(id: string): Promise<boolean> {
     if (isTauri()) return tauriInvoke<boolean>('delete_scratchpad', { id })
-    const { scratchpads } = ensureMocks()
+    const { scratchpads } = await ensureMocks()
     const idx = scratchpads.findIndex(p => p.id === id)
     if (idx === -1) return false
     scratchpads.splice(idx, 1)
@@ -470,12 +467,12 @@ export function useToteBridge() {
 
   async function listMcpClients(): Promise<McpClient[]> {
     if (isTauri()) return tauriInvoke<McpClient[]>('list_mcp_clients')
-    return ensureMocks().mcpClients.map(c => ({ ...c }))
+    return (await ensureMocks()).mcpClients.map(c => ({ ...c }))
   }
 
   async function setMcpClientApproved(id: string, approved: boolean): Promise<McpClient> {
     if (isTauri()) return tauriInvoke<McpClient>('set_mcp_client_approved', { id, approved })
-    const { mcpClients, mcpAuditLog } = ensureMocks()
+    const { mcpClients, mcpAuditLog } = await ensureMocks()
     const client = mcpClients.find(c => c.id === id)
     if (!client) throw new Error('MCP client not found')
     client.approved = approved
@@ -500,7 +497,7 @@ export function useToteBridge() {
     if (isTauri()) {
       return tauriInvoke<McpClient>('set_mcp_client_permissions', { id, permissions })
     }
-    const { mcpClients, mcpAuditLog } = ensureMocks()
+    const { mcpClients, mcpAuditLog } = await ensureMocks()
     const client = mcpClients.find(c => c.id === id)
     if (!client) throw new Error('MCP client not found')
     client.canRead = permissions.canRead
@@ -567,7 +564,7 @@ export function useToteBridge() {
       return tauriInvoke<BackupSummary>('export_encrypted_backup', { passphrase, path: path ?? null })
     }
     if (passphrase.length < 6) throw new Error('Passphrase must be at least 6 characters.')
-    const { clips, scratchpads } = ensureMocks()
+    const { clips, scratchpads } = await ensureMocks()
     return {
       clipCount: clips.length,
       imageCount: clips.filter(c => c.kind === 'image').length,
@@ -597,7 +594,7 @@ export function useToteBridge() {
 
   async function listMcpAuditLog(limit = 50): Promise<McpAuditEntry[]> {
     if (isTauri()) return tauriInvoke<McpAuditEntry[]>('list_mcp_audit_log', { limit })
-    return ensureMocks().mcpAuditLog.slice(0, limit).map(e => ({ ...e }))
+    return (await ensureMocks()).mcpAuditLog.slice(0, limit).map(e => ({ ...e }))
   }
 
   async function verifyMcpAuditChain(): Promise<boolean> {
@@ -607,7 +604,7 @@ export function useToteBridge() {
 
   async function getMcpSettings(): Promise<McpSettings> {
     if (isTauri()) return tauriInvoke<McpSettings>('get_mcp_settings')
-    const { appSettings } = ensureMocks()
+    const { appSettings } = await ensureMocks()
     return {
       allowReadLatest: appSettings.mcpAllowReadLatest,
       dbPath: '~/.local/share/dev.tote.desktop/tote.db',
@@ -617,14 +614,14 @@ export function useToteBridge() {
 
   async function setMcpSettings(allowReadLatest: boolean): Promise<McpSettings> {
     if (isTauri()) return tauriInvoke<McpSettings>('set_mcp_settings', { allowReadLatest })
-    const { appSettings } = ensureMocks()
+    const { appSettings } = await ensureMocks()
     appSettings.mcpAllowReadLatest = allowReadLatest
     return getMcpSettings()
   }
 
   async function getAppSettings(): Promise<AppSettings> {
     if (isTauri()) return tauriInvoke<AppSettings>('get_app_settings')
-    return { ...ensureMocks().appSettings }
+    return { ...(await ensureMocks()).appSettings }
   }
 
   async function setAppSettings(settings: AppSettings): Promise<AppSettings> {
@@ -663,7 +660,7 @@ export function useToteBridge() {
       createdAt: now,
       updatedAt: now,
     }
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     clips.unshift(created)
     mockSearchHaystack.set(created.id, buildSearchHaystack(created))
     return { ...created }
@@ -693,7 +690,7 @@ export function useToteBridge() {
       createdAt: now,
       updatedAt: now,
     }
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     clips.unshift(created)
     mockSearchHaystack.set(created.id, buildSearchHaystack(created))
     return { ...created }
@@ -706,7 +703,7 @@ export function useToteBridge() {
 
   async function runClipOcr(clipId: string): Promise<Clip> {
     if (isTauri()) return tauriInvoke<Clip>('run_clip_ocr', { clipId })
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     const clip = clips.find(c => c.id === clipId)
     if (!clip) throw new Error('Clip not found')
     if (clip.kind !== 'image') throw new Error('OCR is only supported for image clips')
@@ -772,7 +769,7 @@ export function useToteBridge() {
         pasteAfter: params.pasteAfter,
       })
     }
-    const { clips } = ensureMocks()
+    const { clips } = await ensureMocks()
     const clip = clips.find(c => c.id === params.clipId)
     if (!clip) throw new Error('Clip not found')
     const blob = new Blob([new Uint8Array(params.pngBytes)], { type: 'image/png' })

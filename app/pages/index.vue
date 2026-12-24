@@ -1,13 +1,21 @@
 <script setup lang="ts">
 const ScratchpadView = defineAsyncComponent(() => import('~/components/ScratchpadView.vue'))
+const McpView = defineAsyncComponent(() => import('~/components/McpView.vue'))
 const TransformPalette = defineAsyncComponent(() => import('~/components/TransformPalette.vue'))
 const SettingsModal = defineAsyncComponent(() => import('~/components/SettingsModal.vue'))
 const CollectionPickerModal = defineAsyncComponent(() => import('~/components/CollectionPickerModal.vue'))
 const CollectionManagerModal = defineAsyncComponent(() => import('~/components/CollectionManagerModal.vue'))
+const TemplateFillModal = defineAsyncComponent(() => import('~/components/TemplateFillModal.vue'))
 
 const store = useToteStore()
 const colorMode = useColorMode()
 const revealing = ref(false)
+// Keep TransformPalette unmounted until first Ctrl+K so UCommandPalette and AiPreviewModal
+// stay out of cold startup, then keep it mounted while an AI preview modal is active.
+const paletteMounted = ref(false)
+watch(() => store.paletteOpen.value, (open) => {
+  if (open) paletteMounted.value = true
+})
 
 function hasOpenNestedPopup(): boolean {
   return Boolean(document.querySelector('[role="menu"][data-state="open"], [data-state="open"] [role="menu"], [role="listbox"][data-state="open"]'))
@@ -259,16 +267,24 @@ defineShortcuts({
           key="mcp"
           class="flex min-h-0 flex-1 flex-col bg-[var(--tote-bg)]"
         >
-          <McpView />
+          <Suspense>
+            <McpView />
+            <template #fallback>
+              <div class="flex flex-1 items-center justify-center text-xs text-[var(--tote-text-muted)]">
+                Loading MCP...
+              </div>
+            </template>
+          </Suspense>
         </div>
       </Transition>
     </div>
 
-    <TransformPalette />
+    <TransformPalette v-if="paletteMounted" />
     <SettingsModal v-if="store.settingsOpen.value" />
     <CollectionPickerModal v-if="store.collectionPickerClip.value !== null" />
     <CollectionManagerModal v-if="store.collectionManagerOpen.value" />
     <TemplateFillModal
+      v-if="store.templateFillClip.value !== null"
       :clip="store.templateFillClip.value"
       @close="store.templateFillClip.value = null"
       @paste-filled="(text) => void store.pasteFilledTemplate(text)"
