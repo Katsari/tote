@@ -1,4 +1,4 @@
-import type { Ref } from 'vue'
+import { ref, type Ref } from 'vue'
 import type { Clip, Scratchpad, ToteTab } from '~/types/tote'
 import { compileContextBundle } from '~/utils/bundle'
 import { recordMcpAudit } from '~/utils/audit'
@@ -78,12 +78,41 @@ export function useToteScratchpad({ bridge, toast, getClipById, activeTab: _acti
     activeBundle.value = normalized || null
   }
 
+  async function refreshActiveBundle() {
+    try {
+      activeBundle.value = await bridge.getActiveBundle()
+    }
+    catch {
+      // Non-fatal metadata fetch.
+    }
+  }
+
   async function clearActiveBundle() {
     if (clearingBundle) return
     clearingBundle = true
+    const previous = activeBundle.value
     try {
       await saveActiveBundle('')
-      toast.add({ title: 'Bundle cleared' })
+      let undone = false
+      toast.add({
+        title: 'Active bundle cleared',
+        description: 'Agents can no longer read it.',
+        duration: 5000,
+        actions: previous
+          ? [
+              {
+                label: 'Undo',
+                color: 'neutral',
+                variant: 'soft',
+                onClick: () => {
+                  if (undone) return
+                  undone = true
+                  void saveActiveBundle(previous)
+                },
+              },
+            ]
+          : undefined,
+      })
     }
     finally {
       clearingBundle = false
@@ -158,6 +187,7 @@ export function useToteScratchpad({ bridge, toast, getClipById, activeTab: _acti
     toggleBundleClip,
     clearBundleSelection,
     saveActiveBundle,
+    refreshActiveBundle,
     clearActiveBundle,
     compileAndSaveBundle,
   }

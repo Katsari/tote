@@ -66,6 +66,7 @@ export const useToteStore = createSharedComposable(() => {
     health,
     onHistoryLimitChanged: () => void clipsStore.refreshClips(),
     onClipSortOrderChanged: () => clipsStore.reorderClips(),
+    onRefreshActiveBundle: () => scratchpadStore.refreshActiveBundle(),
   })
   const clipsStore = useToteClips({
     bridge,
@@ -74,7 +75,11 @@ export const useToteStore = createSharedComposable(() => {
     clipSortOrder: settingsStore.clipSortOrder,
     announce,
     onBundleRemove: clipId => scratchpadStore.removeBundleClip(clipId),
-    onMcpChanged: () => void settingsStore.refreshMcpData(),
+    onMcpChanged: () => {
+      if (activeTab.value === 'mcp') {
+        void settingsStore.refreshMcpData()
+      }
+    },
     onTemplateFillRequested: (clip, options) => {
       templateFillClip.value = clip
       templateFillOptions.value = options
@@ -101,19 +106,17 @@ export const useToteStore = createSharedComposable(() => {
     if (initialized) return
     initialized = true
     const seq = ++initSeq
-    await preloadImageResolver()
-    if (seq !== initSeq) return
 
-    const [h, settings, savedBundle, ocr] = await Promise.all([
+    // Run image resolver preload and primary queries concurrently so the clip list
+    // paints on the first frame without waiting on OCR probing or secondary tabs.
+    const [h, settings, savedBundle] = await Promise.all([
       bridge.getHealth().catch(() => null),
       bridge.getAppSettings().catch(() => null),
       bridge.getActiveBundle().catch(() => null),
-      bridge.getOcrStatus().catch(() => null),
+      preloadImageResolver(),
       clipsStore.refreshClips(),
       clipsStore.refreshCollections(),
       clipsStore.refreshCollectionOrder(),
-      scratchpadStore.loadScratchpads(),
-      settingsStore.refreshMcpData(),
     ])
     if (seq !== initSeq) return
     if (h) {
@@ -126,9 +129,6 @@ export const useToteStore = createSharedComposable(() => {
       clipsStore.reorderClips()
     }
     scratchpadStore.activeBundle.value = savedBundle
-    if (ocr) {
-      clipsStore.ocrStatus.value = ocr
-    }
 
     const listeners = await Promise.all([
       bridge.onClipAdded((clip) => {
@@ -147,7 +147,7 @@ export const useToteStore = createSharedComposable(() => {
         if (clip.collection) {
           void clipsStore.refreshCollections()
         }
-        if (clip.mcpShared || clip.sourceApp === 'MCP Agent') {
+        if (activeTab.value === 'mcp' && (clip.mcpShared || clip.pinned || clip.sourceApp === 'MCP Agent')) {
           void settingsStore.refreshMcpData()
         }
       }),

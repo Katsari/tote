@@ -1,4 +1,4 @@
-import type { Ref } from 'vue'
+import { computed, ref, shallowRef, type Ref } from 'vue'
 import type {
   AiActionId,
   AppSettings,
@@ -27,6 +27,16 @@ export interface UseToteSettingsDeps {
   health: Ref<HealthStatus | null>
   onHistoryLimitChanged?: () => void
   onClipSortOrderChanged?: () => void
+  onRefreshActiveBundle?: () => Promise<void>
+}
+
+export function mergeMcpReadableClips(shared: Clip[], pinned: Clip[]): Clip[] {
+  const byId = new Map<string, Clip>()
+  for (const clip of shared) byId.set(clip.id, clip)
+  for (const clip of pinned) {
+    if (!byId.has(clip.id)) byId.set(clip.id, clip)
+  }
+  return Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 export function useToteSettings({
@@ -36,11 +46,13 @@ export function useToteSettings({
   health,
   onHistoryLimitChanged,
   onClipSortOrderChanged,
+  onRefreshActiveBundle,
 }: UseToteSettingsDeps) {
-  const allMcpSharedClips = ref<Clip[]>([])
-  const allAgentClips = ref<Clip[]>([])
-  const mcpClients = ref<McpClient[]>([])
-  const mcpAuditLog = ref<McpAuditEntry[]>([])
+  const allMcpSharedClips = shallowRef<Clip[]>([])
+  const allAgentClips = shallowRef<Clip[]>([])
+  const mcpClients = shallowRef<McpClient[]>([])
+  const mcpAuditLog = shallowRef<McpAuditEntry[]>([])
+  const mcpAuditLimit = ref(50)
   const mcpAuditChainValid = ref(true)
   const mcpSettings = ref<McpSettings>({
     allowReadLatest: false,
@@ -61,21 +73,28 @@ export function useToteSettings({
   const aiRunning = ref(false)
   let togglingDocked = false
   let seenAgentClipIds: Set<string> | null = null
+  let verifiedAuditHeadId: string | null | undefined
 
   const aiConfigured = computed(() => isAiConfigured(appSettings.value))
   const historyLimit = computed(() => appSettings.value.historyLimit)
   const clipSortOrder = computed<ClipSortOrder>(() => appSettings.value.clipSortOrder)
   const showShortcutBar = computed(() => appSettings.value.showShortcutBar)
 
-  async function refreshMcpData(options: { notifyNewAgentClips?: boolean } = {}) {
+  async function refreshMcpData(options: {
+    notifyNewAgentClips?: boolean
+    verifyChain?: boolean
+    auditLimit?: number
+  } = {}) {
     try {
-      const [shared, agent, clients, auditLog, chainValid, settings] = await Promise.all([
-        bridge.listClips({ mcpShared: true, limit: 100 }),
-        bridge.listClips({ sourceApp: 'MCP Agent', limit: 50 }),
+      const targetAuditLimit = options.auditLimit ?? mcpAuditLimit.value
+      const [shared, pinned, agent, clients, auditLog, settings] = await Promise.all([
+        bridge.listClipSummaries({ mcpShared: true, limit: 100 }),
+        bridge.listClipSummaries({ pinned: true, limit: 100 }),
+        bridge.listClipSummaries({ sourceApp: 'MCP Agent', limit: 50 }),
         bridge.listMcpClients(),
-        bridge.listMcpAuditLog(50),
-        bridge.verifyMcpAuditChain(),
+        bridge.listMcpAuditLog(targetAuditLimit),
         bridge.getMcpSettings(),
+        onRefreshActiveBundle?.(),
       ])
       if (options.notifyNewAgentClips && seenAgentClipIds) {
         const newest = agent.find(clip => !seenAgentClipIds!.has(clip.id))
@@ -87,17 +106,29 @@ export function useToteSettings({
         }
       }
       seenAgentClipIds = new Set(agent.map(c => c.id))
-      allMcpSharedClips.value = shared
+      allMcpSharedClips.value = mergeMcpReadableClips(shared, pinned)
       allAgentClips.value = agent
       mcpClients.value = clients
       mcpAuditLog.value = auditLog
-      mcpAuditChainValid.value = chainValid
       mcpSettings.value = settings
       appSettings.value.mcpAllowReadLatest = settings.allowReadLatest
+
+      // Only walk the full SHA-256 audit chain when explicitly requested or when the latest entry changed.
+      const headId = auditLog[0]?.id ?? null
+      if (options.verifyChain || verifiedAuditHeadId !== headId) {
+        verifiedAuditHeadId = headId
+        mcpAuditChainValid.value = await bridge.verifyMcpAuditChain()
+      }
     }
     catch {
       // Non-fatal metadata fetch.
     }
+  }
+
+  async function loadOlderMcpAuditLog() {
+    const nextLimit = Math.min(mcpAuditLimit.value + 150, 500)
+    mcpAuditLimit.value = nextLimit
+    await refreshMcpData({ auditLimit: nextLimit })
   }
 
   async function refreshCollectionRules() {
@@ -342,6 +373,7 @@ export function useToteSettings({
     allAgentClips,
     mcpClients,
     mcpAuditLog,
+    mcpAuditLimit,
     mcpAuditChainValid,
     mcpSettings,
     collectionRules,
@@ -357,6 +389,7 @@ export function useToteSettings({
     aiConfigured,
     aiRunning,
     refreshMcpData,
+    loadOlderMcpAuditLog,
     refreshCollectionRules,
     setMcpClientApproved,
     setMcpClientPermissions,

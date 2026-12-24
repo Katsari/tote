@@ -332,7 +332,30 @@ export function useToteClips({
         }
         return item
       })
-      clips.value = orderClips(merged)
+      const ordered = orderClips(merged)
+      const prevList = clips.value
+      let unchanged = prevList.length === ordered.length
+      if (unchanged) {
+        for (let i = 0; i < ordered.length; i++) {
+          const a = prevList[i]!
+          const b = ordered[i]!
+          if (
+            a.id !== b.id
+            || a.updatedAt !== b.updatedAt
+            || a.contentHash !== b.contentHash
+            || a.pinned !== b.pinned
+            || a.collection !== b.collection
+            || a.mcpShared !== b.mcpShared
+            || a.summary !== b.summary
+          ) {
+            unchanged = false
+            break
+          }
+        }
+      }
+      if (!unchanged) {
+        clips.value = ordered
+      }
       syncSelection(Boolean(options?.resetSelection))
       const active = selectedClip.value
       if (active?.summary) {
@@ -608,6 +631,7 @@ export function useToteClips({
       if (quickFilter.value === 'pins' && !updated.pinned) {
         void refreshClips()
       }
+      onMcpChanged()
     }
     catch (err) {
       toast.add({

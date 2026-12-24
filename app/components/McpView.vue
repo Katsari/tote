@@ -1,23 +1,167 @@
 <script setup lang="ts">
 import type { Clip, McpClient, McpClientPermissions } from '~/types/tote'
-import { resolveImageSrc, writeSystemClipboard } from '~/composables/useToteBridge'
+import { resolveImageSrc, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
+import { countBundleItems } from '~/utils/bundle'
 import { formatCollectionBreadcrumb } from '~/utils/collections'
 import { clipTypeIcon, clipTypeLabel, formatBytes, formatRelativeAge, formatUserError, lineCount } from '~/utils/format'
 
+const INITIAL_SECTION_LIMIT = 5
+const MAX_AUDIT_LIMIT = 500
+
 const store = useToteStore()
+const bridge = useToteBridge()
 const toast = useToast()
+
 const copiedConfig = ref(false)
+const copiedBundle = ref(false)
 const expandedId = ref<string | null>(null)
+const hydratedClips = ref<Record<string, Clip>>({})
+const hydratingClipId = ref<string | null>(null)
+const brokenImageIds = ref<Record<string, boolean>>({})
 const collectionDrafts = ref<Record<string, string>>({})
+
+const showAllAgent = ref(false)
+const showAllShared = ref(false)
+const showAllAudit = ref(false)
+const loadingOlderAudit = ref(false)
+
 let copiedConfigTimer: ReturnType<typeof setTimeout> | null = null
+let copiedBundleTimer: ReturnType<typeof setTimeout> | null = null
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
-function toggleExpanded(id: string) {
-  expandedId.value = expandedId.value === id ? null : id
+function hydratedClipFor(clip: Clip): Clip {
+  const cached = hydratedClips.value[clip.id]
+  if (cached && cached.updatedAt === clip.updatedAt && cached.contentHash === clip.contentHash) {
+    return cached
+  }
+  return clip
 }
 
-function isExpanded(id: string): boolean {
-  return expandedId.value === id
+async function hydrateClipIfNeeded(clip: Clip) {
+  const current = hydratedClipFor(clip)
+  if (!current.summary) return
+  hydratingClipId.value = clip.id
+  try {
+    const full = await bridge.getClip(clip.id)
+    if (full) {
+      hydratedClips.value = {
+        ...hydratedClips.value,
+        [clip.id]: { ...full, summary: false },
+      }
+    }
+  }
+  finally {
+    if (hydratingClipId.value === clip.id) {
+      hydratingClipId.value = null
+    }
+  }
+}
+
+function toggleExpanded(key: string, clip?: Clip) {
+  if (expandedId.value === key) {
+    expandedId.value = null
+    return
+  }
+  expandedId.value = key
+  if (clip) {
+    void hydrateClipIfNeeded(clip)
+  }
+}
+
+function isExpanded(key: string): boolean {
+  return expandedId.value === key
+}
+
+function imageThumbSrc(clip: Clip): string | null {
+  if (clip.kind !== 'image' || brokenImageIds.value[clip.id]) return null
+  return resolveImageSrc(clip.imagePath)
+}
+
+function markImageBroken(clipId: string) {
+  brokenImageIds.value = { ...brokenImageIds.value, [clipId]: true }
+}
+
+const activeBundleText = computed(() => store.activeBundle.value?.trim() || null)
+
+const activeBundleMeta = computed(() => {
+  const text = activeBundleText.value
+  if (!text) return ''
+  const itemCount = countBundleItems(text)
+  const bytes = new TextEncoder().encode(text).length
+  const parts: string[] = []
+  if (itemCount > 0) {
+    parts.push(itemCount === 1 ? '1 item' : `${itemCount} items`)
+  }
+  parts.push(formatBytes(bytes))
+  return parts.join('  ')
+})
+
+const visibleAgentClips = computed(() =>
+  showAllAgent.value
+    ? store.allAgentClips.value
+    : store.allAgentClips.value.slice(0, INITIAL_SECTION_LIMIT),
+)
+
+const visibleSharedClips = computed(() =>
+  showAllShared.value
+    ? store.allMcpSharedClips.value
+    : store.allMcpSharedClips.value.slice(0, INITIAL_SECTION_LIMIT),
+)
+
+const visibleAuditEntries = computed(() =>
+  showAllAudit.value
+    ? store.mcpAuditLog.value
+    : store.mcpAuditLog.value.slice(0, INITIAL_SECTION_LIMIT),
+)
+
+const sharedTotalCount = computed(() =>
+  store.allMcpSharedClips.value.length + (activeBundleText.value ? 1 : 0),
+)
+
+const canLoadOlderAudit = computed(() =>
+  showAllAudit.value
+  && store.mcpAuditLog.value.length >= store.mcpAuditLimit.value
+  && store.mcpAuditLimit.value < MAX_AUDIT_LIMIT,
+)
+
+async function loadOlderAudit() {
+  if (loadingOlderAudit.value) return
+  loadingOlderAudit.value = true
+  try {
+    await store.loadOlderMcpAuditLog()
+  }
+  finally {
+    loadingOlderAudit.value = false
+  }
+}
+
+async function copyActiveBundle() {
+  const text = activeBundleText.value
+  if (!text) return
+  try {
+    await writeSystemClipboard(text)
+    copiedBundle.value = true
+    store.announce('Copied')
+    if (copiedBundleTimer) clearTimeout(copiedBundleTimer)
+    copiedBundleTimer = setTimeout(() => {
+      copiedBundle.value = false
+      copiedBundleTimer = null
+    }, 1200)
+  }
+  catch (err) {
+    toast.add({
+      title: 'Copy failed',
+      description: formatUserError(err, 'Try copying it again.'),
+      color: 'error',
+    })
+  }
+}
+
+async function clearActiveBundle() {
+  if (expandedId.value === 'active-bundle') {
+    expandedId.value = null
+  }
+  await store.clearActiveBundle()
 }
 
 function clientPermissionsOf(client: McpClient): McpClientPermissions {
@@ -62,19 +206,26 @@ function commitAllowedCollections(client: McpClient) {
 }
 
 function clipSummaryMeta(clip: Clip): string {
+  const target = hydratedClipFor(clip)
   const parts: string[] = []
-  if (clip.collection) {
-    parts.push(formatCollectionBreadcrumb(clip.collection))
+  if (target.collection) {
+    parts.push(formatCollectionBreadcrumb(target.collection))
   }
-  if (clip.kind === 'image' && clip.width && clip.height) {
-    parts.push(`${clip.width}×${clip.height}`)
+  if (target.kind === 'image' && target.width && target.height) {
+    parts.push(`${target.width}×${target.height}`)
   }
-  else {
-    const lines = lineCount(clip.content)
+  else if (!target.summary) {
+    const lines = lineCount(target.content)
     parts.push(lines === 1 ? '1 line' : `${lines} lines`)
   }
-  parts.push(formatBytes(clip.byteSize))
+  parts.push(formatBytes(target.byteSize))
   return parts.join('  ')
+}
+
+function handleVisibilityChange() {
+  if (typeof document !== 'undefined' && !document.hidden) {
+    void store.refreshMcpData({ notifyNewAgentClips: true })
+  }
 }
 
 onBeforeUnmount(() => {
@@ -82,15 +233,26 @@ onBeforeUnmount(() => {
     clearTimeout(copiedConfigTimer)
     copiedConfigTimer = null
   }
+  if (copiedBundleTimer) {
+    clearTimeout(copiedBundleTimer)
+    copiedBundleTimer = null
+  }
   if (pollTimer) {
     clearInterval(pollTimer)
     pollTimer = null
   }
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }
 })
 
 onMounted(() => {
-  void store.refreshMcpData()
+  void store.refreshMcpData({ verifyChain: true })
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+  }
   pollTimer = setInterval(() => {
+    if (typeof document !== 'undefined' && document.hidden) return
     void store.refreshMcpData({ notifyNewAgentClips: true })
   }, 3000)
 })
@@ -152,7 +314,7 @@ async function copyConfigSnippet() {
         {{ store.health.value?.displayServer === 'browser' ? 'Preview mode' : 'Local MCP (stdio)' }}
       </span>
       <div class="flex items-center gap-3">
-        <UTooltip text="When off, agents can only read pinned or shared clips.">
+        <UTooltip text="When off, agents can only read pinned, shared, or bundled clips.">
           <label class="inline-flex cursor-pointer items-center gap-2 text-[var(--tote-text-muted)]">
             <span class="underline decoration-dotted underline-offset-2">Allow latest clip</span>
             <USwitch v-model="allowReadLatest" size="xs" aria-label="Allow agents to read your latest clip" />
@@ -163,7 +325,7 @@ async function copyConfigSnippet() {
           color="neutral"
           variant="ghost"
           icon="i-coolicons-reload-round"
-          @click="void store.refreshMcpData()"
+          @click="void store.refreshMcpData({ verifyChain: true })"
         >
           Refresh
         </UButton>
@@ -192,7 +354,7 @@ async function copyConfigSnippet() {
 
         <div v-else class="flex flex-col gap-0.5">
           <div
-            v-for="clip in store.allAgentClips.value"
+            v-for="clip in visibleAgentClips"
             :key="clip.id"
             class="flex flex-col"
           >
@@ -200,10 +362,10 @@ async function copyConfigSnippet() {
               role="button"
               tabindex="0"
               :aria-expanded="isExpanded(clip.id)"
-              class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-2 text-[13px] transition-colors duration-150 hover:bg-[var(--tote-surface-hover)]"
-              @click="toggleExpanded(clip.id)"
-              @keydown.enter.prevent="toggleExpanded(clip.id)"
-              @keydown.space.prevent="toggleExpanded(clip.id)"
+              class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 text-[13px] transition-colors duration-150 hover:bg-[var(--tote-surface-hover)]"
+              @click="toggleExpanded(clip.id, clip)"
+              @keydown.enter.prevent="toggleExpanded(clip.id, clip)"
+              @keydown.space.prevent="toggleExpanded(clip.id, clip)"
             >
               <div class="flex min-w-0 flex-1 items-center gap-2">
                 <UIcon
@@ -211,12 +373,42 @@ async function copyConfigSnippet() {
                   class="size-3.5 shrink-0 text-[var(--tote-text-muted)] transition-transform duration-150"
                   :class="isExpanded(clip.id) ? 'rotate-90 text-[var(--tote-text)]' : ''"
                 />
-                <UIcon
-                  :name="clipTypeIcon(clip)"
-                  class="size-4 shrink-0 text-[var(--tote-text-muted)]"
-                  :title="clipTypeLabel(clip)"
-                />
-                <span dir="auto" class="min-w-0 truncate" :class="clip.kind === 'code' ? 'font-mono' : ''">
+                <span class="flex size-[24px] shrink-0 items-center justify-center" :title="clipTypeLabel(clip)">
+                  <img
+                    v-if="imageThumbSrc(clip)"
+                    :src="imageThumbSrc(clip)!"
+                    alt=""
+                    width="24"
+                    height="24"
+                    loading="lazy"
+                    decoding="async"
+                    draggable="false"
+                    class="size-[24px] rounded-sm object-cover ring-1 ring-[var(--tote-border-strong)]"
+                    @error="markImageBroken(clip.id)"
+                  >
+                  <span
+                    v-else-if="clip.kind === 'image'"
+                    class="flex size-[24px] items-center justify-center rounded-sm bg-[var(--tote-surface-subtle)] text-[var(--tote-text-muted)]"
+                    title="Image file not found on disk"
+                  >
+                    <UIcon name="i-coolicons-image-off-round" class="size-[16px]" />
+                  </span>
+                  <span
+                    v-else-if="clip.kind === 'color'"
+                    class="inline-block size-[20px] rounded-full ring-1 ring-[var(--tote-border-strong)]"
+                    :style="{ backgroundColor: clip.content.trim() }"
+                  />
+                  <UIcon
+                    v-else
+                    :name="clipTypeIcon(clip)"
+                    class="size-[20px] shrink-0 text-[var(--tote-text-muted)]"
+                  />
+                </span>
+                <span
+                  dir="auto"
+                  class="min-w-0 truncate"
+                  :class="clip.kind === 'code' || clip.kind === 'color' ? 'font-mono' : ''"
+                >
                   {{ clip.preview }}
                 </span>
               </div>
@@ -282,18 +474,43 @@ async function copyConfigSnippet() {
                   </div>
                 </div>
                 <img
-                  v-if="clip.kind === 'image' && resolveImageSrc(clip.imagePath)"
+                  v-if="clip.kind === 'image' && resolveImageSrc(clip.imagePath) && !brokenImageIds[clip.id]"
                   :src="resolveImageSrc(clip.imagePath)!"
                   :alt="clip.preview"
                   class="max-h-64 max-w-full rounded-sm object-contain"
+                  @error="markImageBroken(clip.id)"
                 >
+                <div
+                  v-else-if="hydratingClipId === clip.id && hydratedClipFor(clip).summary"
+                  class="space-y-1.5 rounded-sm bg-[var(--tote-bg)] p-2.5"
+                >
+                  <div class="h-3 w-3/4 rounded-xs bg-[var(--tote-surface-subtle)]" />
+                  <div class="h-3 w-1/2 rounded-xs bg-[var(--tote-surface-subtle)]" />
+                </div>
                 <pre
                   v-else
                   dir="auto"
                   class="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-[var(--tote-bg)] p-2.5 font-mono text-xs leading-relaxed text-[var(--tote-text)] [overflow-wrap:anywhere]"
-                >{{ clip.content }}</pre>
+                >{{ hydratedClipFor(clip).content }}</pre>
               </div>
             </Transition>
+          </div>
+
+          <div
+            v-if="store.allAgentClips.value.length > INITIAL_SECTION_LIMIT"
+            class="mt-1 flex items-center justify-between gap-2 pt-1 text-[11px] text-[var(--tote-text-muted)]"
+          >
+            <span class="tote-meta-mono font-mono tabular-nums">
+              Showing {{ visibleAgentClips.length }} of {{ store.allAgentClips.value.length }}
+            </span>
+            <UButton
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              @click="showAllAgent = !showAllAgent"
+            >
+              {{ showAllAgent ? 'Show less' : `Show all ${store.allAgentClips.value.length}` }}
+            </UButton>
           </div>
         </div>
       </section>
@@ -305,21 +522,90 @@ async function copyConfigSnippet() {
               Shared with agents
             </h2>
             <p class="mt-0.5 text-xs text-[var(--tote-text-muted)]">
-              Clips you explicitly allowed MCP clients to read.
+              Clips marked Share with agents, pinned clips, and your active Context Bundle (Ctrl+B).
             </p>
           </div>
           <span class="tote-meta-mono shrink-0 font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
-            {{ store.allMcpSharedClips.value.length }}
+            {{ sharedTotalCount }}
           </span>
         </div>
 
-        <p v-if="store.allMcpSharedClips.value.length === 0" class="py-1 text-xs text-[var(--tote-text-muted)]">
-          No clips shared with agents yet. Right-click a clip in Clips or open preview and pick Share with agents.
+        <div
+          v-if="activeBundleText"
+          class="-mx-2 mb-1.5 rounded-md bg-[var(--tote-surface)]"
+        >
+          <div
+            role="button"
+            tabindex="0"
+            :aria-expanded="isExpanded('active-bundle')"
+            class="flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-2 text-[13px] transition-colors duration-150 hover:bg-[var(--tote-surface-hover)]"
+            @click="toggleExpanded('active-bundle')"
+            @keydown.enter.prevent="toggleExpanded('active-bundle')"
+            @keydown.space.prevent="toggleExpanded('active-bundle')"
+          >
+            <div class="flex min-w-0 flex-1 items-center gap-2">
+              <UIcon
+                name="i-coolicons-chevron-right-round"
+                class="size-3.5 shrink-0 text-[var(--tote-text-muted)] transition-transform duration-150"
+                :class="isExpanded('active-bundle') ? 'rotate-90 text-[var(--tote-text)]' : ''"
+              />
+              <span class="flex size-[24px] shrink-0 items-center justify-center text-[var(--tote-accent-text)]">
+                <UIcon name="i-coolicons-layers-round" class="size-[18px]" />
+              </span>
+              <span class="shrink-0 font-medium text-[var(--tote-text)]">
+                Active Context Bundle
+              </span>
+              <span class="tote-meta-mono min-w-0 truncate font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
+                {{ activeBundleMeta }}
+              </span>
+            </div>
+            <div class="flex shrink-0 items-center gap-1" @click.stop>
+              <UTooltip :text="copiedBundle ? 'Copied' : 'Copy active bundle'">
+                <UButton
+                  size="xs"
+                  :color="copiedBundle ? 'primary' : 'neutral'"
+                  :variant="copiedBundle ? 'soft' : 'ghost'"
+                  :icon="copiedBundle ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
+                  aria-label="Copy active bundle"
+                  @click="void copyActiveBundle()"
+                />
+              </UTooltip>
+              <UTooltip text="Stop sharing active bundle with agents">
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="soft"
+                  @click="void clearActiveBundle()"
+                >
+                  Clear
+                </UButton>
+              </UTooltip>
+            </div>
+          </div>
+
+          <Transition name="tote-expand">
+            <div
+              v-if="isExpanded('active-bundle')"
+              class="border-t border-[var(--tote-border)] p-3"
+            >
+              <pre
+                dir="auto"
+                class="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-[var(--tote-bg)] p-2.5 font-mono text-xs leading-relaxed text-[var(--tote-text)] [overflow-wrap:anywhere]"
+              >{{ activeBundleText }}</pre>
+            </div>
+          </Transition>
+        </div>
+
+        <p
+          v-if="store.allMcpSharedClips.value.length === 0 && !activeBundleText"
+          class="py-1 text-xs text-[var(--tote-text-muted)]"
+        >
+          Nothing shared with agents yet. Pin a clip, mark it Share with agents, or compile a Context Bundle with Ctrl+B.
         </p>
 
-        <div v-else class="flex flex-col gap-0.5">
+        <div v-else-if="store.allMcpSharedClips.value.length > 0" class="flex flex-col gap-0.5">
           <div
-            v-for="clip in store.allMcpSharedClips.value"
+            v-for="clip in visibleSharedClips"
             :key="clip.id"
             class="flex flex-col"
           >
@@ -327,10 +613,10 @@ async function copyConfigSnippet() {
               role="button"
               tabindex="0"
               :aria-expanded="isExpanded(`shared:${clip.id}`)"
-              class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-2 text-[13px] transition-colors duration-150 hover:bg-[var(--tote-surface-hover)]"
-              @click="toggleExpanded(`shared:${clip.id}`)"
-              @keydown.enter.prevent="toggleExpanded(`shared:${clip.id}`)"
-              @keydown.space.prevent="toggleExpanded(`shared:${clip.id}`)"
+              class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 text-[13px] transition-colors duration-150 hover:bg-[var(--tote-surface-hover)]"
+              @click="toggleExpanded(`shared:${clip.id}`, clip)"
+              @keydown.enter.prevent="toggleExpanded(`shared:${clip.id}`, clip)"
+              @keydown.space.prevent="toggleExpanded(`shared:${clip.id}`, clip)"
             >
               <div class="flex min-w-0 flex-1 items-center gap-2">
                 <UIcon
@@ -338,16 +624,63 @@ async function copyConfigSnippet() {
                   class="size-3.5 shrink-0 text-[var(--tote-text-muted)] transition-transform duration-150"
                   :class="isExpanded(`shared:${clip.id}`) ? 'rotate-90 text-[var(--tote-text)]' : ''"
                 />
-                <UIcon
-                  :name="clipTypeIcon(clip)"
-                  class="size-4 shrink-0 text-[var(--tote-text-muted)]"
-                  :title="clipTypeLabel(clip)"
-                />
-                <span dir="auto" class="min-w-0 truncate" :class="clip.kind === 'code' ? 'font-mono' : ''">
+                <span class="flex size-[24px] shrink-0 items-center justify-center" :title="clipTypeLabel(clip)">
+                  <img
+                    v-if="imageThumbSrc(clip)"
+                    :src="imageThumbSrc(clip)!"
+                    alt=""
+                    width="24"
+                    height="24"
+                    loading="lazy"
+                    decoding="async"
+                    draggable="false"
+                    class="size-[24px] rounded-sm object-cover ring-1 ring-[var(--tote-border-strong)]"
+                    @error="markImageBroken(clip.id)"
+                  >
+                  <span
+                    v-else-if="clip.kind === 'image'"
+                    class="flex size-[24px] items-center justify-center rounded-sm bg-[var(--tote-surface-subtle)] text-[var(--tote-text-muted)]"
+                    title="Image file not found on disk"
+                  >
+                    <UIcon name="i-coolicons-image-off-round" class="size-[16px]" />
+                  </span>
+                  <span
+                    v-else-if="clip.kind === 'color'"
+                    class="inline-block size-[20px] rounded-full ring-1 ring-[var(--tote-border-strong)]"
+                    :style="{ backgroundColor: clip.content.trim() }"
+                  />
+                  <UIcon
+                    v-else
+                    :name="clipTypeIcon(clip)"
+                    class="size-[20px] shrink-0 text-[var(--tote-text-muted)]"
+                  />
+                </span>
+                <span
+                  dir="auto"
+                  class="min-w-0 truncate"
+                  :class="clip.kind === 'code' || clip.kind === 'color' ? 'font-mono' : ''"
+                >
                   {{ clip.preview }}
                 </span>
               </div>
-              <div class="flex shrink-0 items-center gap-1" @click.stop>
+              <div class="flex shrink-0 items-center gap-1.5" @click.stop>
+                <span
+                  v-if="clip.collection"
+                  class="hidden max-w-[110px] truncate text-[11px] text-[var(--tote-text-muted)] sm:inline"
+                >
+                  {{ formatCollectionBreadcrumb(clip.collection) }}
+                </span>
+                <span class="tote-meta-mono font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
+                  {{ formatRelativeAge(clip.updatedAt) }}
+                </span>
+                <UTooltip
+                  v-if="clip.pinned"
+                  text="Pinned clips are readable by approved agents"
+                >
+                  <span class="inline-flex size-5 items-center justify-center text-[var(--tote-accent)]">
+                    <UIcon name="i-coolicons-pin-duotone-round" class="size-3.5" />
+                  </span>
+                </UTooltip>
                 <UTooltip text="Open in Clips preview">
                   <UButton
                     size="xs"
@@ -368,7 +701,10 @@ async function copyConfigSnippet() {
                     @click="void store.pasteClip(clip, { copyOnly: true })"
                   />
                 </UTooltip>
-                <UTooltip text="Stop sharing with agents">
+                <UTooltip
+                  v-if="clip.mcpShared"
+                  :text="clip.pinned ? 'Remove Share with agents flag (still pinned)' : 'Stop sharing with agents'"
+                >
                   <UButton
                     size="xs"
                     color="neutral"
@@ -376,6 +712,19 @@ async function copyConfigSnippet() {
                     icon="i-coolicons-close-round"
                     aria-label="Stop sharing clip"
                     @click="void store.toggleMcpShared(clip)"
+                  />
+                </UTooltip>
+                <UTooltip
+                  v-else-if="clip.pinned"
+                  text="Unpin to stop sharing with agents"
+                >
+                  <UButton
+                    size="xs"
+                    color="neutral"
+                    variant="ghost"
+                    icon="i-coolicons-close-round"
+                    aria-label="Unpin clip"
+                    @click="void store.togglePin(clip)"
                   />
                 </UTooltip>
               </div>
@@ -410,18 +759,43 @@ async function copyConfigSnippet() {
                   </div>
                 </div>
                 <img
-                  v-if="clip.kind === 'image' && resolveImageSrc(clip.imagePath)"
+                  v-if="clip.kind === 'image' && resolveImageSrc(clip.imagePath) && !brokenImageIds[clip.id]"
                   :src="resolveImageSrc(clip.imagePath)!"
                   :alt="clip.preview"
                   class="max-h-64 max-w-full rounded-sm object-contain"
+                  @error="markImageBroken(clip.id)"
                 >
+                <div
+                  v-else-if="hydratingClipId === clip.id && hydratedClipFor(clip).summary"
+                  class="space-y-1.5 rounded-sm bg-[var(--tote-bg)] p-2.5"
+                >
+                  <div class="h-3 w-3/4 rounded-xs bg-[var(--tote-surface-subtle)]" />
+                  <div class="h-3 w-1/2 rounded-xs bg-[var(--tote-surface-subtle)]" />
+                </div>
                 <pre
                   v-else
                   dir="auto"
                   class="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-[var(--tote-bg)] p-2.5 font-mono text-xs leading-relaxed text-[var(--tote-text)] [overflow-wrap:anywhere]"
-                >{{ clip.content }}</pre>
+                >{{ hydratedClipFor(clip).content }}</pre>
               </div>
             </Transition>
+          </div>
+
+          <div
+            v-if="store.allMcpSharedClips.value.length > INITIAL_SECTION_LIMIT"
+            class="mt-1 flex items-center justify-between gap-2 pt-1 text-[11px] text-[var(--tote-text-muted)]"
+          >
+            <span class="tote-meta-mono font-mono tabular-nums">
+              Showing {{ visibleSharedClips.length }} of {{ store.allMcpSharedClips.value.length }}
+            </span>
+            <UButton
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              @click="showAllShared = !showAllShared"
+            >
+              {{ showAllShared ? 'Show less' : `Show all ${store.allMcpSharedClips.value.length}` }}
+            </UButton>
           </div>
         </div>
       </section>
@@ -551,7 +925,7 @@ async function copyConfigSnippet() {
 
         <div v-else class="flex flex-col gap-0.5">
           <div
-            v-for="entry in store.mcpAuditLog.value"
+            v-for="entry in visibleAuditEntries"
             :key="entry.id"
             class="-mx-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md px-2 py-1.5 text-xs transition-colors duration-150 hover:bg-[var(--tote-surface-hover)]"
           >
@@ -571,6 +945,35 @@ async function copyConfigSnippet() {
               </span>
               <span class="w-5 text-right">{{ entry.clipCount > 0 ? entry.clipCount : '' }}</span>
               <span class="w-7 text-right">{{ formatRelativeAge(entry.timestamp) }}</span>
+            </div>
+          </div>
+
+          <div
+            v-if="store.mcpAuditLog.value.length > INITIAL_SECTION_LIMIT"
+            class="mt-1 flex items-center justify-between gap-2 pt-1 text-[11px] text-[var(--tote-text-muted)]"
+          >
+            <span class="tote-meta-mono font-mono tabular-nums">
+              Showing {{ visibleAuditEntries.length }} of {{ store.mcpAuditLog.value.length }}
+            </span>
+            <div class="flex items-center gap-1">
+              <UButton
+                v-if="canLoadOlderAudit"
+                size="xs"
+                color="neutral"
+                variant="soft"
+                :loading="loadingOlderAudit"
+                @click="void loadOlderAudit()"
+              >
+                Load older
+              </UButton>
+              <UButton
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                @click="showAllAudit = !showAllAudit"
+              >
+                {{ showAllAudit ? 'Show less' : `Show all ${store.mcpAuditLog.value.length}` }}
+              </UButton>
             </div>
           </div>
         </div>
