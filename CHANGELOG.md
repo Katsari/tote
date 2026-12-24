@@ -7,6 +7,27 @@ and Tote follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-24
+
+### Added
+
+- **Smart Markdown Context Bundles:** Group adjacent links, colors, and files in user order under a `# Context` heading instead of numbered `Clip N` headers.
+- **Active Context Bundle controls in MCP:** Expand, copy, or clear the active Context Bundle from the MCP tab with a 5-second Undo toast.
+- **MCP list pagination and clip previews:** Cap **From agent**, **Shared with agents**, and **Audit log** at 5 rows with one-click **Show all** and **Show less**, show image thumbnails and color swatches, and list pinned clips alongside explicitly shared clips.
+
+### Fixed
+
+- **Linux WebKitGTK gray screens:** Disable WebKitGTK DMA-BUF rendering by default on Linux and automatically reload the webview if the WebKit web process terminates.
+- **Linux installer reliability:** Pin the GPG fingerprint check, wait on apt locks, and declare `amd64` architecture in `tote.sources`.
+- **Cursor reveal offset:** Align Tote under the cursor so the pointer lands in the center of the first clip row, with or without the **Pinned** section header.
+- **Drag crash guard and panic logs:** Limit the native file-drag plugin to local image and file clips with a single-flight guard, and log Rust panics to Tote's JSONL log files.
+- **Active bundle images over MCP:** Allow `tote_get_image` to resolve screenshots referenced in the active Context Bundle while respecting client collection scopes.
+
+### Performance
+
+- **Faster cold and warm startup:** Move startup database cleanup and image path repair off the main thread, combine `xdotool` window queries into one spawn, lazy-load secondary views and modals, and pause hidden UI timers.
+- **SQLite query optimization:** Tune SQLite pragmas and replace unused indexes with composite and covering partial indexes verified with `EXPLAIN QUERY PLAN`.
+
 ## [0.1.0] - 2026-12-23
 
 First public beta release of Tote — a fast, local-first clipboard manager, screenshot annotator, scratchpad, and local MCP bridge for Linux and Windows.
