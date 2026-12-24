@@ -107,7 +107,7 @@ need_root() {
 verify_key() {
   key_path="$1"
   case "$KEY_FINGERPRINT" in
-    "" | "538786920145D5CF1F0A541D51449FA9BD0572EA")
+    "" | @*)
       warn "GPG fingerprint is not pinned in this copy of install.sh; skipping fingerprint check."
       return 0
       ;;
@@ -116,6 +116,10 @@ verify_key() {
     return 0
   fi
   got=$(gpg --show-keys --with-colons "$key_path" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
+  if [ -z "$got" ]; then
+    die "Could not read a valid GPG key from $key_path." \
+      "Aborting without installing."
+  fi
   if [ "$got" != "$KEY_FINGERPRINT" ]; then
     die "Downloaded GPG key fingerprint ($got) does not match expected fingerprint ($KEY_FINGERPRINT)." \
       "Aborting without installing."
@@ -143,10 +147,51 @@ put_file() {
   fi
 }
 
+apt_run_update() {
+  log="$WORK/apt-update.log"
+  attempt=1
+  while [ "$attempt" -le 5 ]; do
+    show "$SUDO apt-get $*"
+    if $SUDO apt-get "$@" >"$log" 2>&1; then
+      cat "$log"
+      return 0
+    fi
+    if grep -qE 'Could not get lock|Unable to lock directory' "$log" && [ "$attempt" -lt 5 ]; then
+      say "Waiting for another package manager to release the apt lock (attempt $attempt/5)..."
+      sleep 4
+      attempt=$((attempt + 1))
+      continue
+    fi
+    cat "$log" >&2
+    return 1
+  done
+  return 1
+}
+
+apt_update() {
+  allow_repo_fallback="${1:-0}"
+  if [ -n "$DRY_RUN" ]; then
+    show "$SUDO apt-get update"
+    return 0
+  fi
+  if apt_run_update update; then
+    return 0
+  fi
+  if [ "$allow_repo_fallback" -eq 1 ]; then
+    warn "Global apt-get update failed (likely an unrelated broken repository); refreshing only the Tote repository."
+    apt_run_update update \
+      -o "Dir::Etc::sourcelist=sources.list.d/$REPO_NAME.sources" \
+      -o 'Dir::Etc::sourceparts=-' \
+      -o 'APT::Get::List-Cleanup=0'
+    return $?
+  fi
+  return 1
+}
+
 install_apt() {
   if ! command -v gpg >/dev/null 2>&1; then
-    run $SUDO apt-get update
-    run $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y gpg
+    apt_update 0
+    run $SUDO env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y gpg
   fi
   keyring="/etc/apt/keyrings/$REPO_NAME.gpg"
   get_key "$REPO_URL/gpg.gpg" "$WORK/key.gpg"
@@ -157,10 +202,11 @@ Types: deb
 URIs: $REPO_URL/apt
 Suites: stable
 Components: main
+Architectures: amd64
 Signed-By: $keyring
 EOF
-  run $SUDO apt-get update
-  run $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y "$PACKAGE"
+  apt_update 1
+  run $SUDO env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y "$PACKAGE"
 }
 
 install_dnf() {
@@ -197,6 +243,12 @@ install_pacman() {
   run $SUDO pacman-key --add "$WORK/key.asc"
   if [ -z "$DRY_RUN" ]; then
     fpr=$(gpg --show-keys --with-colons "$WORK/key.asc" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
+    if [ -z "$fpr" ]; then
+      case "$KEY_FINGERPRINT" in
+        "" | @*) ;;
+        *) fpr="$KEY_FINGERPRINT" ;;
+      esac
+    fi
     if [ -n "$fpr" ]; then
       run $SUDO pacman-key --lsign-key "$fpr"
     fi
@@ -356,7 +408,7 @@ uninstall_tote() {
   fi
   case "$pm" in
     apt)
-      run $SUDO apt-get remove -y "$PACKAGE" || true
+      run $SUDO apt-get -o DPkg::Lock::Timeout=60 remove -y "$PACKAGE" || true
       run $SUDO rm -f "/etc/apt/sources.list.d/$REPO_NAME.sources" "/etc/apt/keyrings/$REPO_NAME.gpg"
       ;;
     dnf)
@@ -467,10 +519,10 @@ main() {
     exit 0
   fi
 
-  if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  if [ "$(id -u)" != 0 ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
     pkill -x tote >/dev/null 2>&1 || true
     sleep 0.2
-    nohup /usr/bin/tote --hidden >/dev/null 2>&1 &
+    nohup /usr/bin/tote --hidden </dev/null >/dev/null 2>&1 &
   fi
 
   say ""
