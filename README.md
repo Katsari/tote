@@ -42,28 +42,38 @@ https://github.com/user-attachments/assets/1b4e6373-3fcc-403b-9ed2-bdcdc48cea74
 
 ### Linux
 
+Run:
+
 ```sh
 curl -fsSL https://katsari.github.io/tote/install | sh
 ```
 
-Adds Tote's signed package repository (`apt`, `dnf`, `zypper`, or `pacman`) and installs `tote` and `tote-mcp`, so Tote updates automatically with the rest of your system. On Hyprland / Omarchy it also configures keybindings and window rules automatically (pass `-s -- --no-hypr` to skip, `--dry-run` to preview, or `--uninstall` to remove).
+Works on Debian, Ubuntu, Fedora, openSUSE, Arch, and Omarchy. Installs `tote` and `tote-mcp` from a signed package repository so Tote updates with your system.
 
 ### Windows
 
-Download and double-click `Tote_<version>_x64.msi` from [GitHub Releases](https://github.com/Katsari/tote/releases/latest), or use the portable zip (`tote-<version>-windows-x86_64.zip`).
+Download and run `Tote_<version>_x64.msi` from [GitHub Releases](https://github.com/Katsari/tote/releases/latest). The `.msi` installs `tote` and `tote-mcp` and upgrades cleanly in place when a new version comes out.
 
 > [!NOTE]
 > The Windows installer is not code-signed yet. If Windows SmartScreen warns you, select **More info** and then **Run anyway**.
 
 <details>
-<summary><strong>Manual downloads</strong></summary>
+<summary><strong>Installer options and manual downloads</strong></summary>
 
-Download individual packages from [GitHub Releases](https://github.com/Katsari/tote/releases/latest):
+On Hyprland and Omarchy, the Linux installer also configures keybindings and window rules. Pass flags to customize or undo the install:
+
+```sh
+curl -fsSL https://katsari.github.io/tote/install | sh -s -- --dry-run    # preview changes
+curl -fsSL https://katsari.github.io/tote/install | sh -s -- --no-hypr    # skip Hyprland config
+curl -fsSL https://katsari.github.io/tote/install | sh -s -- --uninstall  # remove Tote and its repo
+```
+
+Or download individual packages from [GitHub Releases](https://github.com/Katsari/tote/releases/latest):
 
 | Platform | Package | Install |
 | --- | --- | --- |
-| Ubuntu, Pop!_OS, Debian | `Tote_<version>_amd64.deb` | `sudo apt install ./Tote_<version>_amd64.deb` |
-| Fedora, RHEL | `Tote-<version>-1.x86_64.rpm` | `sudo dnf install ./Tote-<version>-1.x86_64.rpm` |
+| Debian, Ubuntu | `Tote_<version>_amd64.deb` | `sudo apt install ./Tote_<version>_amd64.deb` |
+| Fedora, openSUSE, RHEL | `Tote-<version>-1.x86_64.rpm` | `sudo dnf install ./Tote-<version>-1.x86_64.rpm` |
 | Arch Linux, Omarchy | `tote-<version>-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./tote-<version>-1-x86_64.pkg.tar.zst` |
 | Windows 10 and 11 (portable) | `tote-<version>-windows-x86_64.zip` | Extract and run `tote.exe` |
 
