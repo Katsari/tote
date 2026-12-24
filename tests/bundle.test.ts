@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Clip } from '~/types/tote'
-import { compileContextBundle } from '~/utils/bundle'
+import { compileContextBundle, countBundleItems } from '~/utils/bundle'
 
 function makeClip(overrides: Partial<Clip>): Clip {
   return {
@@ -27,7 +27,47 @@ function makeClip(overrides: Partial<Clip>): Clip {
 }
 
 describe('compileContextBundle', () => {
-  it('wraps code in fences, formats images with OCR, and redacts secrets', () => {
+  it('formats all clip types in Smart Markdown, groups adjacent short types in order, and redacts secrets', () => {
+    const textClip = makeClip({
+      id: 't1',
+      kind: 'text',
+      content: 'Check button contrast before release.',
+      sourceApp: 'Slack',
+    })
+    const link1 = makeClip({
+      id: 'l1',
+      kind: 'link',
+      content: 'https://icones.js.org/collection/withicons-glass',
+      sourceApp: 'Vivaldi',
+    })
+    const link2 = makeClip({
+      id: 'l2',
+      kind: 'link',
+      content: 'https://icones.js.org/collection/catppuccin',
+      sourceApp: 'Vivaldi',
+    })
+    const color1 = makeClip({
+      id: 'col1',
+      kind: 'color',
+      content: '#8839ef',
+      sourceApp: 'Figma',
+    })
+    const color2 = makeClip({
+      id: 'col2',
+      kind: 'color',
+      content: '#18181b',
+      sourceApp: 'Figma',
+    })
+    const imageClip = makeClip({
+      id: 'img1',
+      kind: 'image',
+      content: 'Image 640x360',
+      imagePath: '/home/user/.local/share/dev.tote.desktop/images/img1.png',
+      width: 640,
+      height: 360,
+      ocrText: 'ERROR: auth failed for ops@example.com',
+      sourceApp: 'Vivaldi',
+    })
     const codeClip = makeClip({
       id: 'c1',
       kind: 'code',
@@ -35,61 +75,60 @@ describe('compileContextBundle', () => {
       content: 'const key = "sk-proj-secret1234567890abcdef123456"',
       sourceApp: 'Cursor',
     })
-    const imageClip = makeClip({
-      id: 'c2',
-      kind: 'image',
-      content: 'Image 640x360',
-      imagePath: '/home/user/.local/share/dev.tote.desktop/images/c2.png',
-      width: 640,
-      height: 360,
-      ocrText: 'ERROR: auth failed for ops@example.com',
-      sourceApp: 'Ghostty',
-    })
-    const linkClip = makeClip({
-      id: 'c3',
-      kind: 'link',
-      content: 'https://example.com/docs',
-      sourceApp: 'Firefox',
-    })
-    const colorClip = makeClip({
-      id: 'c4',
-      kind: 'color',
-      content: '#d97706',
-      sourceApp: 'Figma',
-    })
 
     const result = compileContextBundle(
-      [codeClip, imageClip, linkClip, colorClip],
+      [textClip, link1, link2, color1, color2, imageClip, codeClip],
       'Investigate login failure with Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig',
     )
 
-    expect(result.clipCount).toBe(4)
+    expect(result.clipCount).toBe(7)
     expect(result.redactedCount).toBeGreaterThanOrEqual(3)
-    expect(result.markdown).toContain('# Context Bundle')
+    expect(result.markdown).toContain('# Context')
+    expect(result.markdown).not.toContain('Clip 1')
     expect(result.markdown).toContain('## Note')
-    expect(result.markdown).toContain('## Clip 1 - CODE - TS - Cursor')
-    expect(result.markdown).not.toContain('·')
+    expect(result.markdown).toContain('## Text (Slack)')
+    expect(result.markdown).toContain('## Links\n\n- https://icones.js.org/collection/withicons-glass\n- https://icones.js.org/collection/catppuccin')
+    expect(result.markdown).toContain('## Colors\n\n- `#8839ef`\n- `#18181b`')
+    expect(result.markdown).toContain('## Screenshot (Vivaldi)')
+    expect(result.markdown).toContain('- Image ID: `img1`')
+    expect(result.markdown).toContain('- Image path: `/home/user/.local/share/dev.tote.desktop/images/img1.png`')
+    expect(result.markdown).toContain('- OCR text: ERROR: auth failed for [EMAIL redacted]')
+    expect(result.markdown).toContain('## Code (TypeScript, Cursor)')
     expect(result.markdown).toContain('```ts')
-    expect(result.markdown).toContain('/home/user/.local/share/dev.tote.desktop/images/c2.png')
-    expect(result.markdown).toContain('### OCR text')
-    expect(result.markdown).toContain('<https://example.com/docs>')
-    expect(result.markdown).toContain('`#d97706`')
     expect(result.markdown).not.toContain('sk-proj-secret1234567890abcdef123456')
     expect(result.markdown).not.toContain('ops@example.com')
     expect(result.markdown).not.toContain('eyJhbGciOiJIUzI1NiJ9')
+    expect(countBundleItems(result.markdown)).toBe(7)
   })
 
-  it('omits the Note section when note is empty or whitespace', () => {
+  it('numbers rich sections only when 2+ of the same type exist and preserves interleaved link order', () => {
+    const res = compileContextBundle([
+      makeClip({ id: 't1', kind: 'text', content: 'First note', sourceApp: 'Slack' }),
+      makeClip({ id: 'l1', kind: 'link', content: 'https://first.example' }),
+      makeClip({ id: 't2', kind: 'text', content: 'Second note', sourceApp: null }),
+      makeClip({ id: 'l2', kind: 'link', content: 'https://second.example' }),
+    ])
+
+    expect(res.markdown).toContain('## Text 1 (Slack)')
+    expect(res.markdown).toContain('## Text 2\n\nSecond note')
+    expect(res.markdown.indexOf('https://first.example')).toBeLessThan(res.markdown.indexOf('Second note'))
+    expect(res.markdown.indexOf('Second note')).toBeLessThan(res.markdown.indexOf('https://second.example'))
+    expect(countBundleItems(res.markdown)).toBe(4)
+  })
+
+  it('omits the Note section when note is empty or whitespace and supports legacy item counting', () => {
     const result = compileContextBundle([makeClip({ content: 'plain note' })], '   ')
     expect(result.markdown).not.toContain('## Note')
     expect(result.redactedCount).toBe(0)
+
+    expect(countBundleItems('# Context Bundle\n\n## Clip 1 - IMAGE\n\n## Clip 2 - LINK\n')).toBe(2)
   })
 
   it('handles empty clips array, whitespace content, long tokens, emoji, CJK, and RTL', () => {
     const empty = compileContextBundle([])
     expect(empty.clipCount).toBe(0)
     expect(empty.redactedCount).toBe(0)
-    expect(empty.markdown).toContain('# Context Bundle')
+    expect(empty.markdown).toContain('# Context')
 
     const longToken = 'z'.repeat(240)
     const result = compileContextBundle(
@@ -111,7 +150,7 @@ describe('compileContextBundle', () => {
     expect(result.markdown).not.toContain('ops@example.com')
   })
 
-  it('labels Markdown clips as MD instead of CODE - MD and trims sourceApp', () => {
+  it('labels Markdown clips as Markdown and trims sourceApp', () => {
     const mdClip = makeClip({
       id: 'm1',
       kind: 'code',
@@ -120,7 +159,7 @@ describe('compileContextBundle', () => {
       sourceApp: '  Obsidian  ',
     })
     const result = compileContextBundle([mdClip])
-    expect(result.markdown).toContain('## Clip 1 - MD - Obsidian')
+    expect(result.markdown).toContain('## Markdown (Obsidian)')
     expect(result.markdown).not.toContain('CODE - MD')
     expect(result.markdown).toContain('```markdown')
   })
