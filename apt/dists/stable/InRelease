@@ -1,0 +1,42 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Thu, 24 Dec 2026 02:20:26 +0000
+Label: Tote
+Origin: Tote
+Suite: stable
+MD5Sum:
+ 7a67d561a362848499c7b55c70e11008              132 Release
+ b4d8578c95a58c5ef57a9389e5d7f69f              660 main/binary-amd64/Packages
+ 0bf0ed3ac9a8d1f5d267b8e793c5387a              445 main/binary-amd64/Packages.gz
+SHA1:
+ c964e6bb18765b02effba78a50411fbe498d897a              132 Release
+ 1233ea0bcaf588d0de2c381f4325803bf676c4ac              660 main/binary-amd64/Packages
+ b1e72ea189ce6a174eef503fe7a370b363dbd60c              445 main/binary-amd64/Packages.gz
+SHA256:
+ fcb9b99c9e428e4bf552333c916fb1db2f4ec543531b7ae0808f563ee47bc4f4              132 Release
+ e06e9fe89dec32cd07ad1402aed88ab5327386d7d61aa724f1d880c4c180ae66              660 main/binary-amd64/Packages
+ 6b4baaa86bacb672b07884a1996048983605e54ec29678cba8ec4918c78f6b03              445 main/binary-amd64/Packages.gz
+SHA512:
+ 826db74189eac47340ca5480475308048970a1fffddd8e60630d0affc40bec073d91345df6b0add217ea686249e4e7fe5c65ab034fc1a8c8da5247a2f0cff385              132 Release
+ ece94a8955437a442fe11e3a0fda49784603250719c7856c80ff0eac4066c933c6d5f504456d52479c9c6b330dd52bef1548658e4fc711aa87af640709a9771f              660 main/binary-amd64/Packages
+ 2763738648ba5fb2a4b197c9643a939cbce5130531d8c4780b2d96e68b0925f947589c8d1c24cb566b5f7c1fe2ace3957598858b14c91ef6481805aa62accd94              445 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEEU4eGkgFF1c8fClQdUUSfqb0FcuoFAmssgWoACgkQUUSfqb0F
+cuoRFBAAn7Ee4ISTQ9r1sVnZ/QthaaDY25C1acCMbOkKR56OVEWSEOUQWch+f+n1
+au/rrOkrTvXAmEjDPzCCyyTEiWEuWXsw9nzZx6AiFkkBh6xQWzjnQuTBaMaTiWMa
+pKDt6PMEbOo7U8Cy7NxM8sL8UMS75xS1miJhqIulsEPUY4I5LhiM8ydB9DU4E3qM
+ivNpP7PqLxmRVF0Yug1gmzsrDdt5YN5S/tKcpq6ImlPqVyyq+BZ6kDDS04Gotuzr
+F7aqmeuzyV4UrYvlRXPPxMybRfLg/WZrxSD0HJeoug95oBE3SOkpzL/hh8JtYfTw
+fo677x2Vj+vGU9wKL9ffRX/b2MBiB3K/6BklNyMBgRNpsUWM0++q/+pwo34QrwUc
+ORmf7ZrsAvsdB0h0X0KJVuAOuGr2XUcFb4iZHAvlR6kOMoEk2CNrZKpOYhJuMSzs
+PAKUFtRHYtGVzN/nZWpkS4TofdgKWh4kcbAZOXhBR19Ok/jt9b5kbjqYIfNpoJVY
+OWns0HXKPobxGp/rlxqi8j0uh6IB0kN5bg+fgSw0sgaEYLcIDTxdxAJ0zL3BsICF
+TgN+7Rw2UohsRd5xUgranPnfi553lMyM6ypCF22k6yoSe6RcVAaxWym4D3fC3NCY
+gn/6MBiKJ9PznYsmc0Lsi3DXPL3ps1oOMZaUSSbZc4paGVvGd2A=
+=QqFc
+-----END PGP SIGNATURE-----
