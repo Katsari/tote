@@ -52,8 +52,16 @@ impl Db {
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;
-             PRAGMA busy_timeout = 5000;",
+             PRAGMA busy_timeout = 5000;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -8000;
+             PRAGMA mmap_size = 67108864;",
         )?;
+        Ok(())
+    }
+
+    pub fn optimize(&self) -> ToteResult<()> {
+        self.conn.execute_batch("PRAGMA optimize;")?;
         Ok(())
     }
 
@@ -97,13 +105,31 @@ impl Db {
                 updated_at INTEGER NOT NULL
             );
 
+            DROP INDEX IF EXISTS idx_clips_kind;
+            DROP INDEX IF EXISTS idx_clips_pinned;
+            DROP INDEX IF EXISTS idx_clips_mcp_shared;
+            DROP INDEX IF EXISTS idx_clips_expires_at;
+            DROP INDEX IF EXISTS idx_clips_source_app;
+            DROP INDEX IF EXISTS idx_mcp_audit_timestamp;
+
             CREATE INDEX IF NOT EXISTS idx_clips_updated_at ON clips(updated_at DESC);
-            CREATE INDEX IF NOT EXISTS idx_clips_kind ON clips(kind);
-            CREATE INDEX IF NOT EXISTS idx_clips_pinned ON clips(pinned);
-            CREATE INDEX IF NOT EXISTS idx_clips_mcp_shared ON clips(mcp_shared);
-            CREATE INDEX IF NOT EXISTS idx_clips_expires_at ON clips(expires_at);
+            CREATE INDEX IF NOT EXISTS idx_clips_kind_updated ON clips(kind, updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_clips_collection ON clips(collection);
-            CREATE INDEX IF NOT EXISTS idx_clips_source_app ON clips(source_app);
+            CREATE INDEX IF NOT EXISTS idx_clips_mcp_shared_updated ON clips(mcp_shared, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_clips_pinned_updated ON clips(pinned, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_clips_source_app_updated ON clips(source_app, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_clips_mcp_allowed
+                ON clips(updated_at DESC)
+                WHERE pinned = 1 OR mcp_shared = 1;
+            CREATE INDEX IF NOT EXISTS idx_clips_expiring
+                ON clips(expires_at)
+                WHERE expires_at IS NOT NULL AND pinned = 0;
+            CREATE INDEX IF NOT EXISTS idx_clips_image_path
+                ON clips(image_path, updated_at DESC)
+                WHERE image_path IS NOT NULL AND image_path != '';
+            CREATE INDEX IF NOT EXISTS idx_clips_prunable
+                ON clips(pinned, mcp_shared, updated_at DESC, id DESC, image_path)
+                WHERE pinned = 0 AND mcp_shared = 0 AND (collection IS NULL OR collection = '');
 
             CREATE VIRTUAL TABLE IF NOT EXISTS clips_fts USING fts5(
                 content,
@@ -164,8 +190,6 @@ impl Db {
                 prev_hash TEXT NOT NULL,
                 entry_hash TEXT NOT NULL
             );
-
-            CREATE INDEX IF NOT EXISTS idx_mcp_audit_timestamp ON mcp_audit_log(timestamp DESC);
 
             CREATE TABLE IF NOT EXISTS collection_rules (
                 id TEXT PRIMARY KEY,

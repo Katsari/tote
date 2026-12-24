@@ -123,16 +123,6 @@ pub struct ClipFilter {
 }
 
 pub(super) fn seed_collections(conn: &Connection) -> ToteResult<()> {
-    let now = now_ms();
-    // Backfill collections already used on existing clips before checking seed state.
-    conn.execute(
-        "INSERT OR IGNORE INTO collections (path, created_at)
-         SELECT DISTINCT collection, ?1
-         FROM clips
-         WHERE collection IS NOT NULL AND TRIM(collection) != ''",
-        params![now],
-    )?;
-
     let already_seeded: Option<String> = conn
         .query_row(
             "SELECT value FROM settings WHERE key = ?1",
@@ -143,6 +133,16 @@ pub(super) fn seed_collections(conn: &Connection) -> ToteResult<()> {
     if already_seeded.is_some() {
         return Ok(());
     }
+
+    let now = now_ms();
+    // Backfill collections already used on existing clips before inserting defaults.
+    conn.execute(
+        "INSERT OR IGNORE INTO collections (path, created_at)
+         SELECT DISTINCT collection, ?1
+         FROM clips
+         WHERE collection IS NOT NULL AND TRIM(collection) != ''",
+        params![now],
+    )?;
 
     let existing_count: i64 =
         conn.query_row("SELECT COUNT(*) FROM collections", [], |r| r.get(0))?;
@@ -280,7 +280,7 @@ impl Db {
              FROM clips
              WHERE pinned = 0
                AND mcp_shared = 0
-               AND (collection IS NULL OR TRIM(collection) = '')
+               AND (collection IS NULL OR collection = '')
              ORDER BY updated_at DESC, id DESC
              LIMIT -1 OFFSET ?1",
         )?;
@@ -796,6 +796,28 @@ impl Db {
         Ok(clip)
     }
 
+    pub fn get_image_clip_by_path(&self, image_path: &str) -> ToteResult<Option<Clip>> {
+        let now = now_ms();
+        let clip = self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {CLIP_COLUMNS_PREFIXED}
+                     FROM clips c
+                     WHERE c.kind = 'image'
+                       AND c.image_path = ?1
+                       AND c.image_path != ''
+                       AND (c.expires_at IS NULL OR c.expires_at > ?2 OR c.pinned = 1)
+                     ORDER BY c.updated_at DESC
+                     LIMIT 1"
+                ),
+                params![image_path, now],
+                row_to_clip,
+            )
+            .optional()?;
+        Ok(clip)
+    }
+
     pub fn list_all_clips_for_backup(&self) -> ToteResult<Vec<Clip>> {
         let now = now_ms();
         let mut stmt = self.conn.prepare(&format!(
@@ -932,6 +954,22 @@ impl Db {
             .conn
             .query_row("SELECT COUNT(*) FROM clips", [], |r| r.get(0))?;
         Ok(count)
+    }
+
+    /// Returns true when both pinned and unexpired unpinned clips exist,
+    /// matching ClipsView's condition for rendering the 26px "Pinned" section header.
+    pub fn has_pinned_and_unpinned_clips(&self) -> ToteResult<bool> {
+        let now = now_ms();
+        let has_both: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM clips WHERE pinned = 1)
+                AND EXISTS(
+                    SELECT 1 FROM clips
+                    WHERE pinned = 0 AND (expires_at IS NULL OR expires_at > ?1)
+                )",
+            params![now],
+            |r| r.get(0),
+        )?;
+        Ok(has_both)
     }
 }
 
@@ -1650,5 +1688,81 @@ mod tests {
         assert!(db.list_collections().unwrap().is_empty());
         seed_collections(&db.conn).unwrap();
         assert!(db.list_collections().unwrap().is_empty());
+    }
+
+    #[test]
+    fn hot_queries_use_indexes_without_temp_btrees() {
+        let db = Db::open_in_memory().unwrap();
+        for i in 0..200 {
+            let mut clip = NewClip::from_text(format!("clip body {i}"), Some("Ghostty".into()), i);
+            clip.pinned = i % 50 == 0;
+            clip.mcp_shared = i % 80 == 0;
+            db.upsert_clip_at(clip, i).unwrap();
+        }
+        db.conn.execute_batch("ANALYZE;").unwrap();
+
+        let explain = |sql: &str| -> Vec<String> {
+            let mut stmt = db
+                .conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+
+        let kind_plan = explain(
+            "SELECT id FROM clips WHERE (expires_at IS NULL OR expires_at > 1 OR pinned = 1) AND kind = 'image' ORDER BY updated_at DESC LIMIT 50",
+        );
+        assert!(
+            kind_plan
+                .iter()
+                .any(|p| p.contains("idx_clips_kind_updated")),
+            "expected idx_clips_kind_updated: {kind_plan:?}"
+        );
+        assert!(!kind_plan.iter().any(|p| p.contains("TEMP B-TREE")));
+
+        let mcp_allowed_plan = explain(
+            "SELECT id FROM clips WHERE (pinned = 1 OR mcp_shared = 1) AND (expires_at IS NULL OR expires_at > 1 OR pinned = 1) ORDER BY updated_at DESC LIMIT 25",
+        );
+        assert!(
+            mcp_allowed_plan
+                .iter()
+                .any(|p| p.contains("idx_clips_mcp_allowed")),
+            "expected idx_clips_mcp_allowed: {mcp_allowed_plan:?}"
+        );
+
+        let image_path_plan = explain(
+            "SELECT id FROM clips WHERE kind = 'image' AND image_path = '/tmp/a.png' AND image_path != '' ORDER BY updated_at DESC LIMIT 1",
+        );
+        assert!(
+            image_path_plan
+                .iter()
+                .any(|p| p.contains("idx_clips_image_path")),
+            "expected idx_clips_image_path: {image_path_plan:?}"
+        );
+        assert!(!image_path_plan.iter().any(|p| p.contains("TEMP B-TREE")));
+
+        let ref_images_plan = explain(
+            "SELECT image_path FROM clips WHERE image_path IS NOT NULL AND image_path != ''",
+        );
+        assert!(
+            ref_images_plan
+                .iter()
+                .any(|p| p.contains("COVERING INDEX idx_clips_image_path")),
+            "expected covering index scan: {ref_images_plan:?}"
+        );
+
+        let prunable_plan = explain(
+            "SELECT id, image_path FROM clips WHERE pinned = 0 AND mcp_shared = 0 AND (collection IS NULL OR collection = '') ORDER BY updated_at DESC, id DESC LIMIT -1 OFFSET 500",
+        );
+        assert!(
+            prunable_plan
+                .iter()
+                .any(|p| p.contains("idx_clips_prunable")),
+            "expected idx_clips_prunable: {prunable_plan:?}"
+        );
+        assert!(!prunable_plan.iter().any(|p| p.contains("TEMP B-TREE")));
     }
 }
