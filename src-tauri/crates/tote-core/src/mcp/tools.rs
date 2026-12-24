@@ -117,13 +117,13 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "tote_get_image",
-        description: "Return a pinned or MCP-shared image clip as a native MCP image content block plus redacted OCR metadata.",
+        description: "Return a pinned, MCP-shared, or active Context Bundle image clip as a native MCP image content block plus redacted OCR metadata.",
         scope: ToolScope::Read,
         annotations: READ_ONLY,
         input_schema: || {
             json!({
                 "type": "object",
-                "properties": { "id": { "type": "string", "description": "Clip ID of a pinned or MCP-shared image." } },
+                "properties": { "id": { "type": "string", "description": "Clip ID (or image filename stem from an active Context Bundle) of an allowed image." } },
                 "required": ["id"],
                 "additionalProperties": false
             })
@@ -492,6 +492,92 @@ fn mime_type_for_image_bytes(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+fn parse_bundle_image_refs(bundle: &str) -> (BTreeSet<String>, Vec<String>) {
+    let mut ids = BTreeSet::new();
+    let mut paths = Vec::new();
+    for line in bundle.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed
+            .strip_prefix("- Image ID:")
+            .or_else(|| trimmed.strip_prefix("- Clip ID:"))
+        {
+            let val = rest.trim().trim_matches('`').trim();
+            if !val.is_empty() {
+                ids.insert(val.to_string());
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("- Image path:") {
+            let val = rest.trim().trim_matches('`').trim();
+            if !val.is_empty() {
+                paths.push(val.to_string());
+            }
+        }
+    }
+    (ids, paths)
+}
+
+fn is_clip_unexpired(clip: &Clip, now: i64) -> bool {
+    clip.pinned || clip.expires_at.is_none_or(|exp| exp > now)
+}
+
+fn resolve_mcp_allowed_image_clip(
+    server: &McpServer,
+    id: &str,
+) -> crate::error::ToteResult<Option<Clip>> {
+    if let Some(clip) = server.db().get_mcp_allowed_clip(id)? {
+        return Ok(Some(clip));
+    }
+
+    let Some(bundle) = server
+        .db()
+        .get_setting(setting_keys::ACTIVE_BUNDLE)?
+        .filter(|raw| !raw.trim().is_empty())
+    else {
+        return Ok(None);
+    };
+
+    let (bundle_ids, bundle_paths) = parse_bundle_image_refs(&bundle);
+    if bundle_ids.is_empty() && bundle_paths.is_empty() {
+        return Ok(None);
+    }
+
+    let now = now_ms();
+    if let Some(clip) = server.db().get_clip(id)?
+        && clip.kind == ClipKind::Image
+        && is_clip_unexpired(&clip, now)
+    {
+        let matched_by_id = bundle_ids.contains(&clip.id);
+        let matched_by_path = clip.image_path.as_deref().is_some_and(|clip_path| {
+            bundle_paths.iter().any(|bp| {
+                bp == clip_path
+                    || Path::new(bp)
+                        .file_name()
+                        .zip(Path::new(clip_path).file_name())
+                        .is_some_and(|(a, b)| a == b)
+            })
+        });
+        if matched_by_id || matched_by_path {
+            return Ok(Some(clip));
+        }
+    }
+
+    // Annotated images keep their original clip ID while gaining a new UUID filename,
+    // so bundles compiled before Clip ID lines were emitted can still be resolved by stem.
+    for path in &bundle_paths {
+        let stem_matches = Path::new(path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|stem| stem == id);
+        if stem_matches
+            && let Some(clip) = server.db().get_image_clip_by_path(path)?
+            && is_clip_unexpired(&clip, now)
+        {
+            return Ok(Some(clip));
+        }
+    }
+
+    Ok(None)
+}
+
 fn tool_get_image(server: &McpServer, client: &McpClient, args: &Value) -> Value {
     let Some(id) = args
         .get("id")
@@ -508,7 +594,7 @@ fn tool_get_image(server: &McpServer, client: &McpClient, args: &Value) -> Value
         );
     };
 
-    let clip = match server.db().get_mcp_allowed_clip(id) {
+    let clip = match resolve_mcp_allowed_image_clip(server, id) {
         Ok(Some(clip)) => clip,
         Ok(None) => {
             return fail_tool(

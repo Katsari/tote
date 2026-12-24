@@ -646,4 +646,168 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn get_image_allows_active_bundle_images_and_respects_collection_scopes() {
+        let base =
+            std::env::temp_dir().join(format!("tote-mcp-bundle-img-{}", uuid::Uuid::new_v4()));
+        let images_dir = base.join("images");
+        std::fs::create_dir_all(&images_dir).unwrap();
+
+        let png_bytes = vec![
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+        let bundled_path = images_dir.join("annotated-file.png");
+        let private_path = images_dir.join("private-file.png");
+        std::fs::write(&bundled_path, &png_bytes).unwrap();
+        std::fs::write(&private_path, &png_bytes).unwrap();
+
+        let db = Db::open_in_memory().unwrap();
+        let mut server = McpServer::with_images_dir(db, images_dir);
+        call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "clientInfo": { "name": "Bundle Client" } }
+            }),
+        );
+        let client = server
+            .db()
+            .get_mcp_client_by_name("Bundle Client")
+            .unwrap()
+            .unwrap();
+        server
+            .db()
+            .set_mcp_client_approved(&client.id, true)
+            .unwrap();
+
+        let t = now_ms();
+        let bundled_clip = server
+            .db()
+            .upsert_clip_at(
+                NewClip {
+                    id: None,
+                    kind: crate::classifier::ClipKind::Image,
+                    content: "Image 2×3".into(),
+                    preview: "Image 2×3".into(),
+                    language: Some("IMG".into()),
+                    image_path: Some(bundled_path.to_string_lossy().into_owned()),
+                    width: Some(2),
+                    height: Some(3),
+                    byte_size: png_bytes.len() as i64,
+                    ocr_text: None,
+                    source_app: Some("Vivaldi".into()),
+                    content_hash: "hash-bundled".into(),
+                    pinned: false,
+                    collection: Some("Work".into()),
+                    mcp_shared: false,
+                    expires_at: None,
+                },
+                t,
+            )
+            .unwrap();
+
+        let private_clip = server
+            .db()
+            .upsert_clip_at(
+                NewClip {
+                    id: None,
+                    kind: crate::classifier::ClipKind::Image,
+                    content: "Image 2×3".into(),
+                    preview: "Image 2×3".into(),
+                    language: Some("IMG".into()),
+                    image_path: Some(private_path.to_string_lossy().into_owned()),
+                    width: Some(2),
+                    height: Some(3),
+                    byte_size: png_bytes.len() as i64,
+                    ocr_text: None,
+                    source_app: Some("Vivaldi".into()),
+                    content_hash: "hash-private".into(),
+                    pinned: false,
+                    collection: None,
+                    mcp_shared: false,
+                    expires_at: None,
+                },
+                t + 1,
+            )
+            .unwrap();
+
+        // Active bundle using Smart Markdown's Image ID + Image path lines.
+        let bundle_md = format!(
+            "# Context\n\n## Screenshot (Vivaldi)\n\n- Image ID: `{}`\n- Image path: `{}`\n- Dimensions: 2x3\n",
+            bundled_clip.id,
+            bundled_path.display()
+        );
+        server
+            .db()
+            .set_setting(ACTIVE_BUNDLE_KEY, &bundle_md)
+            .unwrap();
+
+        // Allowed by clip ID.
+        let by_id = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": { "name": "tote_get_image", "arguments": { "id": bundled_clip.id } }
+            }),
+        );
+        assert_eq!(by_id["result"]["isError"], false);
+        assert_eq!(by_id["result"]["content"][0]["type"], "image");
+
+        // Allowed by image filename stem (when annotated file stem differs from clip ID).
+        let by_stem = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": { "name": "tote_get_image", "arguments": { "id": "annotated-file" } }
+            }),
+        );
+        assert_eq!(by_stem["result"]["isError"], false);
+
+        // Unbundled, unpinned, unshared image remains denied.
+        let denied_private = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": { "name": "tote_get_image", "arguments": { "id": private_clip.id } }
+            }),
+        );
+        assert_eq!(denied_private["result"]["isError"], true);
+
+        // Client restricted to a different collection cannot read the bundled image.
+        server
+            .db()
+            .set_mcp_client_permissions(
+                &client.id,
+                &McpClientPermissions {
+                    can_read: true,
+                    can_push: true,
+                    can_write_scratchpad: true,
+                    allowed_collections: Some(vec!["Personal".into()]),
+                },
+            )
+            .unwrap();
+        let denied_scope = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": { "name": "tote_get_image", "arguments": { "id": bundled_clip.id } }
+            }),
+        );
+        assert_eq!(denied_scope["result"]["isError"], true);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
