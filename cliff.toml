@@ -1,0 +1,60 @@
+# git-cliff configuration for Tote
+# https://git-cliff.org/docs/configuration
+
+[remote.github]
+owner = "Katsari"
+repo = "tote"
+
+[changelog]
+header = """
+# Changelog
+
+All notable changes to Tote are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and Tote follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+"""
+body = """
+{% if version %}\
+    ## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else %}\
+    ## [Unreleased]
+{% endif %}\
+{% for group, commits in commits | group_by(attribute="group") %}
+    ### {{ group | striptags | trim | upper_first }}
+    {% for commit in commits %}
+        - {% if commit.scope %}**{{ commit.scope }}:** {% endif %}\
+            {% if commit.breaking %}[**breaking**] {% endif %}\
+            {{ commit.message | upper_first }}\
+            {% if commit.remote.pr_number %} (#{{ commit.remote.pr_number }}){% endif %}
+    {% endfor %}
+{% endfor %}\n
+"""
+footer = ""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+split_commits = false
+commit_preprocessors = [
+    # Remove trailing PR numbers from commit subjects when GitHub remote metadata already adds them.
+    { pattern = '\s*\(#([0-9]+)\)$', replace = "" },
+]
+commit_parsers = [
+    { message = "^feat", group = "<!-- 0 -->Features" },
+    { message = "^fix", group = "<!-- 1 -->Bug Fixes" },
+    { message = "^perf", group = "<!-- 2 -->Performance" },
+    { message = "^refactor", group = "<!-- 3 -->Refactoring" },
+    { message = "^docs", group = "<!-- 4 -->Documentation" },
+    { message = "^revert", group = "<!-- 5 -->Reverted" },
+    { message = "^chore\\(release\\)", skip = true },
+    { message = "^chore\\(deps.*\\)", skip = true },
+    { message = "^chore|^ci|^style|^test", skip = true },
+    { body = ".*security", group = "<!-- 6 -->Security" },
+]
+protect_breaking_commits = false
+filter_commits = true
+topo_order = false
+sort_commits = "newest"
+tag_pattern = "v[0-9].*"

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <style>
+    .bg { fill: #f7f7f5; stroke: #c8ccd0; }
+    .fg { fill: #18191b; }
+    .ac { fill: #6d47b8; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #111214; stroke: #31363f; }
+      .fg { fill: #f0f1f2; }
+      .ac { fill: #b491f0; }
+    }
+  </style>
+  <rect class="bg" x="6" y="6" width="116" height="116" rx="28" stroke-width="4"/>
+  <rect class="fg" x="28" y="28" width="72" height="20" rx="10"/>
+  <rect class="fg" x="28" y="56" width="20" height="20" rx="10" fill-opacity="0.34"/>
+  <rect class="fg" x="54" y="56" width="20" height="44" rx="10"/>
+  <rect class="ac" x="80" y="56" width="20" height="20" rx="10"/>
+</svg>

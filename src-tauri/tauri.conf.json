@@ -1,0 +1,73 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Tote",
+  "version": "0.1.0",
+  "identifier": "dev.tote.desktop",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../.output/public"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Tote",
+        "width": 860,
+        "height": 540,
+        "minWidth": 360,
+        "minHeight": 420,
+        "resizable": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "center": true,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' asset: http://asset.localhost https://asset.localhost blob: data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$APPDATA/images/**"
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Utility",
+    "license": "GPL-3.0-or-later",
+    "licenseFile": "../LICENSE",
+    "shortDescription": "Fast, local-first clipboard shelf, scratchpad, and local MCP bridge.",
+    "longDescription": "Fast, local-first clipboard shelf, scratchpad, and local MCP bridge for developers and makers. Captures text, code, links, colors, and screenshots with local OCR and secret redaction.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/bin/tote-mcp": "target/release/tote-mcp"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/bin/tote-mcp": "target/release/tote-mcp"
+        }
+      }
+    },
+    "windows": {
+      "wix": {
+        "upgradeCode": "c7b4e921-5a3d-4f82-9e14-3d8a6c2f5b90"
+      }
+    }
+  }
+}

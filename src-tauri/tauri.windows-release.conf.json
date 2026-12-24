@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "target/release/tote-mcp.exe": "tote-mcp.exe"
+    }
+  }
+}

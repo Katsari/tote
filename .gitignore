@@ -1,0 +1,37 @@
+# Dependencies & build outputs
+node_modules/
+.nuxt/
+.output/
+.nitro/
+.cache/
+dist
+dist-release/
+.evlog/
+evlog.map.json
+
+# Tauri & Rust
+src-tauri/target/
+src-tauri/gen/
+
+# Local env & SQLite
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+
+# OS & editor
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Internal docs and local tooling
+docs/
+AGENTS.md
+DESIGN.md
+PRODUCT.md
+.impeccable/
+.claude/

@@ -1,0 +1,26 @@
+[package]
+name = "tote-core"
+version.workspace = true
+license.workspace = true
+description = "Shared SQLite storage, redaction, classification, encrypted backups, and local MCP server for Tote."
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "tote-mcp"
+path = "src/bin/tote-mcp.rs"
+
+[dependencies]
+argon2 = "0.6"
+base64 = "0.23"
+chacha20poly1305 = "0.10"
+chrono = { version = "0.4", features = ["serde"] }
+getrandom = "0.4"
+hex = "0.4"
+regex = "1"
+rusqlite = { version = "0.35", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }

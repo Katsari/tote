@@ -1,0 +1,282 @@
+<script setup lang="ts">
+const ScratchpadView = defineAsyncComponent(() => import('~/components/ScratchpadView.vue'))
+const TransformPalette = defineAsyncComponent(() => import('~/components/TransformPalette.vue'))
+const SettingsModal = defineAsyncComponent(() => import('~/components/SettingsModal.vue'))
+const CollectionPickerModal = defineAsyncComponent(() => import('~/components/CollectionPickerModal.vue'))
+const CollectionManagerModal = defineAsyncComponent(() => import('~/components/CollectionManagerModal.vue'))
+
+const store = useToteStore()
+const colorMode = useColorMode()
+const revealing = ref(false)
+
+function hasOpenNestedPopup(): boolean {
+  return Boolean(document.querySelector('[role="menu"][data-state="open"], [data-state="open"] [role="menu"], [role="listbox"][data-state="open"]'))
+}
+
+function hasAnyOpenDialog(): boolean {
+  return Boolean(document.querySelector('[role="dialog"][data-state="open"]'))
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return true
+  if (target.isContentEditable) return true
+  return Boolean(target.closest('.cm-editor, .cm-content, [contenteditable="true"]'))
+}
+
+function handleGlobalContextMenu(event: MouseEvent) {
+  if (isEditableTarget(event.target)) return
+  event.preventDefault()
+}
+
+function handleGlobalKeydown(event: KeyboardEvent) {
+  if (event.key !== '?' || event.ctrlKey || event.metaKey || event.altKey) return
+  if (isEditableTarget(event.target)) {
+    const isEmptySearchInput = event.target instanceof HTMLInputElement
+      && store.activeTab.value === 'clips'
+      && event.target.value.length === 0
+    if (!isEmptySearchInput) return
+  }
+  if (
+    store.settingsOpen.value
+    || store.paletteOpen.value
+    || store.collectionPickerClip.value !== null
+    || store.collectionManagerOpen.value
+    || store.templateFillClip.value !== null
+    || hasAnyOpenDialog()
+  ) return
+  event.preventDefault()
+  store.helpOpen.value = !store.helpOpen.value
+}
+
+onMounted(() => {
+  void store.init()
+  window.addEventListener('keydown', handleGlobalKeydown)
+})
+
+let revealRafId: number | null = null
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown)
+  if (revealRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(revealRafId)
+    revealRafId = null
+  }
+  store.dispose()
+})
+
+watch(() => store.revealTick.value, () => {
+  revealing.value = false
+  if (revealRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(revealRafId)
+  }
+  revealRafId = requestAnimationFrame(() => {
+    revealRafId = null
+    revealing.value = true
+  })
+})
+
+function toggleTheme() {
+  colorMode.preference = colorMode.value === 'dark' ? 'light' : 'dark'
+}
+
+defineShortcuts({
+  meta_1: () => {
+    store.activeTab.value = 'clips'
+  },
+  meta_2: () => {
+    store.activeTab.value = 'scratchpad'
+  },
+  meta_3: () => {
+    store.activeTab.value = 'mcp'
+  },
+  meta_d: () => {
+    void store.toggleDocked()
+  },
+  meta_shift_t: () => {
+    toggleTheme()
+  },
+  meta_k: {
+    usingInput: true,
+    handler: () => {
+      if (store.selectedClip.value && store.selectedClip.value.kind !== 'image') {
+        store.paletteOpen.value = !store.paletteOpen.value
+      }
+    },
+  },
+  meta_p: {
+    usingInput: true,
+    handler: () => {
+      if (store.activeTab.value === 'clips' && store.selectedClip.value) {
+        void store.togglePin(store.selectedClip.value)
+      }
+    },
+  },
+  meta_r: {
+    usingInput: true,
+    handler: () => {
+      if (store.activeTab.value === 'clips' && store.selectedClip.value && store.selectedClip.value.kind !== 'image') {
+        void store.applyTransform(store.selectedClip.value, 'redact-secrets', 'copy')
+      }
+    },
+  },
+  'meta_m': {
+    usingInput: true,
+    handler: () => {
+      if (store.activeTab.value === 'clips' && store.selectedClip.value && store.selectedClip.value.kind !== 'image') {
+        void store.applyTransform(store.selectedClip.value, 'html-to-markdown', 'copy')
+      }
+    },
+  },
+  'meta_b': {
+    usingInput: true,
+    handler: () => {
+      if (store.activeTab.value === 'clips' && store.selectedClip.value) {
+        store.toggleBundleClip(store.selectedClip.value)
+      }
+    },
+  },
+  'meta_,': {
+    usingInput: true,
+    handler: () => {
+      if (store.settingsOpen.value) {
+        store.settingsOpen.value = false
+      }
+      else {
+        store.openSettings('general')
+      }
+    },
+  },
+  'meta_/': {
+    usingInput: true,
+    handler: () => {
+      if (
+        store.settingsOpen.value
+        || store.paletteOpen.value
+        || store.collectionPickerClip.value !== null
+        || store.collectionManagerOpen.value
+        || store.templateFillClip.value !== null
+        || hasAnyOpenDialog()
+      ) return
+      store.helpOpen.value = !store.helpOpen.value
+    },
+  },
+  'escape': {
+    usingInput: true,
+    handler: () => {
+      // Let nested popups (select lists, context menus, filter menus) dismiss before closing modals.
+      if (hasOpenNestedPopup()) {
+        return
+      }
+      if (store.templateFillClip.value !== null) {
+        store.templateFillClip.value = null
+        return
+      }
+      if (store.helpOpen.value) {
+        store.helpOpen.value = false
+        return
+      }
+      if (store.settingsOpen.value) {
+        store.settingsOpen.value = false
+        return
+      }
+      if (store.collectionManagerOpen.value) {
+        store.collectionManagerOpen.value = false
+        return
+      }
+      if (store.collectionPickerClip.value !== null) {
+        store.collectionPickerClip.value = null
+        return
+      }
+      if (store.paletteOpen.value) {
+        store.paletteOpen.value = false
+        return
+      }
+      // Let self-managed modals (AI preview, image annotation) handle their own Escape.
+      if (hasAnyOpenDialog()) {
+        return
+      }
+      if (store.editingClip.value) {
+        store.editingClip.value = false
+        return
+      }
+      if (store.activeTab.value !== 'clips') {
+        store.activeTab.value = 'clips'
+        return
+      }
+      if (store.searchQuery.value) {
+        store.searchQuery.value = ''
+        return
+      }
+      if (store.previewOpen.value) {
+        store.previewOpen.value = false
+        return
+      }
+      if (!store.docked.value) {
+        void store.hideWindow()
+      }
+    },
+  },
+})
+</script>
+
+<template>
+  <main
+    class="flex h-screen flex-col overflow-hidden bg-[var(--tote-bg)] text-[var(--tote-text)]"
+    :class="{ 'tote-reveal': revealing }"
+    @animationend="revealing = false"
+    @contextmenu="handleGlobalContextMenu"
+  >
+    <ToteHeader />
+
+    <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--tote-bg)]">
+      <Transition name="tote-view">
+        <div
+          v-if="store.activeTab.value === 'clips'"
+          key="clips"
+          class="flex min-h-0 flex-1 flex-col bg-[var(--tote-bg)]"
+        >
+          <ClipsView />
+        </div>
+
+        <div
+          v-else-if="store.activeTab.value === 'scratchpad'"
+          key="scratchpad"
+          class="flex min-h-0 flex-1 flex-col bg-[var(--tote-bg)]"
+        >
+          <Suspense>
+            <ScratchpadView />
+            <template #fallback>
+              <div class="flex flex-1 items-center justify-center text-xs text-[var(--tote-text-muted)]">
+                Loading scratchpad...
+              </div>
+            </template>
+          </Suspense>
+        </div>
+
+        <div
+          v-else
+          key="mcp"
+          class="flex min-h-0 flex-1 flex-col bg-[var(--tote-bg)]"
+        >
+          <McpView />
+        </div>
+      </Transition>
+    </div>
+
+    <TransformPalette />
+    <SettingsModal v-if="store.settingsOpen.value" />
+    <CollectionPickerModal v-if="store.collectionPickerClip.value !== null" />
+    <CollectionManagerModal v-if="store.collectionManagerOpen.value" />
+    <TemplateFillModal
+      :clip="store.templateFillClip.value"
+      @close="store.templateFillClip.value = null"
+      @paste-filled="(text) => void store.pasteFilledTemplate(text)"
+      @paste-raw="(clip) => {
+        const opts = store.templateFillOptions.value
+        store.templateFillClip.value = null
+        void store.pasteClip(clip, { ...opts, skipTemplate: true })
+      }"
+    />
+  </main>
+</template>

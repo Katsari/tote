@@ -1,0 +1,55 @@
+name: tote
+arch: amd64
+platform: linux
+version: "${TOTE_VERSION}"
+release: "1"
+maintainer: "Tote contributors <https://github.com/Katsari/tote>"
+description: "Fast, local-first clipboard shelf, scratchpad, and local MCP bridge."
+homepage: "https://github.com/Katsari/tote"
+license: "GPL-3.0-or-later"
+
+depends:
+  - webkit2gtk-4.1
+  - gtk3
+
+recommends:
+  - "wtype: auto-paste on Wayland"
+  - "xdotool: auto-paste and active app detection on X11"
+  - "tesseract: offline OCR fallback"
+
+provides:
+  - tote
+
+contents:
+  - src: dist-release/linux-stage/tote
+    dst: /usr/bin/tote
+    file_info:
+      mode: 0755
+  - src: dist-release/linux-stage/tote-mcp
+    dst: /usr/bin/tote-mcp
+    file_info:
+      mode: 0755
+  - src: dist-release/linux-stage/Tote.desktop
+    dst: /usr/share/applications/Tote.desktop
+    file_info:
+      mode: 0644
+  - src: dist-release/linux-stage/icons/32x32.png
+    dst: /usr/share/icons/hicolor/32x32/apps/tote.png
+    file_info:
+      mode: 0644
+  - src: dist-release/linux-stage/icons/128x128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/tote.png
+    file_info:
+      mode: 0644
+  - src: dist-release/linux-stage/icons/128x128@2x.png
+    dst: /usr/share/icons/hicolor/256x256/apps/tote.png
+    file_info:
+      mode: 0644
+  - src: dist-release/linux-stage/icons/icon.png
+    dst: /usr/share/icons/hicolor/512x512/apps/tote.png
+    file_info:
+      mode: 0644
+  - src: dist-release/linux-stage/LICENSE
+    dst: /usr/share/licenses/tote/LICENSE
+    file_info:
+      mode: 0644
