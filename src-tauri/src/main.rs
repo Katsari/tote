@@ -13,18 +13,21 @@ fn main() {
 
 #[cfg(target_os = "linux")]
 fn configure_linux_webkit() {
-    let already_set = std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some();
-    if already_set {
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some() {
         return;
     }
 
-    let forced = std::env::var("TOTE_DISABLE_DMABUF").is_ok_and(|v| v == "1" || v == "true");
-    let has_nvidia = std::path::Path::new("/dev/nvidiactl").exists();
+    let opt_in = std::env::var("TOTE_ENABLE_DMABUF")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+    if opt_in {
+        return;
+    }
 
-    if forced || has_nvidia {
-        // SAFETY: called at process entry before spawning any worker threads.
-        unsafe {
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-        }
+    // WebKitGTK 4.1's DMA-BUF renderer drops its EGL surface after suspend/resume
+    // or screen lock on Linux (Intel, AMD, and NVIDIA), leaving hidden resident
+    // windows blank gray on reveal.
+    // SAFETY: called at process entry before spawning any worker threads.
+    unsafe {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
 }

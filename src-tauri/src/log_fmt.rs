@@ -615,6 +615,38 @@ pub fn init_logging() {
             .with(stdout_layer)
             .try_init();
     }
+
+    install_panic_hook();
+}
+
+/// Logs panics to the rotating NDJSON diagnostic log before `panic = "abort"`
+/// terminates the process without stdout/stderr attached.
+fn install_panic_hook() {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".to_string());
+        let payload = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("non-string panic payload");
+        let thread = std::thread::current()
+            .name()
+            .unwrap_or("unnamed")
+            .to_string();
+        tracing::error!(
+            target: "tote_lib::panic",
+            thread = %thread,
+            location = %location,
+            panic = %payload,
+            "process panicked"
+        );
+        prev(info);
+    }));
 }
 
 #[cfg(test)]

@@ -837,9 +837,13 @@ pub fn set_app_settings(
         remove_orphaned_images(&orphaned_images);
     }
 
+    let normalized_clip_sort_order = normalize_clip_sort_order(&settings.clip_sort_order);
     state
         .window_state
         .set_open_at_cursor(settings.open_at_cursor);
+    state
+        .window_state
+        .set_pinned_first(normalized_clip_sort_order != "recent");
 
     Ok(AppSettings {
         ai_provider: normalized_provider,
@@ -858,7 +862,7 @@ pub fn set_app_settings(
         global_shortcut: normalized_shortcut,
         history_limit: settings.history_limit,
         click_to_copy: settings.click_to_copy,
-        clip_sort_order: normalize_clip_sort_order(&settings.clip_sort_order),
+        clip_sort_order: normalized_clip_sort_order,
         show_shortcut_bar: settings.show_shortcut_bar,
         autostart: settings.autostart,
         open_at_cursor: settings.open_at_cursor,

@@ -47,6 +47,7 @@ pub struct PreviousWindow {
 pub struct WindowState {
     docked: AtomicBool,
     open_at_cursor: AtomicBool,
+    pinned_first: AtomicBool,
     dragging: AtomicBool,
     last_shown_ms: AtomicU64,
     previous_window: Mutex<PreviousWindow>,
@@ -94,6 +95,7 @@ impl Default for WindowState {
         Self {
             docked: AtomicBool::new(false),
             open_at_cursor: AtomicBool::new(true),
+            pinned_first: AtomicBool::new(true),
             dragging: AtomicBool::new(false),
             last_shown_ms: AtomicU64::new(current_ms()),
             previous_window: Mutex::new(PreviousWindow::default()),
@@ -128,6 +130,14 @@ impl WindowState {
 
     pub fn set_open_at_cursor(&self, enabled: bool) {
         self.open_at_cursor.store(enabled, Ordering::SeqCst);
+    }
+
+    pub fn is_pinned_first(&self) -> bool {
+        self.pinned_first.load(Ordering::SeqCst)
+    }
+
+    pub fn set_pinned_first(&self, pinned_first: bool) {
+        self.pinned_first.store(pinned_first, Ordering::SeqCst);
     }
 
     pub fn is_dragging(&self) -> bool {
@@ -256,10 +266,13 @@ pub fn resolve_initial_shortcut(saved: Option<&str>) -> String {
     DEFAULT_SHORTCUT.to_string()
 }
 
-/// Logical pixel offsets placing the center of the first clip row
-/// (below the 44px header + ~80px search/filter strip) directly under the cursor.
+/// Logical pixel offsets placing the center of the first clip row directly under the cursor.
+/// Root `html` font-size is 14px (`main.css`), so:
+/// 42px ToteHeader (`h-12`) + 38.5px search bar (`h-11`) + 6px list padding + 15.75px half-row (`h-9` = 31.5px) = 102.25px,
+/// plus 26px (= 128.25px) when the "Pinned" section header is shown above the first row.
 const CURSOR_OFFSET_X_LOGICAL: f64 = 120.0;
-const CURSOR_OFFSET_Y_LOGICAL: f64 = 142.0;
+const CURSOR_OFFSET_Y_PLAIN_LOGICAL: f64 = 102.0;
+const CURSOR_OFFSET_Y_PINNED_HEADER_LOGICAL: f64 = 128.0;
 const WORK_AREA_MARGIN_LOGICAL: f64 = 8.0;
 
 #[allow(clippy::too_many_arguments)]
@@ -273,14 +286,20 @@ pub fn compute_cursor_window_position(
     work_w: i32,
     work_h: i32,
     scale_factor: f64,
+    has_pinned_header: bool,
 ) -> (i32, i32) {
     let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
         scale_factor
     } else {
         1.0
     };
+    let offset_y_logical = if has_pinned_header {
+        CURSOR_OFFSET_Y_PINNED_HEADER_LOGICAL
+    } else {
+        CURSOR_OFFSET_Y_PLAIN_LOGICAL
+    };
     let offset_x = (CURSOR_OFFSET_X_LOGICAL * scale).round() as i32;
-    let offset_y = (CURSOR_OFFSET_Y_LOGICAL * scale).round() as i32;
+    let offset_y = (offset_y_logical * scale).round() as i32;
     let margin = (WORK_AREA_MARGIN_LOGICAL * scale).round() as i32;
 
     let desired_x = cursor_x.round() as i32 - offset_x;
@@ -544,6 +563,17 @@ pub fn prepare_windows_focus_handoff(_target_hwnd: Option<isize>) {
     }
 }
 
+/// Parses the 1- or 2-line stdout of `xdotool getactivewindow getwindowclassname`.
+pub fn parse_xdotool_active_window_output(stdout: &str) -> Option<(String, Option<String>)> {
+    let mut lines = stdout.lines().map(str::trim).filter(|l| !l.is_empty());
+    let id = lines.next()?.to_string();
+    if !id.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let class = lines.next().map(ToString::to_string);
+    Some((id, class))
+}
+
 fn capture_previous_window() -> Option<PreviousWindow> {
     #[cfg(target_os = "windows")]
     {
@@ -553,18 +583,18 @@ fn capture_previous_window() -> Option<PreviousWindow> {
     #[cfg(target_os = "linux")]
     {
         if crate::paste::current_session_type() == "x11" {
+            // Chain both subcommands into one process spawn so warm reveal never pays
+            // for two sequential X11 CLI round-trips before showing the window.
             let output = std::process::Command::new("xdotool")
-                .arg("getactivewindow")
+                .args(["getactivewindow", "getwindowclassname"])
                 .output()
                 .ok()?;
             if !output.status.success() {
                 return None;
             }
-            let id = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
-                return None;
-            }
-            let raw_class = crate::clipboard::x11_window_class(&id);
+            let (id, chained_class) =
+                parse_xdotool_active_window_output(&String::from_utf8_lossy(&output.stdout))?;
+            let raw_class = chained_class.or_else(|| crate::clipboard::x11_window_class(&id));
             if let Some(ref cls) = raw_class
                 && (cls.eq_ignore_ascii_case("tote")
                     || cls.eq_ignore_ascii_case("dev.tote.desktop"))
@@ -607,7 +637,7 @@ fn capture_previous_window() -> Option<PreviousWindow> {
     }
 }
 
-fn position_window_at_cursor(app: &AppHandle, window: &tauri::WebviewWindow) {
+fn position_window_at_cursor(app: &AppHandle, window: &tauri::WebviewWindow, state: &WindowState) {
     let Ok(cursor) = app.cursor_position() else {
         return;
     };
@@ -633,6 +663,11 @@ fn position_window_at_cursor(app: &AppHandle, window: &tauri::WebviewWindow) {
     let Some(monitor) = target_monitor else {
         return;
     };
+    let has_pinned_header = state.is_pinned_first()
+        && app
+            .try_state::<crate::commands::AppState>()
+            .and_then(|s| s.db.lock().ok()?.has_pinned_and_unpinned_clips().ok())
+            .unwrap_or(false);
     let work = monitor.work_area();
     let (x, y) = compute_cursor_window_position(
         cursor.x,
@@ -644,6 +679,7 @@ fn position_window_at_cursor(app: &AppHandle, window: &tauri::WebviewWindow) {
         work.size.width as i32,
         work.size.height as i32,
         monitor.scale_factor(),
+        has_pinned_header,
     );
     let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
 }
@@ -658,7 +694,7 @@ pub fn show_main_window(app: &AppHandle, state: &WindowState) -> ToteResult<()> 
             state.set_previous_window(prev_win);
         }
         if state.is_open_at_cursor() && !state.is_docked() {
-            position_window_at_cursor(app, &window);
+            position_window_at_cursor(app, &window, state);
         }
     }
     state.mark_shown();
@@ -857,11 +893,47 @@ pub(crate) fn set_docked_with_tray_sync(
     Ok(docked)
 }
 
+#[cfg(target_os = "linux")]
+const WEB_PROCESS_RELOAD_COOLDOWN_MS: u64 = 5_000;
+
+#[cfg(target_os = "linux")]
+fn install_linux_webkit_recovery(window: &tauri::WebviewWindow) {
+    use webkit2gtk::{WebProcessTerminationReason, WebViewExt};
+
+    let last_reload_ms = Arc::new(AtomicU64::new(0));
+    let _ = window.with_webview(move |platform_webview| {
+        let webview = platform_webview.inner();
+        let last_reload = Arc::clone(&last_reload_ms);
+        webview.connect_web_process_terminated(move |wv, reason| {
+            if reason == WebProcessTerminationReason::TerminatedByApi {
+                return;
+            }
+            let now = current_ms();
+            let prev = last_reload.load(Ordering::SeqCst);
+            if now.saturating_sub(prev) < WEB_PROCESS_RELOAD_COOLDOWN_MS {
+                warn!(
+                    ?reason,
+                    "WebKitWebProcess terminated repeatedly; skipping auto-reload"
+                );
+                return;
+            }
+            last_reload.store(now, Ordering::SeqCst);
+            warn!(
+                ?reason,
+                "WebKitWebProcess terminated unexpectedly; reloading webview"
+            );
+            wv.reload();
+        });
+    });
+}
+
 pub fn setup_window_events(app: &AppHandle, state: Arc<WindowState>) {
     let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
         warn!("main window missing during event setup");
         return;
     };
+    #[cfg(target_os = "linux")]
+    install_linux_webkit_recovery(&window);
     let handle = app.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Focused(false)
@@ -1086,20 +1158,32 @@ mod tests {
     #[test]
     fn positions_first_clip_under_cursor_and_clamps_to_work_area() {
         assert_eq!(
-            compute_cursor_window_position(900.0, 500.0, 860, 540, 0, 28, 1920, 1052, 1.0),
-            (780, 358)
+            compute_cursor_window_position(900.0, 500.0, 860, 540, 0, 28, 1920, 1052, 1.0, true),
+            (780, 372)
         );
         assert_eq!(
-            compute_cursor_window_position(20.0, 30.0, 860, 540, 0, 28, 1920, 1052, 1.0),
+            compute_cursor_window_position(900.0, 500.0, 860, 540, 0, 28, 1920, 1052, 1.0, false),
+            (780, 398)
+        );
+        assert_eq!(
+            compute_cursor_window_position(20.0, 30.0, 860, 540, 0, 28, 1920, 1052, 1.0, false),
             (8, 36)
         );
         assert_eq!(
-            compute_cursor_window_position(1910.0, 1070.0, 860, 540, 0, 28, 1920, 1052, 1.0),
+            compute_cursor_window_position(1910.0, 1070.0, 860, 540, 0, 28, 1920, 1052, 1.0, true),
             (1052, 532)
         );
         assert_eq!(
-            compute_cursor_window_position(1800.0, 1000.0, 1720, 1080, 0, 56, 3840, 2104, 2.0),
-            (1560, 716)
+            compute_cursor_window_position(
+                1800.0, 1000.0, 1720, 1080, 0, 56, 3840, 2104, 2.0, true
+            ),
+            (1560, 744)
+        );
+        assert_eq!(
+            compute_cursor_window_position(
+                1800.0, 1000.0, 1720, 1080, 0, 56, 3840, 2104, 2.0, false
+            ),
+            (1560, 796)
         );
     }
 
@@ -1174,5 +1258,22 @@ mod tests {
         assert_eq!(state.previous_x11_window(), Some("12345".to_string()));
         assert_eq!(state.previous_windows_hwnd(), Some(0x1020));
         assert_eq!(state.target_app_name(), Some("Chrome".to_string()));
+    }
+
+    #[test]
+    fn parses_xdotool_active_window_and_class() {
+        assert_eq!(
+            parse_xdotool_active_window_output("41943050\nVivaldi-stable\n"),
+            Some(("41943050".to_string(), Some("Vivaldi-stable".to_string())))
+        );
+        assert_eq!(
+            parse_xdotool_active_window_output("41943050\n"),
+            Some(("41943050".to_string(), None))
+        );
+        assert_eq!(parse_xdotool_active_window_output(""), None);
+        assert_eq!(
+            parse_xdotool_active_window_output("not-a-number\nChrome\n"),
+            None
+        );
     }
 }

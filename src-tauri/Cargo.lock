@@ -5381,6 +5381,7 @@ dependencies = [
  "tracing-subscriber",
  "ureq",
  "uuid",
+ "webkit2gtk",
  "windows-sys 0.59.0",
  "wl-clipboard-rs",
  "zip",

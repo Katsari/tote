@@ -69,15 +69,6 @@ pub fn run() {
             let images_dir = data_dir.join(IMAGES_DIRNAME);
 
             let db_inner = Db::open(&db_path)?;
-            if let Ok(repaired) = db_inner.repair_image_paths(&images_dir)
-                && repaired > 0
-            {
-                tracing::info!(
-                    repaired,
-                    "Re-rooted legacy image paths to current images dir"
-                );
-            }
-            let _ = db_inner.prune_expired(crate::db::now_ms());
             let saved_shortcut = db_inner
                 .get_setting(setting_keys::GLOBAL_SHORTCUT)
                 .ok()
@@ -111,18 +102,18 @@ pub fn run() {
                 .flatten()
                 .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
                 .unwrap_or(true);
-
-            if let Ok(referenced) = db_inner.list_referenced_image_paths() {
-                let removed = sweep_orphaned_images(&images_dir, &referenced);
-                if removed > 0 {
-                    tracing::info!(removed, "Cleaned up orphaned clipboard images");
-                }
-            }
+            let pinned_first = db_inner
+                .get_setting(setting_keys::CLIP_SORT_ORDER)
+                .ok()
+                .flatten()
+                .map(|v| !v.trim().eq_ignore_ascii_case("recent"))
+                .unwrap_or(true);
 
             let db = Arc::new(Mutex::new(db_inner));
             let suppressor = Arc::new(ClipboardSuppressor::default());
             let window_state = Arc::new(WindowState::default());
             window_state.set_open_at_cursor(open_at_cursor);
+            window_state.set_pinned_first(pinned_first);
             let paste_backend = Arc::new(SystemPasteBackend::new(suppressor.clone()));
 
             setup_window_events(app.handle(), window_state.clone());
@@ -138,19 +129,9 @@ pub fn run() {
             );
             let watcher_active = watcher_shutdown.is_some();
 
-            let hidden_launch = ipc::is_hidden_launch();
-            if !hidden_launch {
-                let _ = show_main_window(app.handle(), &window_state);
-            }
-
-            tracing::info!(
-                version = env!("CARGO_PKG_VERSION"),
-                shortcut = %initial_shortcut,
-                shortcut_registered = shortcut_ok,
-                watcher_active,
-                hidden_launch,
-                "Tote ready"
-            );
+            let maintenance_db = Arc::clone(&db);
+            let maintenance_images_dir = images_dir.clone();
+            let show_window_state = Arc::clone(&window_state);
 
             app.manage(AppState {
                 db,
@@ -161,6 +142,47 @@ pub fn run() {
                 watcher_active,
                 _watcher_shutdown: Mutex::new(watcher_shutdown),
             });
+
+            let hidden_launch = ipc::is_hidden_launch();
+            if !hidden_launch {
+                let _ = show_main_window(app.handle(), &show_window_state);
+            }
+
+            // Defer filesystem scans and expiration sweeps off the main thread so the
+            // first paint is never delayed by large image folders.
+            let _ = std::thread::Builder::new()
+                .name("tote-startup-maintenance".to_string())
+                .spawn(move || {
+                    if let Ok(guard) = maintenance_db.lock() {
+                        if let Ok(repaired) = guard.repair_image_paths(&maintenance_images_dir)
+                            && repaired > 0
+                        {
+                            tracing::info!(
+                                repaired,
+                                "Re-rooted legacy image paths to current images dir"
+                            );
+                        }
+                        let _ = guard.prune_expired(crate::db::now_ms());
+                        let _ = guard.optimize();
+                        if let Ok(referenced) = guard.list_referenced_image_paths() {
+                            drop(guard);
+                            let removed =
+                                sweep_orphaned_images(&maintenance_images_dir, &referenced);
+                            if removed > 0 {
+                                tracing::info!(removed, "Cleaned up orphaned clipboard images");
+                            }
+                        }
+                    }
+                });
+
+            tracing::info!(
+                version = env!("CARGO_PKG_VERSION"),
+                shortcut = %initial_shortcut,
+                shortcut_registered = shortcut_ok,
+                watcher_active,
+                hidden_launch,
+                "Tote ready"
+            );
 
             Ok(())
         })

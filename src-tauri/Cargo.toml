@@ -55,6 +55,7 @@ tar = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3", features = ["blocking"] }
+webkit2gtk = { version = "3", features = ["v2_38"] }
 wl-clipboard-rs = "0.9"
 
 [target.'cfg(target_os = "windows")'.dependencies]
