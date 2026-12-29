@@ -1278,9 +1278,15 @@ async function openLogsFolder() {
                   <span v-if="updateError" class="text-[11px] text-[var(--tote-danger)]">{{ updateError }}</span>
                   <span v-else-if="updateResult && !updateResult.updateAvailable" class="text-[11px] text-[var(--tote-text-muted)]">You have the latest version (v{{ updateResult.latestVersion }}).</span>
                   <UButton v-else-if="updateResult?.updateAvailable" type="button" size="xs" color="primary" variant="soft" icon="i-coolicons-arrow-up-right-round" @click="void bridge.openExternalUrl(updateResult.releaseUrl)">
-                    Download v{{ updateResult.latestVersion }}
+                    {{ isWindows ? `Download v${updateResult.latestVersion}` : `View v${updateResult.latestVersion}` }}
                   </UButton>
                 </div>
+                <p
+                  v-if="updateResult?.updateAvailable"
+                  class="text-[11px] text-[var(--tote-text-muted)]"
+                >
+                  {{ isWindows ? 'Run the new .msi installer to update.' : 'Update with your system package manager, or re-run the install command.' }}
+                </p>
               </div>
 
               <div class="flex flex-col gap-2.5 border-t border-[var(--tote-border)] pt-4">
