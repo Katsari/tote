@@ -117,6 +117,7 @@ export const useToteStore = createSharedComposable(() => {
       clipsStore.refreshClips(),
       clipsStore.refreshCollections(),
       clipsStore.refreshCollectionOrder(),
+      settingsStore.refreshMcpClients(),
     ])
     if (seq !== initSeq) return
     if (h) {
@@ -169,9 +170,22 @@ export const useToteStore = createSharedComposable(() => {
         }
         revealTick.value += 1
         void clipsStore.refreshClips({ resetSelection: shouldResetToTop })
+        void settingsStore.refreshMcpClients()
       }),
       bridge.onWindowModeChanged((isDocked) => {
         docked.value = isDocked
+      }),
+      bridge.onMcpUpdated(() => {
+        void clipsStore.refreshClips()
+        if (activeTab.value === 'scratchpad') {
+          void scratchpadStore.loadScratchpads()
+        }
+        if (activeTab.value === 'mcp') {
+          void settingsStore.refreshMcpData({ notifyNewAgentClips: true })
+        }
+        else {
+          void settingsStore.refreshMcpClients()
+        }
       }),
     ])
     if (seq !== initSeq) {

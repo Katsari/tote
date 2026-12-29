@@ -839,6 +839,12 @@ export function useToteBridge() {
     })
   }
 
+  async function onMcpUpdated(handler: () => void): Promise<() => void> {
+    if (!isTauri()) return () => {}
+    const { listen } = await loadTauriEvent()
+    return listen<unknown>('tote://mcp-updated', () => handler())
+  }
+
   async function detectLanguage(content: string): Promise<string | null> {
     if (!isTauri()) return null
     const { invoke } = await loadTauriCore()
@@ -918,6 +924,7 @@ export function useToteBridge() {
     onClipAdded,
     onWindowShown,
     onWindowModeChanged,
+    onMcpUpdated,
   }
 }
 

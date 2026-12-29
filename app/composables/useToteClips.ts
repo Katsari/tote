@@ -880,7 +880,10 @@ export function useToteClips({
           await writeSystemClipboard(output)
           triggerClipPulse(targetClip.id)
           triggerClipCopied(targetClip.id)
-          toast.add({ title: 'Redacted and copied', description: summary })
+          toast.add({
+            title: (redactedCount ?? 0) > 0 ? 'Redacted and copied' : 'Copied (no secrets found)',
+            description: (redactedCount ?? 0) > 0 ? summary : undefined,
+          })
         }
       }
       else if (mode === 'replace') {

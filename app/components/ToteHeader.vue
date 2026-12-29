@@ -25,6 +25,15 @@ const navItems = computed<TabsItem[]>(() => [
     icon: activeTab.value === 'mcp'
       ? 'i-coolicons-plug-connected-duotone-round'
       : 'i-coolicons-plug-connected-round',
+    badge: store.pendingMcpClientsCount.value > 0
+      ? {
+          label: String(store.pendingMcpClientsCount.value),
+          color: 'primary' as const,
+          variant: 'soft' as const,
+          size: 'sm' as const,
+          class: 'font-mono tabular-nums',
+        }
+      : undefined,
   },
 ])
 

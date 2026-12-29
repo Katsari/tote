@@ -23,42 +23,45 @@ const TRACKING_PARAMS = new Set([
   'mkt_tok',
 ])
 
+interface SkipCondition {
+  group: number
+  prefixes?: string[]
+}
+
 interface RawRedactionRule {
   category: string
   pattern: string
   flags: string
   replacement: string
-  skipIfGroupStartsWith?: {
-    group: number
-    prefix: string
-  }
+  skipIfGroup?: SkipCondition
 }
 
 interface CompiledRedactionRule {
   category: string
   pattern: RegExp
   replacement: string
-  skipIfGroupStartsWith?: {
-    group: number
-    prefix: string
-  }
+  skipGroup?: number
+  skipPrefixes: string[]
 }
 
 const REDACTION_RULES: CompiledRedactionRule[] = (rawRedactionRules as RawRedactionRule[]).map(rule => ({
   category: rule.category,
   pattern: new RegExp(rule.pattern, rule.flags),
   replacement: rule.replacement,
-  skipIfGroupStartsWith: rule.skipIfGroupStartsWith,
+  skipGroup: rule.skipIfGroup?.group,
+  skipPrefixes: rule.skipIfGroup?.prefixes ?? [],
 }))
 
+// Keep evlog focused on payment identifiers (Luhn credit cards, IBANs) so
+// shared/redaction-rules.json remains the single source of truth for secrets.
 const EVLOG_REDACT_CONFIG = resolveRedactConfig({
-  builtins: ['creditCard', 'iban', 'secrets', 'apiKeys', 'jwt', 'bearer', 'privateKey', 'urlPassword'],
+  builtins: ['creditCard', 'iban'],
   replacement: '[SECRET redacted]',
 })
 
 /**
- * Redacts secrets and PII using `shared/redaction-rules.json` (shared with
- * `src-tauri/src/redact.rs`) and `evlog`'s redaction pass.
+ * Redacts credentials using `shared/redaction-rules.json` (shared 1:1 with
+ * `tote-core/src/redact.rs`) plus `evlog`'s payment identifier pass.
  */
 export function redactSecrets(input: string): RedactionResult {
   let output = input
@@ -70,9 +73,11 @@ export function redactSecrets(input: string): RedactionResult {
     output = output.replace(rule.pattern, (...args: unknown[]) => {
       const match = String(args[0])
       const groups = args.slice(1, -2).map(v => (v === undefined ? '' : String(v)))
-      if (rule.skipIfGroupStartsWith) {
-        const val = groups[rule.skipIfGroupStartsWith.group - 1] ?? ''
-        if (val.startsWith(rule.skipIfGroupStartsWith.prefix)) return match
+      if (rule.skipGroup !== undefined) {
+        const val = groups[rule.skipGroup - 1] ?? ''
+        if (rule.skipPrefixes.some(p => val.startsWith(p))) {
+          return match
+        }
       }
       const replacement = rule.replacement.replace(
         /\$(\d+)/g,
@@ -86,32 +91,12 @@ export function redactSecrets(input: string): RedactionResult {
     })
   }
 
-  // Run evlog redactEvent for structured JSON keys (cards, IBANs, secret/token fields).
   if (EVLOG_REDACT_CONFIG) {
-    const trimmed = output.trim()
-    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
-      try {
-        const parsed = JSON.parse(trimmed) as unknown
-        if (parsed && typeof parsed === 'object') {
-          const wrapped = redactEvent({ payload: parsed }, EVLOG_REDACT_CONFIG)
-          const serialized = JSON.stringify(wrapped.payload, null, trimmed.includes('\n') ? 2 : 0)
-          if (serialized && serialized !== JSON.stringify(parsed, null, trimmed.includes('\n') ? 2 : 0)) {
-            output = serialized
-            if (count === 0) count += 1
-            categories.add('SECRET')
-          }
-        }
-      }
-      catch {
-        // Not JSON: fall through to string-level evlog pass.
-      }
-    }
-
     const evResult = redactEvent({ text: output }, EVLOG_REDACT_CONFIG)
     if (typeof evResult.text === 'string' && evResult.text !== output) {
       output = evResult.text
       if (count === 0) count += 1
-      categories.add('PII')
+      categories.add('PAYMENT')
     }
   }
 
@@ -471,10 +456,10 @@ export const TRANSFORMS: TransformEntry[] = [
   {
     id: 'redact-secrets',
     label: 'Redact secrets',
-    description: 'Mask API keys and tokens',
+    description: 'Mask API keys, tokens, and passwords',
     group: 'Privacy',
     icon: 'i-coolicons-shield-check-round',
-    keywords: ['evlog', 'mask', 'token', 'key', 'password', 'email', 'ip'],
+    keywords: ['redact', 'secret', 'mask', 'token', 'api', 'key', 'password', 'jwt'],
     shortcut: ['meta', 'R'],
     run: input => redactSecrets(input).output,
   },

@@ -16,10 +16,11 @@ use crate::db::{
 };
 use crate::redact::redact_text;
 
-use super::McpServer;
+use super::{McpServer, paths};
 
 const MAX_PUSH_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_READ_IMAGE_BYTES: u64 = 12 * 1024 * 1024;
+const MAX_RECENT_LATEST_LIMIT: i64 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ToolScope {
@@ -92,10 +93,24 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "tote_read_latest",
-        description: "Return the latest clipboard clip with metadata (redacted). Disabled by default unless the user enables 'Allow latest clip' in Tote.",
+        description: "Return the user's latest clipboard clip(s) (redacted). When limit is 1 (default) and the latest clip is an image/screenshot, returns a native MCP image block plus OCR metadata. Disabled unless 'Allow latest clip' is enabled in Tote.",
         scope: ToolScope::Read,
         annotations: READ_ONLY,
-        input_schema: empty_schema,
+        input_schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": MAX_RECENT_LATEST_LIMIT,
+                        "default": 1,
+                        "description": "Number of recent clips to return (1 returns a single clip including native image data for screenshots; 2–10 returns a list)."
+                    }
+                },
+                "additionalProperties": false
+            })
+        },
         handler: tool_read_latest,
     },
     ToolSpec {
@@ -117,7 +132,7 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "tote_get_image",
-        description: "Return a pinned, MCP-shared, or active Context Bundle image clip as a native MCP image content block plus redacted OCR metadata.",
+        description: "Return a pinned, MCP-shared, active Context Bundle, or recent (when 'Allow latest clip' is enabled) image clip as a native MCP image content block plus redacted OCR metadata.",
         scope: ToolScope::Read,
         annotations: READ_ONLY,
         input_schema: || {
@@ -182,7 +197,7 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "tote_push",
-        description: "Insert a snippet, command, SQL query, or draft at the top of Tote so it is one click from pasting.",
+        description: "Push a clean snippet, shell command, SQL query, or draft to Tote's From agent shelf and (by default) straight to the user's system clipboard so they can press Ctrl+V immediately.",
         scope: ToolScope::Push,
         annotations: WRITE_TOOL,
         input_schema: || {
@@ -191,7 +206,12 @@ const TOOLS: &[ToolSpec] = &[
                 "properties": {
                     "content": { "type": "string", "description": "Text or code snippet to push." },
                     "collection": { "type": "string", "description": "Optional collection name." },
-                    "pinned": { "type": "boolean", "default": false }
+                    "pinned": { "type": "boolean", "default": false },
+                    "copy": {
+                        "type": "boolean",
+                        "default": true,
+                        "description": "Copy to the system clipboard immediately so the user can press Ctrl+V (default: true)."
+                    }
                 },
                 "required": ["content"],
                 "additionalProperties": false
@@ -211,7 +231,12 @@ const TOOLS: &[ToolSpec] = &[
                     "path": { "type": "string", "description": "Absolute local path to a PNG, JPEG, WebP, or GIF image." },
                     "collection": { "type": "string" },
                     "pinned": { "type": "boolean", "default": false },
-                    "ocr_text": { "type": "string", "description": "Optional caption or extracted text for search." }
+                    "ocr_text": { "type": "string", "description": "Optional caption or extracted text for search." },
+                    "copy": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Also copy the image to the system clipboard (default: false)."
+                    }
                 },
                 "required": ["path"],
                 "additionalProperties": false
@@ -310,6 +335,10 @@ pub(super) struct RedactedClipDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     image_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    width: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    height: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     ocr_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_app: Option<String>,
@@ -338,6 +367,8 @@ impl From<&Clip> for RedactedClipDto {
             content,
             language: clip.language.clone(),
             image_path: clip.image_path.clone(),
+            width: clip.width,
+            height: clip.height,
             ocr_text,
             source_app: clip.source_app.clone(),
             collection: clip.collection.clone(),
@@ -422,7 +453,7 @@ fn tool_get_pinned(server: &McpServer, client: &McpClient, args: &Value) -> Valu
     }
 }
 
-fn tool_read_latest(server: &McpServer, _client: &McpClient, _args: &Value) -> Value {
+fn tool_read_latest(server: &McpServer, client: &McpClient, args: &Value) -> Value {
     if !server
         .db()
         .get_bool_setting(setting_keys::MCP_ALLOW_READ_LATEST)
@@ -436,14 +467,50 @@ fn tool_read_latest(server: &McpServer, _client: &McpClient, _args: &Value) -> V
         );
     }
 
-    match server.db().get_latest_clip() {
-        Ok(Some(clip)) => {
-            server.audit("tote_read_latest", "success", 1, None);
-            tool_json(&json!(RedactedClipDto::from(&clip)))
-        }
-        Ok(None) => {
-            server.audit("tote_read_latest", "success", 0, None);
-            tool_json(&json!(null))
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        .clamp(1, MAX_RECENT_LATEST_LIMIT);
+    let fetch_limit = (limit * 4).clamp(20, 100);
+
+    match server.db().list_recent_clips(fetch_limit) {
+        Ok(clips) => {
+            let allowed: Vec<Clip> = clips
+                .into_iter()
+                .filter(|clip| client.allows_collection(clip.collection.as_deref()))
+                .take(limit as usize)
+                .collect();
+
+            if limit == 1 {
+                let Some(clip) = allowed.into_iter().next() else {
+                    server.audit("tote_read_latest", "success", 0, None);
+                    return tool_json(&json!(null));
+                };
+                if clip.kind == ClipKind::Image {
+                    match build_image_tool_result(&clip) {
+                        Ok(result) => {
+                            server.audit("tote_read_latest", "success", 1, None);
+                            return result;
+                        }
+                        Err((_reason, note)) => {
+                            server.audit("tote_read_latest", "success", 1, Some("image metadata fallback"));
+                            let mut payload =
+                                serde_json::to_value(RedactedClipDto::from(&clip)).unwrap_or_else(|_| json!({}));
+                            if let Some(obj) = payload.as_object_mut() {
+                                obj.insert("imageNote".to_string(), json!(note));
+                            }
+                            return tool_json(&payload);
+                        }
+                    }
+                }
+                server.audit("tote_read_latest", "success", 1, None);
+                return tool_json(&json!(RedactedClipDto::from(&clip)));
+            }
+
+            let dtos: Vec<RedactedClipDto> = allowed.iter().map(RedactedClipDto::from).collect();
+            server.audit("tote_read_latest", "success", dtos.len() as i64, None);
+            tool_json(&json!({ "clips": dtos }))
         }
         Err(err) => {
             let msg = err.to_string();
@@ -519,12 +586,79 @@ fn is_clip_unexpired(clip: &Clip, now: i64) -> bool {
     clip.pinned || clip.expires_at.is_none_or(|exp| exp > now)
 }
 
+fn build_image_tool_result(clip: &Clip) -> Result<Value, (&'static str, String)> {
+    let Some(raw_path) = clip.image_path.as_deref() else {
+        return Err((
+            "missing image path",
+            "Image clip has no stored file path.".to_string(),
+        ));
+    };
+
+    let path = Path::new(raw_path);
+    let Some(meta) = std::fs::metadata(path).ok().filter(|m| m.is_file()) else {
+        return Err((
+            "image file missing",
+            "Stored image file is missing on disk.".to_string(),
+        ));
+    };
+    if meta.len() == 0 || meta.len() > MAX_READ_IMAGE_BYTES {
+        return Err((
+            "image exceeds size limit",
+            "Image file is empty or exceeds the 12 MB MCP transfer limit.".to_string(),
+        ));
+    }
+
+    let bytes = std::fs::read(path)
+        .map_err(|err| ("read error", format!("Could not read image file: {err}")))?;
+    let Some(mime) = mime_type_for_image_bytes(&bytes) else {
+        return Err((
+            "unsupported image format",
+            "Stored image has an unsupported format.".to_string(),
+        ));
+    };
+
+    let metadata = json!({
+        "id": clip.id,
+        "kind": clip.kind.as_str(),
+        "width": clip.width,
+        "height": clip.height,
+        "sourceApp": clip.source_app,
+        "collection": clip.collection,
+        "ocrText": clip.ocr_text.as_deref().map(redact_text),
+        "updated": format_iso_utc(clip.updated_at),
+    });
+
+    Ok(json!({
+        "content": [
+            { "type": "image", "data": B64.encode(bytes), "mimeType": mime },
+            { "type": "text", "text": serde_json::to_string(&metadata).unwrap_or_else(|_| "{}".to_string()) }
+        ],
+        "isError": false,
+    }))
+}
+
 fn resolve_mcp_allowed_image_clip(
     server: &McpServer,
+    client: &McpClient,
     id: &str,
 ) -> crate::error::ToteResult<Option<Clip>> {
     if let Some(clip) = server.db().get_mcp_allowed_clip(id)? {
         return Ok(Some(clip));
+    }
+
+    if server
+        .db()
+        .get_bool_setting(setting_keys::MCP_ALLOW_READ_LATEST)
+    {
+        let recent = server.db().list_recent_clips(40)?;
+        if let Some(clip) = recent
+            .into_iter()
+            .filter(|c| client.allows_collection(c.collection.as_deref()))
+            .take(MAX_RECENT_LATEST_LIMIT as usize)
+            .find(|c| c.id == id && c.kind == ClipKind::Image)
+        {
+            return Ok(Some(clip));
+        }
     }
 
     let Some(bundle) = server
@@ -594,7 +728,7 @@ fn tool_get_image(server: &McpServer, client: &McpClient, args: &Value) -> Value
         );
     };
 
-    let clip = match resolve_mcp_allowed_image_clip(server, id) {
+    let clip = match resolve_mcp_allowed_image_clip(server, client, id) {
         Ok(Some(clip)) => clip,
         Ok(None) => {
             return fail_tool(
@@ -629,81 +763,22 @@ fn tool_get_image(server: &McpServer, client: &McpClient, args: &Value) -> Value
             "Requested clip is not an image.",
         );
     }
-    let Some(raw_path) = clip.image_path.as_deref() else {
-        return fail_tool(
-            server,
-            "tote_get_image",
-            "failure",
-            "missing image path",
-            "Image clip has no stored file path.",
-        );
-    };
 
-    let path = Path::new(raw_path);
-    let Some(meta) = std::fs::metadata(path).ok().filter(|m| m.is_file()) else {
-        return fail_tool(
-            server,
-            "tote_get_image",
-            "failure",
-            "image file missing",
-            "Stored image file is missing on disk.",
-        );
-    };
-    if meta.len() == 0 || meta.len() > MAX_READ_IMAGE_BYTES {
-        return fail_tool(
-            server,
-            "tote_get_image",
-            "failure",
-            "image exceeds size limit",
-            "Image file is empty or exceeds the 12 MB MCP transfer limit.",
-        );
-    }
-
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(err) => {
-            let msg = format!("Could not read image file: {err}");
-            return fail_tool(server, "tote_get_image", "failure", &msg, &msg);
+    match build_image_tool_result(&clip) {
+        Ok(result) => {
+            server.audit("tote_get_image", "success", 1, None);
+            result
         }
-    };
-    let Some(mime) = mime_type_for_image_bytes(&bytes) else {
-        return fail_tool(
-            server,
-            "tote_get_image",
-            "failure",
-            "unsupported image format",
-            "Stored image has an unsupported format.",
-        );
-    };
-
-    let metadata = json!({
-        "id": clip.id,
-        "width": clip.width,
-        "height": clip.height,
-        "collection": clip.collection,
-        "ocrText": clip.ocr_text.as_deref().map(redact_text),
-        "updated": format_iso_utc(clip.updated_at),
-    });
-
-    server.audit("tote_get_image", "success", 1, None);
-    json!({
-        "content": [
-            { "type": "image", "data": B64.encode(bytes), "mimeType": mime },
-            { "type": "text", "text": serde_json::to_string(&metadata).unwrap_or_else(|_| "{}".to_string()) }
-        ],
-        "isError": false,
-    })
+        Err((reason, msg)) => fail_tool(server, "tote_get_image", "failure", reason, &msg),
+    }
 }
 
 fn tool_list_collections(server: &McpServer, client: &McpClient, _args: &Value) -> Value {
-    match server.db().list_mcp_allowed_clips(200) {
-        Ok(clips) => {
-            let collections: Vec<String> = clips
+    match server.db().list_mcp_allowed_collections() {
+        Ok(cols) => {
+            let collections: Vec<String> = cols
                 .into_iter()
-                .filter_map(|c| c.collection)
                 .filter(|col| client.allows_collection(Some(col)))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
                 .collect();
             server.audit(
                 "tote_list_collections",
@@ -827,6 +902,9 @@ fn tool_write_scratchpad(server: &McpServer, _client: &McpClient, args: &Value) 
 
     match result {
         Ok(pad) => {
+            if server.ipc_enabled() {
+                paths::notify_desktop_mcp_updated();
+            }
             server.audit("tote_write_scratchpad", "success", 1, Some(mode));
             tool_json(
                 &json!({ "id": pad.id, "title": pad.title, "updated": format_iso_utc(pad.updated_at) }),
@@ -863,6 +941,7 @@ fn tool_push(server: &McpServer, _client: &McpClient, args: &Value) -> Value {
         .and_then(Value::as_str)
         .and_then(normalize_collection_path);
     let pinned = args.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+    let copy = args.get("copy").and_then(Value::as_bool).unwrap_or(true);
 
     let ts = now_ms();
     let mut new_clip = NewClip::from_text(
@@ -878,8 +957,18 @@ fn tool_push(server: &McpServer, _client: &McpClient, args: &Value) -> Value {
 
     match server.db().upsert_clip_at(new_clip, ts) {
         Ok(clip) => {
+            let copied = if server.ipc_enabled() {
+                if copy {
+                    paths::notify_desktop_copy_clip(server.db(), &clip.id)
+                } else {
+                    paths::notify_desktop_mcp_updated();
+                    false
+                }
+            } else {
+                false
+            };
             server.audit("tote_push", "success", 1, None);
-            tool_json(&json!({ "id": clip.id, "kind": clip.kind.as_str() }))
+            tool_json(&json!({ "id": clip.id, "kind": clip.kind.as_str(), "copied": copied }))
         }
         Err(err) => {
             let msg = err.to_string();
@@ -1026,6 +1115,7 @@ fn tool_push_image(server: &McpServer, _client: &McpClient, args: &Value) -> Val
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
     let pinned = args.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+    let copy = args.get("copy").and_then(Value::as_bool).unwrap_or(false);
     let dest_str = dest.to_string_lossy().into_owned();
     let ts = now_ms();
 
@@ -1053,6 +1143,16 @@ fn tool_push_image(server: &McpServer, _client: &McpClient, args: &Value) -> Val
             if clip.image_path.as_deref() != Some(dest_str.as_str()) {
                 let _ = std::fs::remove_file(&dest);
             }
+            let copied = if server.ipc_enabled() {
+                if copy {
+                    paths::notify_desktop_copy_clip(server.db(), &clip.id)
+                } else {
+                    paths::notify_desktop_mcp_updated();
+                    false
+                }
+            } else {
+                false
+            };
             server.audit("tote_push_image", "success", 1, None);
             tool_json(&json!({
                 "id": clip.id,
@@ -1061,6 +1161,7 @@ fn tool_push_image(server: &McpServer, _client: &McpClient, args: &Value) -> Val
                 "width": clip.width,
                 "height": clip.height,
                 "byteSize": clip.byte_size,
+                "copied": copied,
             }))
         }
         Err(err) => {

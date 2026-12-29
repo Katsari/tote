@@ -65,7 +65,7 @@ describe('compileContextBundle', () => {
       imagePath: '/home/user/.local/share/dev.tote.desktop/images/img1.png',
       width: 640,
       height: 360,
-      ocrText: 'ERROR: auth failed for ops@example.com',
+      ocrText: 'ERROR: auth failed with ghp_1234567890abcdefghij12345',
       sourceApp: 'Vivaldi',
     })
     const codeClip = makeClip({
@@ -92,11 +92,11 @@ describe('compileContextBundle', () => {
     expect(result.markdown).toContain('## Screenshot (Vivaldi)')
     expect(result.markdown).toContain('- Image ID: `img1`')
     expect(result.markdown).toContain('- Image path: `/home/user/.local/share/dev.tote.desktop/images/img1.png`')
-    expect(result.markdown).toContain('- OCR text: ERROR: auth failed for [EMAIL redacted]')
+    expect(result.markdown).toContain('- OCR text: ERROR: auth failed with [API_KEY redacted]')
     expect(result.markdown).toContain('## Code (TypeScript, Cursor)')
     expect(result.markdown).toContain('```ts')
     expect(result.markdown).not.toContain('sk-proj-secret1234567890abcdef123456')
-    expect(result.markdown).not.toContain('ops@example.com')
+    expect(result.markdown).not.toContain('ghp_1234567890abcdefghij12345')
     expect(result.markdown).not.toContain('eyJhbGciOiJIUzI1NiJ9')
     expect(countBundleItems(result.markdown)).toBe(7)
   })
@@ -137,7 +137,7 @@ describe('compileContextBundle', () => {
         makeClip({ id: 'e2', content: longToken, sourceApp: '日本語アプリ' }),
         makeClip({ id: 'e3', content: 'مرحبا بالعالم 👨‍👩‍👧‍👦 🇻🇪', sourceApp: 'محرر' }),
       ],
-      'ملاحظة 日本語 ops@example.com',
+      'ملاحظة 日本語 sk-proj-demo1234567890abcdef123456',
     )
 
     expect(result.clipCount).toBe(3)
@@ -146,8 +146,8 @@ describe('compileContextBundle', () => {
     expect(result.markdown).toContain('日本語アプリ')
     expect(result.markdown).toContain('مرحبا بالعالم 👨‍👩‍👧‍👦 🇻🇪')
     expect(result.markdown).toContain('محرر')
-    expect(result.markdown).toContain('[EMAIL redacted]')
-    expect(result.markdown).not.toContain('ops@example.com')
+    expect(result.markdown).toContain('[API_KEY redacted]')
+    expect(result.markdown).not.toContain('sk-proj-demo1234567890abcdef123456')
   })
 
   it('labels Markdown clips as Markdown and trims sourceApp', () => {

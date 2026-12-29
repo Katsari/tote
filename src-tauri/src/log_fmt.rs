@@ -760,7 +760,7 @@ mod tests {
             );
             tracing::warn!(
                 target: "tote_lib::paste",
-                email = "user@example.com",
+                token = "sk-proj-secret1234567890abcdef",
                 why = "wtype binary not found",
                 fix = "Install wtype or paste with Ctrl+V",
                 "paste fallback"
@@ -793,8 +793,8 @@ mod tests {
         assert_eq!(second["service"], "tote");
         assert_eq!(second["why"], "wtype binary not found");
         assert!(
-            !lines[1].contains("user@example.com"),
-            "email leaked: {}",
+            !lines[1].contains("sk-proj-secret1234567890abcdef"),
+            "api key leaked: {}",
             lines[1]
         );
 

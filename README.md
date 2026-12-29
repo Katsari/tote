@@ -121,7 +121,7 @@ Tote removes secrets before text leaves over MCP. Each client has its own permis
 - **Password manager exclusion:** Ignores 1Password, Bitwarden, KeePassXC, GNOME Secrets, Proton Pass, and system keyrings automatically, and expires 2FA codes after 2 minutes.
 - **Local storage:** Clips, scratchpads, and MCP logs stay in a local SQLite database on your device. Screenshots are saved with owner-only permissions (`0600`) on Linux and deleted from disk when you remove the clip.
 - **Encrypted backups:** Export and restore your history, images, scratchpads, and rules with a local passphrase. API keys are never included in backups.
-- **Secret redaction:** Rules in [`shared/redaction-rules.json`](./shared/redaction-rules.json) remove API keys, bearer tokens, emails, and private IPs before text leaves Tote over MCP or goes to an AI provider.
+- **Secret redaction:** Rules in [`shared/redaction-rules.json`](./shared/redaction-rules.json) remove API keys, bearer tokens, JWTs, private keys, and URL passwords before text leaves Tote over MCP or goes to an AI provider, while preserving normal emails, git URLs, and IP addresses.
 - **Verified releases:** Releases include `SHA256SUMS.txt` checksums and GitHub build provenance attestations (`gh attestation verify <file> --repo Katsari/tote`) on public releases.
 
 ---

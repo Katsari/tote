@@ -1,7 +1,7 @@
 [
   {
     "category": "PRIVATE_KEY",
-    "pattern": "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
+    "pattern": "-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----",
     "flags": "gs",
     "replacement": "[PRIVATE_KEY redacted]"
   },
@@ -12,6 +12,12 @@
     "replacement": "$1 [BEARER_TOKEN redacted]"
   },
   {
+    "category": "BASIC_AUTH",
+    "pattern": "\\b((?:Proxy-)?Authorization\\s*:\\s*Basic)\\s+[A-Za-z0-9+/=]{12,}",
+    "flags": "gi",
+    "replacement": "$1 [BASIC_AUTH redacted]"
+  },
+  {
     "category": "JWT",
     "pattern": "\\beyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b",
     "flags": "g",
@@ -19,36 +25,28 @@
   },
   {
     "category": "API_KEY",
-    "pattern": "\\b(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-proj-[A-Za-z0-9_-]{16,}|sk-(?:live|test)-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{20,}|pk_(?:live|test)_[A-Za-z0-9]{12,}|rk_(?:live|test)_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|AIza[0-9A-Za-z_-]{35}|AKIA[0-9A-Z]{16}|npm_[A-Za-z0-9]{24,})\\b",
+    "pattern": "\\b(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{16,}|sk-(?:live|test)-[A-Za-z0-9_-]{12,}|sk_(?:live|test)_[A-Za-z0-9]{12,}|sk-[A-Za-z0-9_-]{20,}|rk_(?:live|test)_[A-Za-z0-9]{12,}|whsec_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|gl(?:pat|oas|rt)-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|xapp-\\d-[A-Z0-9]+-\\d+-[A-Za-z0-9]+|AIza[0-9A-Za-z_-]{35}|(?:AKIA|ASIA)[0-9A-Z]{16}|npm_[A-Za-z0-9]{24,}|pypi-AgEI[A-Za-z0-9_-]{20,}|dckr_pat_[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|r8_[A-Za-z0-9]{20,}|pplx-[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|rpa_[A-Za-z0-9]{20,}|sbp_[0-9a-f]{32,}|sb_secret_[A-Za-z0-9_-]{16,}|cf(?:ut|at)_[A-Za-z0-9_-]{20,}|do[por]_v1_[0-9a-f]{32,}|vck_[A-Za-z0-9]{20,}|lin_api_[A-Za-z0-9]{20,}|SG\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}|tskey-(?:auth|api)-[A-Za-z0-9_-]{16,}|\\d{8,10}:AA[A-Za-z0-9_-]{30,36}|hvs\\.[A-Za-z0-9_-]{20,}|ops_eyJ[A-Za-z0-9+/=-]{40,}|dapi[0-9a-f]{32})\\b",
     "flags": "g",
     "replacement": "[API_KEY redacted]"
   },
   {
     "category": "URL_PASSWORD",
-    "pattern": "\\b([a-z][a-z0-9+.-]*://[^:\\s/@]+):([^@\\s]+)@",
+    "pattern": "\\b([a-z][a-z0-9+.-]*://[^:\\s/@]+):([^@/\\s]+)@",
     "flags": "gi",
-    "replacement": "$1:[URL_PASSWORD redacted]@"
-  },
-  {
-    "category": "SECRET",
-    "pattern": "\\b([A-Za-z_][A-Za-z0-9_]*(?:password|passwd|secret|api_key|apikey|access_token|auth_token|private_key)\\s*[:=]\\s*[\"']?)([^\"'\\s,;}\\]]{6,})([\"']?)",
-    "flags": "gi",
-    "replacement": "$1[SECRET redacted]$3",
-    "skipIfGroupStartsWith": {
+    "replacement": "$1:[URL_PASSWORD redacted]@",
+    "skipIfGroup": {
       "group": 2,
-      "prefix": "["
+      "prefixes": ["[", "$", "<"]
     }
   },
   {
-    "category": "EMAIL",
-    "pattern": "\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b",
-    "flags": "g",
-    "replacement": "[EMAIL redacted]"
-  },
-  {
-    "category": "IP",
-    "pattern": "\\b(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(?:\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3}\\b",
-    "flags": "g",
-    "replacement": "[IP redacted]"
+    "category": "SECRET",
+    "pattern": "^((?:export[ \\t]+)?(?:[A-Z][A-Z0-9_]*_)?(?:PASSWORD|PASSWD|PASSPHRASE|SECRET(?:_ACCESS)?_KEY|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|SIGNING_KEY|ENCRYPTION_KEY|MASTER_KEY|TOKEN)[ \\t]*=[ \\t]*[\"']?)([^\"'\\s#]{8,})([\"']?)",
+    "flags": "gm",
+    "replacement": "$1[SECRET redacted]$3",
+    "skipIfGroup": {
+      "group": 2,
+      "prefixes": ["[", "$", "<"]
+    }
   }
 ]

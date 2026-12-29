@@ -712,22 +712,39 @@ impl Db {
     }
 
     pub fn get_latest_clip(&self) -> ToteResult<Option<Clip>> {
+        Ok(self.list_recent_clips(1)?.into_iter().next())
+    }
+
+    pub fn list_recent_clips(&self, limit: i64) -> ToteResult<Vec<Clip>> {
+        self.list_recent_clips_at(limit, now_ms())
+    }
+
+    pub fn list_recent_clips_at(&self, limit: i64, now: i64) -> ToteResult<Vec<Clip>> {
+        let clamped = limit.clamp(1, 100);
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CLIP_COLUMNS_PREFIXED}
+             FROM clips c
+             WHERE (c.expires_at IS NULL OR c.expires_at > ?1 OR c.pinned = 1)
+             ORDER BY c.updated_at DESC, c.rowid DESC
+             LIMIT ?2"
+        ))?;
+        let rows = stmt.query_map(params![now, clamped], row_to_clip)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn list_mcp_allowed_collections(&self) -> ToteResult<Vec<String>> {
         let now = now_ms();
-        let clip = self
-            .conn
-            .query_row(
-                &format!(
-                    "SELECT {CLIP_COLUMNS}
-                     FROM clips
-                     WHERE (expires_at IS NULL OR expires_at > ?1 OR pinned = 1)
-                     ORDER BY updated_at DESC
-                     LIMIT 1"
-                ),
-                params![now],
-                row_to_clip,
-            )
-            .optional()?;
-        Ok(clip)
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT collection
+             FROM clips
+             WHERE (pinned = 1 OR mcp_shared = 1)
+               AND (expires_at IS NULL OR expires_at > ?1 OR pinned = 1)
+               AND collection IS NOT NULL
+               AND TRIM(collection) != ''
+             ORDER BY collection COLLATE NOCASE ASC",
+        )?;
+        let rows = stmt.query_map(params![now], |r| r.get::<_, String>(0))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
     pub fn list_mcp_allowed_clips(&self, limit: i64) -> ToteResult<Vec<Clip>> {

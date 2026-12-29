@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TabsItem } from '@nuxt/ui'
 import type { Clip, McpClient, McpClientPermissions } from '~/types/tote'
 import { resolveImageSrc, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
 import { countBundleItems } from '~/utils/bundle'
@@ -270,8 +271,28 @@ const isMcpFirstRun = computed(() =>
   && store.mcpAuditLog.value.length === 0,
 )
 
+type SetupClientFormat = 'claude' | 'codex' | 'json'
+
+const setupFormat = ref<SetupClientFormat>('claude')
+
+const setupFormatItems: TabsItem[] = [
+  { label: 'Claude Code', value: 'claude' },
+  { label: 'Codex CLI', value: 'codex' },
+  { label: 'JSON', value: 'json' },
+]
+
+function formatShellArg(value: string): string {
+  return /\s/.test(value) ? `"${value}"` : value
+}
+
 const clientConfigSnippet = computed(() => {
   const command = store.mcpSettings.value.binaryPath || 'tote-mcp'
+  if (setupFormat.value === 'claude') {
+    return `claude mcp add tote -- ${formatShellArg(command)}`
+  }
+  if (setupFormat.value === 'codex') {
+    return `codex mcp add tote -- ${formatShellArg(command)}`
+  }
   return JSON.stringify(
     {
       mcpServers: {
@@ -314,7 +335,7 @@ async function copyConfigSnippet() {
         {{ store.health.value?.displayServer === 'browser' ? 'Preview mode' : 'Local MCP (stdio)' }}
       </span>
       <div class="flex items-center gap-3">
-        <UTooltip text="When off, agents can only read pinned, shared, or bundled clips.">
+        <UTooltip text="When on, approved agents can read your latest clips and screenshots (up to 10 recent). When off, only pinned, shared, or bundled clips are visible.">
           <label class="inline-flex cursor-pointer items-center gap-2 text-[var(--tote-text-muted)]">
             <span class="underline decoration-dotted underline-offset-2">Allow latest clip</span>
             <USwitch v-model="allowReadLatest" size="xs" aria-label="Allow agents to read your latest clip" />
@@ -876,24 +897,34 @@ async function copyConfigSnippet() {
       </section>
 
       <section :class="isMcpFirstRun ? 'order-first' : ''">
-        <div class="mb-2 flex items-baseline justify-between gap-2">
+        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 class="text-[13px] font-semibold text-[var(--tote-text)]">
               Setup
             </h2>
             <p class="mt-0.5 text-xs text-[var(--tote-text-muted)]">
-              Add this to any MCP client to connect Tote.
+              Connect Tote to Claude Code, Codex CLI, Cursor, or any MCP client, then approve it above.
             </p>
           </div>
-          <UButton
-            size="xs"
-            :color="isMcpFirstRun || copiedConfig ? 'primary' : 'neutral'"
-            :variant="isMcpFirstRun || copiedConfig ? 'soft' : 'ghost'"
-            :icon="copiedConfig ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
-            @click="void copyConfigSnippet()"
-          >
-            {{ copiedConfig ? 'Copied' : 'Copy config' }}
-          </UButton>
+          <div class="flex items-center gap-2">
+            <UTabs
+              v-model="setupFormat"
+              :items="setupFormatItems"
+              size="xs"
+              variant="pill"
+              color="neutral"
+              :content="false"
+            />
+            <UButton
+              size="xs"
+              :color="isMcpFirstRun || copiedConfig ? 'primary' : 'neutral'"
+              :variant="isMcpFirstRun || copiedConfig ? 'soft' : 'ghost'"
+              :icon="copiedConfig ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
+              @click="void copyConfigSnippet()"
+            >
+              {{ copiedConfig ? 'Copied' : 'Copy' }}
+            </UButton>
+          </div>
         </div>
         <pre class="tote-meta-mono max-w-full overflow-x-auto rounded-md border border-[var(--tote-border)] bg-[var(--tote-surface)] px-3.5 py-3 font-mono text-[11px] leading-relaxed text-[var(--tote-text)]">{{ clientConfigSnippet }}</pre>
       </section>
@@ -939,7 +970,7 @@ async function copyConfigSnippet() {
             <div class="tote-meta-mono flex shrink-0 items-center gap-3 font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
               <span
                 class="w-14 text-right"
-                :class="entry.outcome === 'denied' || entry.outcome === 'error' ? 'text-[var(--tote-accent-text)]' : ''"
+                :class="entry.outcome === 'denied' || entry.outcome === 'failure' || entry.outcome === 'error' ? 'text-[var(--tote-accent-text)]' : ''"
               >
                 {{ entry.outcome }}
               </span>

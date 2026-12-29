@@ -24,27 +24,29 @@ import {
 } from '~/utils/transforms'
 
 describe('redactSecrets', () => {
-  it('masks API keys, bearer tokens, JWTs, private keys, emails, and IPs', () => {
+  it('masks API keys, bearer tokens, JWTs, and Stripe keys while preserving emails and IPs', () => {
     const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.signature_part_1234'
     const sample = [
       'key=sk-proj-abc1234567890abcdef12345',
+      'stripe=sk_live_abc1234567890xyz',
       'Authorization: Bearer super_secret_token_987654',
       `jwt=${jwt}`,
       'contact: alice@example.com',
-      'server: 192.168.1.42',
+      'repo: git@github.com:Katsari/tote.git',
+      'server: 127.0.0.1:5432 192.168.1.42 v19.0.1.0',
     ].join('\n')
 
     const res = redactSecrets(sample)
     expect(res.output).toContain('[API_KEY redacted]')
     expect(res.output).toContain('Bearer [BEARER_TOKEN redacted]')
     expect(res.output).toContain('[JWT redacted]')
-    expect(res.output).toContain('[EMAIL redacted]')
-    expect(res.output).toContain('[IP redacted]')
     expect(res.output).not.toContain('sk-proj-abc')
+    expect(res.output).not.toContain('sk_live_abc')
     expect(res.output).not.toContain('super_secret_token')
-    expect(res.output).not.toContain('alice@example.com')
-    expect(res.output).not.toContain('192.168.1.42')
-    expect(res.count).toBeGreaterThanOrEqual(5)
+    expect(res.output).toContain('alice@example.com')
+    expect(res.output).toContain('git@github.com:Katsari/tote.git')
+    expect(res.output).toContain('127.0.0.1:5432 192.168.1.42 v19.0.1.0')
+    expect(res.count).toBe(4)
   })
 
   it('masks URL passwords and PEM private keys', () => {
@@ -60,42 +62,101 @@ describe('redactSecrets', () => {
     expect(res.count).toBe(0)
   })
 
-  it('matches Rust shared redaction-rules.json fixture across all 8 categories', () => {
+  it('matches Rust shared redaction-rules.json fixture across all 7 credential categories', () => {
     const input = [
       '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAK\n-----END RSA PRIVATE KEY-----',
       'Authorization: Bearer abcdef1234567890xyz',
+      'Authorization: Basic dXNlcjpzdXBlcnNlY3JldA==',
       'jwt=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature12345',
       'openai_key=sk-proj-demo1234567890abcdef123456',
       'db=postgres://admin:supersecret99@10.0.4.18:5432/tote',
-      'app_password="hunter222"',
+      'APP_PASSWORD="hunter222"',
       'contact=ops@example.com',
-      'existing api_key=[API_KEY redacted]',
+      'repo=git@github.com:Katsari/tote.git',
+      'local=http://127.0.0.1:5432 v19.0.1.0',
+      'API_KEY=[API_KEY redacted]',
     ].join('\n')
 
     const expected = [
       '[PRIVATE_KEY redacted]',
       'Authorization: Bearer [BEARER_TOKEN redacted]',
+      'Authorization: Basic [BASIC_AUTH redacted]',
       'jwt=[JWT redacted]',
       'openai_key=[API_KEY redacted]',
-      'db=postgres://admin:[URL_PASSWORD redacted]@[IP redacted]:5432/tote',
-      'app_password="[SECRET redacted]"',
-      'contact=[EMAIL redacted]',
-      'existing api_key=[API_KEY redacted]',
+      'db=postgres://admin:[URL_PASSWORD redacted]@10.0.4.18:5432/tote',
+      'APP_PASSWORD="[SECRET redacted]"',
+      'contact=ops@example.com',
+      'repo=git@github.com:Katsari/tote.git',
+      'local=http://127.0.0.1:5432 v19.0.1.0',
+      'API_KEY=[API_KEY redacted]',
     ].join('\n')
 
     const res = redactSecrets(input)
     expect(res.output).toBe(expected)
-    expect(res.count).toBe(8)
+    expect(res.count).toBe(7)
     expect(res.categories).toEqual([
       'PRIVATE_KEY',
       'BEARER_TOKEN',
+      'BASIC_AUTH',
       'JWT',
       'API_KEY',
       'URL_PASSWORD',
       'SECRET',
-      'EMAIL',
-      'IP',
     ])
+  })
+
+  it('catches modern cloud/AI keys and .env/connection-string secrets without false positives on code or URLs', () => {
+    const secrets = [
+      'hf_AbCdEfGhIjKlMnOpQrStUvWxYz',
+      'gsk_AbCdEfGhIjKlMnOpQrStUvWxYz',
+      'r8_AbCdEfGhIjKlMnOpQrStUvWxYz',
+      'rpa_AbCdEfGhIjKlMnOpQrStUvWxYz',
+      'pplx-AbCdEfGhIjKlMnOpQrStUvWxYz',
+      'xai-AbCdEfGhIjKlMnOpQrStUvWxYz',
+      'ASIA1234567890ABCDEF',
+      'whsec_1234567890abcdef123456',
+      'tskey-auth-k1234567890abcdef1234',
+      'pypi-AgEI1234567890abcdefghijklm',
+      'dckr_pat_1234567890abcdefghijklm',
+      'cfut_1234567890abcdefghijklm',
+      'sbp_0123456789abcdef0123456789abcdef',
+      'SG.abcdefghijklmnop.qrstuvwxyz123456',
+      '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw',
+      'AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+      'export CLOUDFLARE_API_TOKEN="cf-real-token-value-99"',
+      'DB_PASSWORD=supersecret99',
+    ]
+    for (const s of secrets) {
+      const res = redactSecrets(s)
+      expect(res.count, `should redact ${s}`).toBeGreaterThanOrEqual(1)
+      expect(redactSecrets(res.output)).toMatchObject({ output: res.output, count: 0 })
+    }
+
+    const safe = [
+      'password: string',
+      'const password = req.body.password',
+      'api_key = get_api_key()',
+      'secret: z.string()',
+      'api_key: Option<String>',
+      '{"password": "string", "api_key": "placeholder"}',
+      'api_key = os.getenv("OPENAI_API_KEY")',
+      'jwt_secret = process.env.JWT_SECRET',
+      'GITHUB_TOKEN=$GITHUB_TOKEN',
+      'OPENAI_API_KEY=<your-key-here>',
+      'TOKEN_URL=https://oauth2.googleapis.com/token',
+      'pwd=C:\\Users\\dany\\tote',
+      'private_key = ~/.ssh/id_ed25519',
+      'http://localhost:3000/users/alice@example.com',
+      'https://registry.npmjs.org:443/@nuxt/ui',
+      'Basic authentication configuration for 127.0.0.1:5432',
+      'const token = "hello_world"',
+      'pk_live_51PublicFrontendStripeKey123456',
+    ]
+    for (const text of safe) {
+      const res = redactSecrets(text)
+      expect(res.output, `should not redact ${text}`).toBe(text)
+      expect(res.count).toBe(0)
+    }
   })
 })
 
@@ -209,7 +270,7 @@ describe('deterministic developer transforms', () => {
 
   it('dispatches via runTransform', async () => {
     expect(await runTransform('case-kebab', 'helloWorld')).toBe('hello-world')
-    expect(await runTransform('redact-secrets', 'mail: a@b.co')).toBe('mail: [EMAIL redacted]')
+    expect(await runTransform('redact-secrets', 'token: ghp_1234567890abcdefghij12345')).toBe('token: [API_KEY redacted]')
     expect(await runTransform('fix-wrapped-lines', 'foo/\n    bar')).toBe('foo/bar')
   })
 })
@@ -331,9 +392,9 @@ describe('extreme-input edge cases', () => {
       expect(toPlainText(`**${sample}**`)).toBe(sample)
     }
 
-    const rtlWithSecret = 'مرحبا ops@example.com 🚀'
+    const rtlWithSecret = 'مرحبا sk-proj-demo1234567890abcdef123456 🚀'
     const redacted = redactSecrets(rtlWithSecret)
-    expect(redacted.output).toBe('مرحبا [EMAIL redacted] 🚀')
+    expect(redacted.output).toBe('مرحبا [API_KEY redacted] 🚀')
     expect(redacted.count).toBe(1)
   })
 })

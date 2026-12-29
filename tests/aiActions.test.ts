@@ -153,7 +153,7 @@ describe('runAiAction', () => {
     const result = await runAiAction(
       'cleanup-text',
       {
-        text: 'token sk-proj-supersecret1234567890abcdef1234 and email ops@example.com',
+        text: 'token sk-proj-supersecret1234567890abcdef1234\nDB_PASSWORD=hunter222\nemail ops@example.com',
       },
       enabledSettings,
       { model: mock, requestLogger: logger },
@@ -165,7 +165,8 @@ describe('runAiAction', () => {
 
     const sentPrompt = JSON.stringify(mock.doGenerateCalls[0]?.prompt)
     expect(sentPrompt).not.toContain('sk-proj-supersecret1234567890abcdef1234')
-    expect(sentPrompt).not.toContain('ops@example.com')
+    expect(sentPrompt).not.toContain('hunter222')
+    expect(sentPrompt).toContain('ops@example.com')
 
     // Token usage metadata is captured; raw prompt/output are omitted.
     const serializedLog = JSON.stringify({ fields, metadata: result.metadata })
@@ -181,7 +182,7 @@ describe('runAiAction', () => {
     const screenshotRes = await runAiAction(
       'screenshot-to-context',
       {
-        ocrText: 'ERROR: duplicate key for ops@example.com',
+        ocrText: 'ERROR: duplicate key\nAPI_KEY=supersecret99',
         imagePath: '/tmp/shot.png',
         note: 'From psql',
       },
@@ -190,7 +191,8 @@ describe('runAiAction', () => {
     )
     expect(screenshotRes.output).toContain('## Summary')
     const screenshotPrompt = JSON.stringify(screenshotMock.doGenerateCalls[0]?.prompt)
-    expect(screenshotPrompt).not.toContain('ops@example.com')
+    expect(screenshotPrompt).not.toContain('supersecret99')
+    expect(screenshotPrompt).toContain('[SECRET redacted]')
     expect(screenshotPrompt).toContain('no image attached')
 
     const ocrOnlyMock = makeMockModel('Organized notes.')
@@ -226,7 +228,7 @@ describe('runAiAction', () => {
     const result = await runAiAction(
       actionId,
       {
-        text: 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U failed for ops@example.com',
+        text: 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U\nDB_PASSWORD=hunter222',
       },
       enabledSettings,
       { model: mock },
@@ -238,7 +240,7 @@ describe('runAiAction', () => {
     const sentPrompt = JSON.stringify(mock.doGenerateCalls[0]?.prompt)
     expect(sentPrompt).toContain(expectedHint)
     expect(sentPrompt).not.toContain('dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U')
-    expect(sentPrompt).not.toContain('ops@example.com')
+    expect(sentPrompt).not.toContain('hunter222')
   })
 
   it('uses low reasoning effort for quick actions, medium for complex actions, and honors user overrides', () => {
@@ -426,7 +428,7 @@ describe('runAiAction', () => {
     const snapshots: string[] = []
     const res = await runAiAction(
       'cleanup-text',
-      { text: 'email ops@example.com' },
+      { text: 'token sk-proj-demo1234567890abcdef123456' },
       enabledSettings,
       {
         model: streamMock,
@@ -437,7 +439,7 @@ describe('runAiAction', () => {
     expect(snapshots).toEqual(['Clean ', 'Clean streamed output'])
     expect(res.output).toBe('Clean streamed output')
     expect(res.redactedCount).toBe(1)
-    expect(JSON.stringify(streamMock.doStreamCalls[0]?.prompt)).not.toContain('ops@example.com')
+    expect(JSON.stringify(streamMock.doStreamCalls[0]?.prompt)).not.toContain('sk-proj-demo1234567890abcdef123456')
   })
 
   it('surfaces provider error details on non-OK responses', async () => {
@@ -479,7 +481,7 @@ describe('runAiAction', () => {
     const customRes = await runAiAction(
       'custom-prompt',
       {
-        text: '{"email":"ops@example.com"}',
+        text: '{"token":"ghp_1234567890abcdefghij12345"}',
         customPrompt: 'Convert to a Zod schema',
       },
       enabledSettings,
@@ -489,7 +491,7 @@ describe('runAiAction', () => {
     expect(customRes.redactedCount).toBeGreaterThanOrEqual(1)
     const sentCustom = JSON.stringify(customMock.doGenerateCalls[0]?.prompt)
     expect(sentCustom).toContain('Convert to a Zod schema')
-    expect(sentCustom).not.toContain('ops@example.com')
+    expect(sentCustom).not.toContain('ghp_1234567890abcdefghij12345')
 
     const translateMock = makeMockModel('Bonjour le monde')
     await runAiAction(

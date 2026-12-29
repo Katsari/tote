@@ -34,6 +34,7 @@ pub struct McpServer {
     db: Db,
     images_dir: Option<PathBuf>,
     client_name: String,
+    ipc_enabled: bool,
 }
 
 impl McpServer {
@@ -42,6 +43,7 @@ impl McpServer {
             db,
             images_dir: None,
             client_name: "unknown".to_string(),
+            ipc_enabled: false,
         }
     }
 
@@ -50,7 +52,13 @@ impl McpServer {
             db,
             images_dir: Some(images_dir),
             client_name: "unknown".to_string(),
+            ipc_enabled: false,
         }
+    }
+
+    pub fn with_ipc_enabled(mut self, enabled: bool) -> Self {
+        self.ipc_enabled = enabled;
+        self
     }
 
     pub fn db(&self) -> &Db {
@@ -59,6 +67,10 @@ impl McpServer {
 
     pub fn images_dir(&self) -> Option<&std::path::Path> {
         self.images_dir.as_deref()
+    }
+
+    pub(super) fn ipc_enabled(&self) -> bool {
+        self.ipc_enabled
     }
 
     pub fn handle_line(&mut self, line: &str) -> Option<String> {
@@ -90,7 +102,12 @@ impl McpServer {
                     .filter(|s| !s.is_empty())
                     .unwrap_or("unknown");
                 self.client_name = name.to_string();
-                let _ = self.db.upsert_mcp_client(&self.client_name);
+                if let Ok(client) = self.db.upsert_mcp_client(&self.client_name)
+                    && !client.approved
+                    && self.ipc_enabled
+                {
+                    paths::notify_desktop_mcp_updated();
+                }
 
                 let protocol = req
                     .params
@@ -119,7 +136,7 @@ impl McpServer {
                                 "name": "tote-mcp",
                                 "version": env!("CARGO_PKG_VERSION")
                             },
-                            "instructions": "Tote local clipboard shelf MCP server. Only explicitly shared or pinned clips are exposed. All returned text is deterministically redacted."
+                            "instructions": "Tote local clipboard shelf and scratchpad MCP server. Use tote_read_latest to inspect the user's latest copied text, error, or screenshot (when enabled); tote_get_pinned, tote_search, tote_get_image, and tote_bundle to read approved clips and Context Bundles; and tote_push to copy clean commands, SQL, code, or text straight to the user's system clipboard and Tote shelf. Credentials and API keys are automatically redacted."
                         }),
                     )
                 })
@@ -318,7 +335,8 @@ pub fn run_stdio_from_args() -> ToteResult<()> {
     let server = match path.parent() {
         Some(parent) => McpServer::with_images_dir(db, parent.join(crate::config::IMAGES_DIRNAME)),
         None => McpServer::new(db),
-    };
+    }
+    .with_ipc_enabled(true);
     run_stdio_with_server(server)?;
     Ok(())
 }
@@ -449,7 +467,7 @@ mod tests {
         );
         let text = filtered["result"]["content"][0]["text"].as_str().unwrap();
         assert!(text.contains("[API_KEY redacted]"));
-        assert!(text.contains("[EMAIL redacted]"));
+        assert!(text.contains("ops@example.com"));
         assert!(!text.contains("sk-proj-demo1234567890abcdef123456"));
         assert!(!text.contains("other pinned clip"));
         assert!(!text.contains("private needle"));
@@ -807,6 +825,166 @@ mod tests {
             }),
         );
         assert_eq!(denied_scope["result"]["isError"], true);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn read_latest_supports_native_images_multi_limit_and_collection_scopes() {
+        let base =
+            std::env::temp_dir().join(format!("tote-mcp-latest-img-{}", uuid::Uuid::new_v4()));
+        let images_dir = base.join("images");
+        std::fs::create_dir_all(&images_dir).unwrap();
+
+        let png_bytes = vec![
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+        let shot_path = images_dir.join("latest-shot.png");
+        std::fs::write(&shot_path, &png_bytes).unwrap();
+
+        let db = Db::open_in_memory().unwrap();
+        let mut server = McpServer::with_images_dir(db, images_dir);
+        call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "clientInfo": { "name": "Latest Client" } }
+            }),
+        );
+        let client = server
+            .db()
+            .get_mcp_client_by_name("Latest Client")
+            .unwrap()
+            .unwrap();
+        server
+            .db()
+            .set_mcp_client_approved(&client.id, true)
+            .unwrap();
+
+        let t = now_ms();
+        let mut older_text = NewClip::from_text(
+            "ECONNREFUSED 127.0.0.1:5432 token=sk-proj-secret1234567890abcdef".into(),
+            Some("Ghostty".into()),
+            t,
+        );
+        older_text.collection = Some("Work".into());
+        server.db().upsert_clip_at(older_text, t).unwrap();
+
+        let shot_clip = server
+            .db()
+            .upsert_clip_at(
+                NewClip {
+                    id: None,
+                    kind: crate::classifier::ClipKind::Image,
+                    content: "Image 4×2".into(),
+                    preview: "Image 4×2".into(),
+                    language: Some("IMG".into()),
+                    image_path: Some(shot_path.to_string_lossy().into_owned()),
+                    width: Some(4),
+                    height: Some(2),
+                    byte_size: png_bytes.len() as i64,
+                    ocr_text: Some("Login failed for ops@example.com".into()),
+                    source_app: Some("Vivaldi".into()),
+                    content_hash: "hash-latest-shot".into(),
+                    pinned: false,
+                    collection: Some("Work".into()),
+                    mcp_shared: false,
+                    expires_at: None,
+                },
+                t + 10,
+            )
+            .unwrap();
+
+        // Disabled by default.
+        let denied = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": { "name": "tote_read_latest", "arguments": {} }
+            }),
+        );
+        assert_eq!(denied["result"]["isError"], true);
+
+        // Enable Allow latest clip.
+        server
+            .db()
+            .set_setting(MCP_ALLOW_READ_LATEST_KEY, "true")
+            .unwrap();
+
+        // Default limit=1 returns native MCP image block directly for screenshots.
+        let latest_img = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": { "name": "tote_read_latest", "arguments": {} }
+            }),
+        );
+        assert_eq!(latest_img["result"]["isError"], false);
+        assert_eq!(latest_img["result"]["content"][0]["type"], "image");
+        assert_eq!(latest_img["result"]["content"][0]["mimeType"], "image/png");
+        let meta_text = latest_img["result"]["content"][1]["text"].as_str().unwrap();
+        assert!(meta_text.contains("ops@example.com"));
+
+        // limit > 1 returns recent clips list, and tote_get_image allows reading unpinned recent images.
+        let recent_list = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": { "name": "tote_read_latest", "arguments": { "limit": 5 } }
+            }),
+        );
+        assert_eq!(recent_list["result"]["isError"], false);
+        let list_text = recent_list["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(list_text.contains("127.0.0.1:5432"));
+        assert!(list_text.contains("[API_KEY redacted]"));
+        assert!(list_text.contains(&shot_clip.id));
+
+        let fetched_img = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": { "name": "tote_get_image", "arguments": { "id": shot_clip.id } }
+            }),
+        );
+        assert_eq!(fetched_img["result"]["isError"], false);
+        assert_eq!(fetched_img["result"]["content"][0]["type"], "image");
+
+        // Enforce allowed_collections on tote_read_latest too.
+        server
+            .db()
+            .set_mcp_client_permissions(
+                &client.id,
+                &McpClientPermissions {
+                    can_read: true,
+                    can_push: true,
+                    can_write_scratchpad: true,
+                    allowed_collections: Some(vec!["Personal".into()]),
+                },
+            )
+            .unwrap();
+        let scoped_latest = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": { "name": "tote_read_latest", "arguments": {} }
+            }),
+        );
+        assert_eq!(scoped_latest["result"]["isError"], false);
+        assert_eq!(scoped_latest["result"]["content"][0]["text"], "null");
 
         let _ = std::fs::remove_dir_all(&base);
     }

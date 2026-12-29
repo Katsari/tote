@@ -68,6 +68,12 @@ windows-sys = { version = "0.59", features = [
 ] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 opt-level = "s"

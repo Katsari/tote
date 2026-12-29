@@ -1,9 +1,9 @@
 #[cfg(unix)]
 use crate::window::{WindowState, hide_main_window, show_main_window, toggle_main_window};
-#[cfg(unix)]
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 pub const HIDDEN_LAUNCH_FLAG: &str = "--hidden";
+pub const MCP_UPDATED_EVENT: &str = "tote://mcp-updated";
 
 pub fn is_hidden_launch_from_args<I, S>(args: I) -> bool
 where
@@ -18,27 +18,37 @@ pub fn is_hidden_launch() -> bool {
     is_hidden_launch_from_args(std::env::args().skip(1))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IpcCommand {
     Toggle,
     Show,
     Hide,
+    CopyClip(String),
+    NotifyMcp,
 }
 
 impl IpcCommand {
-    pub fn as_str(self) -> &'static str {
+    pub fn wire_line(&self) -> String {
         match self {
-            Self::Toggle => "toggle",
-            Self::Show => "show",
-            Self::Hide => "hide",
+            Self::Toggle => "toggle".to_string(),
+            Self::Show => "show".to_string(),
+            Self::Hide => "hide".to_string(),
+            Self::CopyClip(id) => format!("copy-clip {id}"),
+            Self::NotifyMcp => "notify-mcp".to_string(),
         }
     }
 
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim() {
+        let trimmed = raw.trim();
+        if let Some(id) = trimmed.strip_prefix("copy-clip ") {
+            let clean = id.trim();
+            return (!clean.is_empty()).then(|| Self::CopyClip(clean.to_string()));
+        }
+        match trimmed {
             "toggle" => Some(Self::Toggle),
             "show" => Some(Self::Show),
             "hide" => Some(Self::Hide),
+            "notify-mcp" => Some(Self::NotifyMcp),
             _ => None,
         }
     }
@@ -70,7 +80,7 @@ mod unix {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use tauri::AppHandle;
+    use tauri::{AppHandle, Emitter};
     use tracing::{info, warn};
 
     use super::{IpcCommand, dispatch_window_command};
@@ -102,12 +112,12 @@ mod unix {
         PathBuf::from(format!("/tmp/tote-{}.sock", current_uid()))
     }
 
-    pub fn send_command_to(path: &Path, cmd: IpcCommand) -> io::Result<()> {
+    pub fn send_command_to(path: &Path, cmd: &IpcCommand) -> io::Result<()> {
         let mut stream = UnixStream::connect(path)?;
         let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
         let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
 
-        stream.write_all(format!("{}\n", cmd.as_str()).as_bytes())?;
+        stream.write_all(format!("{}\n", cmd.wire_line()).as_bytes())?;
         stream.flush()?;
 
         let mut reader = BufReader::new(stream);
@@ -123,7 +133,7 @@ mod unix {
         }
     }
 
-    pub fn send_command(cmd: IpcCommand) -> io::Result<()> {
+    pub fn send_command(cmd: &IpcCommand) -> io::Result<()> {
         send_command_to(&socket_path(), cmd)
     }
 
@@ -134,7 +144,7 @@ mod unix {
         let explicit = IpcCommand::from_cli_args(&args);
         match explicit {
             Some(cmd) => {
-                if send_command(cmd).is_ok() {
+                if send_command(&cmd).is_ok() {
                     return true;
                 }
                 // Nothing is running to hide, so exit cleanly instead of launching.
@@ -144,7 +154,7 @@ mod unix {
                 // Already running: stay quiet in the tray instead of popping open.
                 UnixStream::connect(socket_path()).is_ok()
             }
-            None => send_command(IpcCommand::Show).is_ok(),
+            None => send_command(&IpcCommand::Show).is_ok(),
         }
     }
 
@@ -222,12 +232,21 @@ mod unix {
 
     pub fn spawn_ipc_listener(app: AppHandle, window_state: Arc<WindowState>) {
         let path = socket_path();
-        let result = start_listener_at(&path, move |cmd| {
-            let app_handle = app.clone();
-            let state = Arc::clone(&window_state);
-            let _ = app.run_on_main_thread(move || {
-                dispatch_window_command(&app_handle, &state, cmd);
-            });
+        let result = start_listener_at(&path, move |cmd| match cmd {
+            IpcCommand::CopyClip(clip_id) => {
+                super::copy_clip_to_clipboard(&app, &clip_id);
+                let _ = app.emit(super::MCP_UPDATED_EVENT, ());
+            }
+            IpcCommand::NotifyMcp => {
+                let _ = app.emit(super::MCP_UPDATED_EVENT, ());
+            }
+            window_cmd => {
+                let app_handle = app.clone();
+                let state = Arc::clone(&window_state);
+                let _ = app.run_on_main_thread(move || {
+                    dispatch_window_command(&app_handle, &state, window_cmd);
+                });
+            }
         });
 
         match result {
@@ -237,17 +256,83 @@ mod unix {
     }
 }
 
+fn copy_clip_to_clipboard(app: &AppHandle, clip_id: &str) {
+    let Some(state) = app.try_state::<crate::commands::AppState>() else {
+        return;
+    };
+    let clip = state
+        .db
+        .lock()
+        .ok()
+        .and_then(|db| db.get_clip(clip_id).ok().flatten());
+    let Some(clip) = clip else {
+        return;
+    };
+    let res = match clip.kind {
+        crate::classifier::ClipKind::Image => clip
+            .image_path
+            .as_deref()
+            .map(std::path::Path::new)
+            .map(|p| state.paste_backend.copy_image(p)),
+        crate::classifier::ClipKind::File => {
+            let paths: Vec<String> = clip
+                .content
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(ToString::to_string)
+                .collect();
+            Some(state.paste_backend.copy_files(&paths))
+        }
+        _ => Some(state.paste_backend.copy_text(&clip.content)),
+    };
+    if let Some(Err(err)) = res {
+        tracing::warn!(%err, clip_id, "failed to copy MCP-pushed clip to clipboard");
+    }
+}
+
 #[cfg(not(unix))]
 mod fallback {
-    use crate::window::WindowState;
     use std::sync::Arc;
-    use tauri::AppHandle;
+    use std::time::Duration;
+
+    use tauri::{AppHandle, Emitter, Manager};
+
+    use crate::config::setting_keys;
+    use crate::window::WindowState;
 
     pub fn handle_cli_ipc() -> bool {
         false
     }
 
-    pub fn spawn_ipc_listener(_app: AppHandle, _window_state: Arc<WindowState>) {}
+    /// Polls SQLite for MCP-pushed clipboard copy requests on platforms without
+    /// a Unix IPC socket (Windows).
+    pub fn spawn_ipc_listener(app: AppHandle, _window_state: Arc<WindowState>) {
+        let _ = std::thread::Builder::new()
+            .name("tote-mcp-copy-poller".to_string())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_millis(350));
+                    let Some(state) = app.try_state::<crate::commands::AppState>() else {
+                        continue;
+                    };
+                    let pending_id = state.db.lock().ok().and_then(|db| {
+                        let id = db
+                            .get_setting(setting_keys::MCP_PENDING_COPY)
+                            .ok()
+                            .flatten()
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())?;
+                        let _ = db.set_setting(setting_keys::MCP_PENDING_COPY, "");
+                        Some(id)
+                    });
+                    if let Some(clip_id) = pending_id {
+                        super::copy_clip_to_clipboard(&app, &clip_id);
+                        let _ = app.emit(super::MCP_UPDATED_EVENT, ());
+                    }
+                }
+            });
+    }
 }
 
 #[cfg(unix)]
@@ -256,6 +341,7 @@ fn dispatch_window_command(app: &AppHandle, state: &WindowState, cmd: IpcCommand
         IpcCommand::Toggle => toggle_main_window(app, state),
         IpcCommand::Show => show_main_window(app, state),
         IpcCommand::Hide => hide_main_window(app),
+        IpcCommand::CopyClip(_) | IpcCommand::NotifyMcp => Ok(()),
     };
 }
 
@@ -288,6 +374,12 @@ mod tests {
         assert_eq!(IpcCommand::parse("toggle\n"), Some(IpcCommand::Toggle));
         assert_eq!(IpcCommand::parse("show"), Some(IpcCommand::Show));
         assert_eq!(IpcCommand::parse(" hide \r\n"), Some(IpcCommand::Hide));
+        assert_eq!(IpcCommand::parse("notify-mcp\n"), Some(IpcCommand::NotifyMcp));
+        assert_eq!(
+            IpcCommand::parse("copy-clip clip-123\n"),
+            Some(IpcCommand::CopyClip("clip-123".to_string()))
+        );
+        assert_eq!(IpcCommand::parse("copy-clip   "), None);
         assert_eq!(IpcCommand::parse("unknown"), None);
         assert_eq!(IpcCommand::parse(""), None);
 
@@ -323,8 +415,14 @@ mod tests {
         })
         .expect("listener should start");
 
-        for cmd in [IpcCommand::Toggle, IpcCommand::Show, IpcCommand::Hide] {
-            send_command_to(&path, cmd).expect("command should succeed");
+        for cmd in [
+            IpcCommand::Toggle,
+            IpcCommand::Show,
+            IpcCommand::Hide,
+            IpcCommand::NotifyMcp,
+            IpcCommand::CopyClip("abc-1".to_string()),
+        ] {
+            send_command_to(&path, &cmd).expect("command should succeed");
             let received = rx
                 .recv_timeout(Duration::from_secs(1))
                 .expect("handler should receive command");
@@ -350,7 +448,7 @@ mod tests {
         assert!(path.exists());
 
         start_listener_at(&path, |_| {}).expect("listener should replace stale socket");
-        send_command_to(&path, IpcCommand::Toggle).expect("toggle should succeed");
+        send_command_to(&path, &IpcCommand::Toggle).expect("toggle should succeed");
 
         let _ = std::fs::remove_file(&path);
     }

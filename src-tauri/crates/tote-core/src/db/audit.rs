@@ -210,58 +210,74 @@ impl Db {
         clip_count: i64,
         reason: Option<&str>,
     ) -> ToteResult<McpAuditEntry> {
-        let prev_hash: String = self
-            .conn
-            .query_row(
-                "SELECT entry_hash FROM mcp_audit_log ORDER BY rowid DESC LIMIT 1",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?
-            .unwrap_or_else(|| AUDIT_GENESIS_HASH.to_string());
+        // Acquire a SQLite write lock before reading prev_hash so concurrent MCP
+        // clients and the desktop app cannot fork the SHA-256 audit chain.
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let res = (|| -> ToteResult<McpAuditEntry> {
+            let prev_hash: String = self
+                .conn
+                .query_row(
+                    "SELECT entry_hash FROM mcp_audit_log ORDER BY rowid DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .unwrap_or_else(|| AUDIT_GENESIS_HASH.to_string());
 
-        let id = Uuid::new_v4().to_string();
-        let timestamp = now_ms();
-        let reason_owned = reason.map(ToString::to_string);
-        let entry_hash = compute_audit_hash(
-            &id,
-            timestamp,
-            client_name,
-            tool_name,
-            outcome,
-            clip_count,
-            reason,
-            &prev_hash,
-        );
-
-        self.conn.execute(
-            "INSERT INTO mcp_audit_log (
-                id, timestamp, client_name, tool_name, outcome, clip_count, reason, prev_hash, entry_hash
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                id,
+            let id = Uuid::new_v4().to_string();
+            let timestamp = now_ms();
+            let reason_owned = reason.map(ToString::to_string);
+            let entry_hash = compute_audit_hash(
+                &id,
                 timestamp,
                 client_name,
                 tool_name,
                 outcome,
                 clip_count,
-                reason_owned,
+                reason,
+                &prev_hash,
+            );
+
+            self.conn.execute(
+                "INSERT INTO mcp_audit_log (
+                    id, timestamp, client_name, tool_name, outcome, clip_count, reason, prev_hash, entry_hash
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    id,
+                    timestamp,
+                    client_name,
+                    tool_name,
+                    outcome,
+                    clip_count,
+                    reason_owned,
+                    prev_hash,
+                    entry_hash,
+                ],
+            )?;
+
+            Ok(McpAuditEntry {
+                id,
+                timestamp,
+                client_name: client_name.to_string(),
+                tool_name: tool_name.to_string(),
+                outcome: outcome.to_string(),
+                clip_count,
+                reason: reason_owned,
                 prev_hash,
                 entry_hash,
-            ],
-        )?;
+            })
+        })();
 
-        Ok(McpAuditEntry {
-            id,
-            timestamp,
-            client_name: client_name.to_string(),
-            tool_name: tool_name.to_string(),
-            outcome: outcome.to_string(),
-            clip_count,
-            reason: reason_owned,
-            prev_hash,
-            entry_hash,
-        })
+        match res {
+            Ok(entry) => {
+                self.conn.execute_batch("COMMIT")?;
+                Ok(entry)
+            }
+            Err(err) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(err)
+            }
+        }
     }
 
     pub fn list_mcp_audit_log(&self, limit: i64) -> ToteResult<Vec<McpAuditEntry>> {

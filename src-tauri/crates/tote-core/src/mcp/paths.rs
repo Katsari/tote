@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::{BUNDLE_ID, DB_FILENAME};
+#[cfg(not(unix))]
+use crate::config::setting_keys;
+use crate::db::Db;
 
 fn resolve_db_in_base(base: &Path) -> PathBuf {
     base.join(BUNDLE_ID).join(DB_FILENAME)
@@ -49,6 +52,75 @@ pub fn default_db_path() -> PathBuf {
     }
 
     PathBuf::from(DB_FILENAME)
+}
+
+#[cfg(unix)]
+fn current_uid() -> u32 {
+    use std::os::unix::fs::MetadataExt;
+    if let Ok(meta) = std::fs::metadata("/proc/self") {
+        return meta.uid();
+    }
+    if let Ok(output) = std::process::Command::new("id").arg("-u").output()
+        && output.status.success()
+        && let Ok(uid) = String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse::<u32>()
+    {
+        return uid;
+    }
+    0
+}
+
+#[cfg(unix)]
+pub fn ipc_socket_path() -> PathBuf {
+    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR")
+        && !runtime_dir.is_empty()
+    {
+        return PathBuf::from(runtime_dir).join("tote.sock");
+    }
+    PathBuf::from(format!("/tmp/tote-{}.sock", current_uid()))
+}
+
+#[cfg(unix)]
+fn send_ipc_line(line: &str) -> bool {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    let timeout = Duration::from_millis(250);
+    let Ok(mut stream) = UnixStream::connect(ipc_socket_path()) else {
+        return false;
+    };
+    let _ = stream.set_write_timeout(Some(timeout));
+    let _ = stream.set_read_timeout(Some(timeout));
+    if stream.write_all(format!("{line}\n").as_bytes()).is_err() || stream.flush().is_err() {
+        return false;
+    }
+    let mut reader = BufReader::new(stream);
+    let mut reply = String::new();
+    reader.read_line(&mut reply).is_ok() && reply.trim() == "ok"
+}
+
+/// Asks the running Tote desktop instance to copy `clip_id` to the OS clipboard
+/// (with watcher suppression) and refresh the UI. Returns `true` if handed off.
+pub(super) fn notify_desktop_copy_clip(db: &Db, clip_id: &str) -> bool {
+    #[cfg(unix)]
+    {
+        let _ = db;
+        send_ipc_line(&format!("copy-clip {clip_id}"))
+    }
+    #[cfg(not(unix))]
+    {
+        db.set_setting(setting_keys::MCP_PENDING_COPY, clip_id).is_ok()
+    }
+}
+
+/// Best-effort signal to refresh a running Tote desktop instance after MCP activity.
+pub(super) fn notify_desktop_mcp_updated() {
+    #[cfg(unix)]
+    {
+        let _ = send_ipc_line("notify-mcp");
+    }
 }
 
 #[cfg(test)]

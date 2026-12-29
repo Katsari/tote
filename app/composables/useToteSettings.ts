@@ -79,6 +79,16 @@ export function useToteSettings({
   const historyLimit = computed(() => appSettings.value.historyLimit)
   const clipSortOrder = computed<ClipSortOrder>(() => appSettings.value.clipSortOrder)
   const showShortcutBar = computed(() => appSettings.value.showShortcutBar)
+  const pendingMcpClientsCount = computed(() => mcpClients.value.filter(c => !c.approved).length)
+
+  async function refreshMcpClients() {
+    try {
+      mcpClients.value = await bridge.listMcpClients()
+    }
+    catch {
+      // Non-fatal metadata fetch.
+    }
+  }
 
   async function refreshMcpData(options: {
     notifyNewAgentClips?: boolean
@@ -372,6 +382,7 @@ export function useToteSettings({
     allMcpSharedClips,
     allAgentClips,
     mcpClients,
+    pendingMcpClientsCount,
     mcpAuditLog,
     mcpAuditLimit,
     mcpAuditChainValid,
@@ -388,6 +399,7 @@ export function useToteSettings({
     settingsError,
     aiConfigured,
     aiRunning,
+    refreshMcpClients,
     refreshMcpData,
     loadOlderMcpAuditLog,
     refreshCollectionRules,
