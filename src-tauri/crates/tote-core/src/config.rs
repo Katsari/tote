@@ -11,6 +11,7 @@ pub const DEFAULT_AI_EFFORT_QUICK: &str = "low";
 pub const DEFAULT_AI_EFFORT_COMPLEX: &str = "medium";
 pub const DEFAULT_AI_TRANSLATE_TARGET: &str = "Spanish";
 pub const MCP_AGENT_SOURCE_APP: &str = "MCP Agent";
+pub const CONTEXT_BUNDLE_SOURCE_APP: &str = "Context Bundle";
 pub const DEFAULT_COLLECTIONS: &[&str] = &["Work", "Notes", "Commands", "Prompts", "Read later"];
 
 pub const DEFAULT_IGNORED_APPS: &[&str] = &[

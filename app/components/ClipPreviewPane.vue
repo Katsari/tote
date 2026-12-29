@@ -34,14 +34,6 @@ function handleAnnotatedSaved(updated: import('~/types/tote').Clip) {
   store.replaceClip(updated)
 }
 
-function openAnnotateForCurrentImage() {
-  if (clip.value?.kind === 'image') {
-    annotateOpen.value = true
-  }
-}
-
-defineExpose({ openAnnotateForCurrentImage })
-
 onBeforeUnmount(() => {
   if (copiedFieldTimer) {
     clearTimeout(copiedFieldTimer)

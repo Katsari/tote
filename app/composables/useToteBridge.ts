@@ -642,7 +642,6 @@ export function useToteBridge() {
   async function createBundleClip(markdown: string): Promise<Clip> {
     if (isTauri()) return tauriInvoke<Clip>('create_bundle_clip', { markdown })
     const content = `${markdown.trim()}\n`
-    mockActiveBundle = content
     const now = Date.now()
     const created: Clip = {
       id: `bundle-${now}`,

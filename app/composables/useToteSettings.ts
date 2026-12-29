@@ -38,16 +38,6 @@ export interface UseToteSettingsDeps {
   health: Ref<HealthStatus | null>
   onHistoryLimitChanged?: () => void
   onClipSortOrderChanged?: () => void
-  onRefreshActiveBundle?: () => Promise<void>
-}
-
-export function mergeMcpReadableClips(shared: Clip[], pinned: Clip[]): Clip[] {
-  const byId = new Map<string, Clip>()
-  for (const clip of shared) byId.set(clip.id, clip)
-  for (const clip of pinned) {
-    if (!byId.has(clip.id)) byId.set(clip.id, clip)
-  }
-  return Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 export function useToteSettings({
@@ -57,7 +47,6 @@ export function useToteSettings({
   health,
   onHistoryLimitChanged,
   onClipSortOrderChanged,
-  onRefreshActiveBundle,
 }: UseToteSettingsDeps) {
   const allMcpSharedClips = shallowRef<Clip[]>([])
   const allAgentClips = shallowRef<Clip[]>([])
@@ -72,11 +61,40 @@ export function useToteSettings({
   })
   const collectionRules = ref<CollectionRule[]>([])
   const appSettings = ref<AppSettings>({ ...DEFAULT_APP_SETTINGS })
+  const settingsLoaded = ref(false)
   const settingsOpen = ref(false)
   const settingsSection = ref<SettingsSection>('general')
   const helpOpen = ref(false)
   const latestUpdate = ref<UpdateCheckResult | null>(null)
   const autoUpdateCheck = ref<boolean>(getAutoUpdateCheckEnabled())
+  let loadSettingsPromise: Promise<AppSettings | null> | null = null
+
+  function applyLoadedAppSettings(loaded: AppSettings) {
+    appSettings.value = loaded
+    mcpSettings.value = {
+      ...mcpSettings.value,
+      allowReadLatest: loaded.mcpAllowReadLatest,
+    }
+    settingsLoaded.value = true
+  }
+
+  async function refreshAppSettings(): Promise<AppSettings | null> {
+    if (loadSettingsPromise) return loadSettingsPromise
+    loadSettingsPromise = (async () => {
+      try {
+        const loaded = await bridge.getAppSettings()
+        applyLoadedAppSettings(loaded)
+        return loaded
+      }
+      catch {
+        return null
+      }
+      finally {
+        loadSettingsPromise = null
+      }
+    })()
+    return loadSettingsPromise
+  }
 
   function openSettings(section: SettingsSection = 'general') {
     settingsSection.value = section
@@ -190,14 +208,12 @@ export function useToteSettings({
   } = {}) {
     try {
       const targetAuditLimit = options.auditLimit ?? mcpAuditLimit.value
-      const [shared, pinned, agent, clients, auditLog, settings] = await Promise.all([
+      const [shared, agent, clients, auditLog, settings] = await Promise.all([
         bridge.listClipSummaries({ mcpShared: true, limit: 100 }),
-        bridge.listClipSummaries({ pinned: true, limit: 100 }),
         bridge.listClipSummaries({ sourceApp: 'MCP Agent', limit: 50 }),
         bridge.listMcpClients(),
         bridge.listMcpAuditLog(targetAuditLimit),
         bridge.getMcpSettings(),
-        onRefreshActiveBundle?.(),
       ])
       if (options.notifyNewAgentClips && seenAgentClipIds) {
         const newest = agent.find(clip => !seenAgentClipIds!.has(clip.id))
@@ -209,7 +225,7 @@ export function useToteSettings({
         }
       }
       seenAgentClipIds = new Set(agent.map(c => c.id))
-      allMcpSharedClips.value = mergeMcpReadableClips(shared, pinned)
+      allMcpSharedClips.value = shared
       allAgentClips.value = agent
       mcpClients.value = clients
       mcpAuditLog.value = auditLog
@@ -291,35 +307,24 @@ export function useToteSettings({
     }
   }
 
-  async function setMcpAllowReadLatest(allow: boolean) {
-    try {
-      const next = await bridge.setMcpSettings(allow)
-      mcpSettings.value = next
-      appSettings.value.mcpAllowReadLatest = next.allowReadLatest
-      toast.add({
-        title: allow ? 'Agents can now read your latest clips' : 'Agents can no longer read your latest clips',
-      })
-    }
-    catch (err) {
-      toast.add({
-        title: 'Could not update MCP setting',
-        description: formatUserError(err, 'Try again in a moment.'),
-        color: 'error',
-      })
-    }
-  }
-
   async function saveAppSettings(next: AppSettings, opts?: { silent?: boolean }): Promise<boolean> {
+    if (!settingsLoaded.value) {
+      const loaded = await refreshAppSettings()
+      if (!loaded) {
+        const msg = 'Settings have not finished loading yet. Try again in a moment.'
+        settingsError.value = msg
+        if (!opts?.silent) {
+          toast.add({ title: 'Could not save settings', description: msg, color: 'error' })
+        }
+        return false
+      }
+    }
     settingsError.value = null
     const prevHistoryLimit = appSettings.value.historyLimit
     const prevSortOrder = appSettings.value.clipSortOrder
     try {
       const saved = await bridge.setAppSettings(next)
-      appSettings.value = saved
-      mcpSettings.value = {
-        ...mcpSettings.value,
-        allowReadLatest: saved.mcpAllowReadLatest,
-      }
+      applyLoadedAppSettings(saved)
       if (saved.historyLimit > 0 && (prevHistoryLimit === 0 || saved.historyLimit < prevHistoryLimit)) {
         onHistoryLimitChanged?.()
       }
@@ -344,6 +349,10 @@ export function useToteSettings({
   }
 
   async function setClipSortOrder(order: ClipSortOrder): Promise<void> {
+    if (!settingsLoaded.value) {
+      const loaded = await refreshAppSettings()
+      if (!loaded) return
+    }
     if (appSettings.value.clipSortOrder === order) return
     const prev = appSettings.value
     const next: AppSettings = { ...prev, clipSortOrder: order }
@@ -351,7 +360,7 @@ export function useToteSettings({
     onClipSortOrderChanged?.()
     try {
       const saved = await bridge.setAppSettings(next)
-      appSettings.value = saved
+      applyLoadedAppSettings(saved)
     }
     catch (err) {
       appSettings.value = prev
@@ -365,13 +374,17 @@ export function useToteSettings({
   }
 
   async function setShowShortcutBar(visible: boolean): Promise<void> {
+    if (!settingsLoaded.value) {
+      const loaded = await refreshAppSettings()
+      if (!loaded) return
+    }
     if (appSettings.value.showShortcutBar === visible) return
     const prev = appSettings.value
     const next: AppSettings = { ...prev, showShortcutBar: visible }
     appSettings.value = next
     try {
       const saved = await bridge.setAppSettings(next)
-      appSettings.value = saved
+      applyLoadedAppSettings(saved)
       if (!visible) {
         toast.add({
           title: 'Shortcut bar hidden',
@@ -485,6 +498,9 @@ export function useToteSettings({
     mcpSettings,
     collectionRules,
     appSettings,
+    settingsLoaded,
+    applyLoadedAppSettings,
+    refreshAppSettings,
     historyLimit,
     clipSortOrder,
     showShortcutBar,
@@ -505,7 +521,6 @@ export function useToteSettings({
     refreshCollectionRules,
     setMcpClientApproved,
     setMcpClientPermissions,
-    setMcpAllowReadLatest,
     saveCollectionRule,
     deleteCollectionRule,
     saveAppSettings,

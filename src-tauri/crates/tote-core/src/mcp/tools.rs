@@ -88,7 +88,7 @@ fn collection_kind_props() -> Value {
 const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "tote_get_pinned",
-        description: "Return pinned or MCP-shared clips from Tote. Supports optional collection and kind filters. All text is deterministically redacted.",
+        description: "Return clips marked Share with agents in Tote. Supports optional collection and kind filters. All text is deterministically redacted.",
         scope: ToolScope::Read,
         annotations: READ_ONLY,
         input_schema: || {
@@ -125,7 +125,7 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "tote_search",
-        description: "Full-text search (FTS5) over pinned or MCP-shared clips only. Runs strict AND first and falls back to BM25-ranked OR on multi-word queries with zero exact matches. Long clip bodies are truncated to max_chars (call tote_get_clip for full text).",
+        description: "Full-text search (FTS5) over clips marked Share with agents only. Runs strict AND first and falls back to BM25-ranked OR on multi-word queries with zero exact matches. Long clip bodies are truncated to max_chars (call tote_get_clip for full text).",
         scope: ToolScope::Read,
         annotations: READ_ONLY,
         input_schema: || {
@@ -153,7 +153,7 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "tote_get_clip",
-        description: "Return the full redacted content of a single allowed clip by ID (pinned, MCP-shared, or recent when 'Allow latest clips' is enabled). Useful after a truncated tote_search result.",
+        description: "Return the full redacted content of a single allowed clip by ID (marked Share with agents, or recent when 'Allow latest clips' is enabled). Useful after a truncated tote_search result.",
         scope: ToolScope::Read,
         annotations: READ_ONLY,
         input_schema: || {
@@ -170,13 +170,13 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "tote_get_image",
-        description: "Return a pinned, MCP-shared, active Context Bundle, or recent (when 'Allow latest clips' is enabled) image clip as a native MCP image content block plus redacted OCR metadata.",
+        description: "Return an image clip marked Share with agents, referenced in a shared Context Bundle, or recent (when 'Allow latest clips' is enabled) as a native MCP image content block plus redacted OCR metadata.",
         scope: ToolScope::Read,
         annotations: READ_ONLY,
         input_schema: || {
             json!({
                 "type": "object",
-                "properties": { "id": { "type": "string", "description": "Clip ID (or image filename stem from an active Context Bundle) of an allowed image." } },
+                "properties": { "id": { "type": "string", "description": "Clip ID (or image filename stem from a shared Context Bundle) of an allowed image." } },
                 "required": ["id"],
                 "additionalProperties": false
             })
@@ -284,7 +284,7 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "tote_bundle",
-        description: "Return the active redacted multi-item Context Bundle compiled in Tote.",
+        description: "Return the latest redacted Context Bundle marked Share with agents in Tote.",
         scope: ToolScope::Read,
         annotations: READ_ONLY,
         input_schema: empty_schema,
@@ -512,7 +512,7 @@ fn tool_read_latest(server: &McpServer, client: &McpClient, args: &Value) -> Val
             "tote_read_latest",
             "denied",
             "read_latest disabled",
-            "tote_read_latest is disabled by default. Enable 'Allow latest clips' in Tote -> MCP or Settings.",
+            "tote_read_latest is disabled by default. Enable 'Allow latest clips' in Tote -> Settings -> Clipboard.",
         );
     }
 
@@ -802,6 +802,14 @@ fn parse_bundle_image_refs(bundle: &str) -> (BTreeSet<String>, Vec<String>) {
             in_screenshot_section = h.starts_with("Screenshot") || h.starts_with("Clip ");
             continue;
         }
+        if trimmed == "**Screenshot**" {
+            in_screenshot_section = true;
+            continue;
+        }
+        if trimmed == "---" {
+            in_screenshot_section = false;
+            continue;
+        }
         if !in_screenshot_section {
             continue;
         }
@@ -965,11 +973,7 @@ fn resolve_mcp_allowed_image_clip(
         }
     }
 
-    let Some(bundle) = server
-        .db()
-        .get_setting(setting_keys::ACTIVE_BUNDLE)?
-        .filter(|raw| !raw.trim().is_empty())
-    else {
+    let Some(bundle) = server.db().get_shared_bundle()? else {
         return Ok(None);
     };
 
@@ -1566,18 +1570,18 @@ fn tool_bundle(server: &McpServer, client: &McpClient, _args: &Value) -> Value {
             "tote_bundle",
             "denied",
             "collection restricted",
-            "Active Context Bundles cannot be read by collection-restricted clients.",
+            "Shared Context Bundles cannot be read by collection-restricted clients.",
         );
     }
-    match server.db().get_setting(setting_keys::ACTIVE_BUNDLE) {
-        Ok(Some(raw)) if !raw.trim().is_empty() => {
+    match server.db().get_shared_bundle() {
+        Ok(Some(raw)) => {
             server.audit("tote_bundle", "success", 1, None);
             tool_text(&redact_text(&raw))
         }
-        Ok(_) => {
+        Ok(None) => {
             server.audit("tote_bundle", "success", 0, None);
             tool_text(
-                "No active Context Bundle. Select 2 or more clips in Tote and press Ctrl+B to compile one.",
+                "No shared Context Bundle. Create a bundle in Tote (Ctrl+B) and mark it Share with agents.",
             )
         }
         Err(err) => {

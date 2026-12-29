@@ -298,7 +298,7 @@ onBeforeUnmount(() => {
               :disabled="!canApply"
               @click="emit('replace')"
             >
-              {{ replaceLabel || 'Replace & copy' }}
+              {{ replaceLabel || 'Replace and copy' }}
               <template #trailing>
                 <span class="inline-flex items-center gap-0.5">
                   <UKbd value="Ctrl" size="sm" />

@@ -561,7 +561,7 @@ function handleKeydown(event: KeyboardEvent) {
 
   // Ctrl+E edits text clips inline or opens the image annotator.
   if ((event.ctrlKey || event.metaKey) && !event.altKey && key.toLowerCase() === 'e') {
-    if (store.selectedClip.value) {
+    if (store.selectedClip.value && store.selectedClip.value.kind !== 'file') {
       event.preventDefault()
       if (store.selectedClip.value.kind === 'image') {
         annotateClip.value = store.selectedClip.value
@@ -626,7 +626,7 @@ function handleKeydown(event: KeyboardEvent) {
     return
   }
   if (!inInput && key.toLowerCase() === 'e' && !event.metaKey && !event.ctrlKey && !event.altKey) {
-    if (store.selectedClip.value) {
+    if (store.selectedClip.value && store.selectedClip.value.kind !== 'file') {
       event.preventDefault()
       if (store.selectedClip.value.kind === 'image') {
         annotateClip.value = store.selectedClip.value
@@ -1163,7 +1163,6 @@ function handleListContextMenuCapture(event: MouseEvent) {
           :bundle-active="store.bundleClipIds.value.length > 0"
           :bundle-position="bundlePosition"
           :scroll-element="listContainerRef"
-          :now-ms="nowMs"
           @select="handleRowSelect"
           @open-preview="c => { store.selectedClipId.value = c.id; store.previewOpen.value = true }"
           @toggle-bundle="c => store.toggleBundleClip(c)"
@@ -1302,7 +1301,10 @@ function handleListContextMenuCapture(event: MouseEvent) {
           <span class="hidden items-center gap-1 whitespace-nowrap sm:inline-flex">
             <UKbd value="Ctrl" size="sm" /><UKbd value="B" size="sm" /> Bundle
           </span>
-          <span class="hidden items-center gap-1 whitespace-nowrap sm:inline-flex">
+          <span
+            v-if="store.selectedClip.value?.kind !== 'file'"
+            class="hidden items-center gap-1 whitespace-nowrap sm:inline-flex"
+          >
             <UKbd value="Ctrl" size="sm" /><UKbd value="E" size="sm" /> {{ store.selectedClip.value?.kind === 'image' ? 'Annotate' : 'Edit' }}
           </span>
         </div>

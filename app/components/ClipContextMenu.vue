@@ -35,7 +35,7 @@ const items = computed<ContextMenuItem[][]>(() => {
       onSelect: () => emit('paste', clip),
     },
     {
-      label: clip.kind === 'image' ? 'Paste file path' : 'Paste as plain text',
+      label: clip.kind === 'image' || clip.kind === 'file' ? 'Paste file path' : 'Paste as plain text',
       icon: 'i-coolicons-eraser-round',
       kbds: ['shift', 'enter'],
       onSelect: () => emit('pastePlain', clip),
@@ -43,6 +43,7 @@ const items = computed<ContextMenuItem[][]>(() => {
     {
       label: 'Copy only',
       icon: 'i-coolicons-copy-round',
+      kbds: ['ctrl', 'enter'],
       onSelect: () => emit('copyOnly', clip),
     },
   ]

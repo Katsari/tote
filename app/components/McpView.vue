@@ -2,7 +2,6 @@
 import type { TabsItem } from '@nuxt/ui'
 import type { Clip, McpClient, McpClientPermissions } from '~/types/tote'
 import { resolveImageSrc, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
-import { countBundleItems } from '~/utils/bundle'
 import { formatCollectionBreadcrumb } from '~/utils/collections'
 import { clipTypeIcon, clipTypeLabel, formatBytes, formatRelativeAge, formatUserError, lineCount } from '~/utils/format'
 
@@ -14,7 +13,6 @@ const bridge = useToteBridge()
 const toast = useToast()
 
 const copiedConfig = ref(false)
-const copiedBundle = ref(false)
 const expandedId = ref<string | null>(null)
 const hydratedClips = ref<Record<string, Clip>>({})
 const hydratingClipId = ref<string | null>(null)
@@ -27,7 +25,6 @@ const showAllAudit = ref(false)
 const loadingOlderAudit = ref(false)
 
 let copiedConfigTimer: ReturnType<typeof setTimeout> | null = null
-let copiedBundleTimer: ReturnType<typeof setTimeout> | null = null
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 function hydratedClipFor(clip: Clip): Clip {
@@ -82,21 +79,6 @@ function markImageBroken(clipId: string) {
   brokenImageIds.value = { ...brokenImageIds.value, [clipId]: true }
 }
 
-const activeBundleText = computed(() => store.activeBundle.value?.trim() || null)
-
-const activeBundleMeta = computed(() => {
-  const text = activeBundleText.value
-  if (!text) return ''
-  const itemCount = countBundleItems(text)
-  const bytes = new TextEncoder().encode(text).length
-  const parts: string[] = []
-  if (itemCount > 0) {
-    parts.push(itemCount === 1 ? '1 item' : `${itemCount} items`)
-  }
-  parts.push(formatBytes(bytes))
-  return parts.join('  ')
-})
-
 const visibleAgentClips = computed(() =>
   showAllAgent.value
     ? store.allAgentClips.value
@@ -113,10 +95,6 @@ const visibleAuditEntries = computed(() =>
   showAllAudit.value
     ? store.mcpAuditLog.value
     : store.mcpAuditLog.value.slice(0, INITIAL_SECTION_LIMIT),
-)
-
-const sharedTotalCount = computed(() =>
-  store.allMcpSharedClips.value.length + (activeBundleText.value ? 1 : 0),
 )
 
 const canLoadOlderAudit = computed(() =>
@@ -136,35 +114,6 @@ async function loadOlderAudit() {
   }
 }
 
-async function copyActiveBundle() {
-  const text = activeBundleText.value
-  if (!text) return
-  try {
-    await writeSystemClipboard(text)
-    copiedBundle.value = true
-    store.announce('Copied')
-    if (copiedBundleTimer) clearTimeout(copiedBundleTimer)
-    copiedBundleTimer = setTimeout(() => {
-      copiedBundle.value = false
-      copiedBundleTimer = null
-    }, 1200)
-  }
-  catch (err) {
-    toast.add({
-      title: 'Copy failed',
-      description: formatUserError(err, 'Try copying it again.'),
-      color: 'error',
-    })
-  }
-}
-
-async function clearActiveBundle() {
-  if (expandedId.value === 'active-bundle') {
-    expandedId.value = null
-  }
-  await store.clearActiveBundle()
-}
-
 function clientPermissionsOf(client: McpClient): McpClientPermissions {
   return {
     canRead: client.canRead,
@@ -174,11 +123,11 @@ function clientPermissionsOf(client: McpClient): McpClientPermissions {
   }
 }
 
-function updateClientScope(
+async function updateClientScope(
   client: McpClient,
   patch: Partial<McpClientPermissions>,
 ) {
-  void store.setMcpClientPermissions(client.id, {
+  await store.setMcpClientPermissions(client.id, {
     ...clientPermissionsOf(client),
     ...patch,
   })
@@ -191,7 +140,7 @@ function collectionInputValue(client: McpClient): string {
   return (client.allowedCollections ?? []).join(', ')
 }
 
-function commitAllowedCollections(client: McpClient) {
+async function commitAllowedCollections(client: McpClient) {
   const raw = collectionInputValue(client)
   const parsed = raw
     .split(',')
@@ -200,10 +149,11 @@ function commitAllowedCollections(client: McpClient) {
   const nextList = parsed.length > 0 ? parsed : null
   const prevJoined = (client.allowedCollections ?? []).join(', ')
   const nextJoined = (nextList ?? []).join(', ')
-  collectionDrafts.value[client.id] = nextJoined
   if (prevJoined !== nextJoined) {
-    updateClientScope(client, { allowedCollections: nextList })
+    collectionDrafts.value[client.id] = nextJoined
+    await updateClientScope(client, { allowedCollections: nextList })
   }
+  delete collectionDrafts.value[client.id]
 }
 
 function clipSummaryMeta(clip: Clip): string {
@@ -220,7 +170,7 @@ function clipSummaryMeta(clip: Clip): string {
     parts.push(lines === 1 ? '1 line' : `${lines} lines`)
   }
   parts.push(formatBytes(target.byteSize))
-  return parts.join('  ')
+  return parts.join(' · ')
 }
 
 function handleVisibilityChange() {
@@ -233,10 +183,6 @@ onBeforeUnmount(() => {
   if (copiedConfigTimer) {
     clearTimeout(copiedConfigTimer)
     copiedConfigTimer = null
-  }
-  if (copiedBundleTimer) {
-    clearTimeout(copiedBundleTimer)
-    copiedBundleTimer = null
   }
   if (pollTimer) {
     clearInterval(pollTimer)
@@ -256,13 +202,6 @@ onMounted(() => {
     if (typeof document !== 'undefined' && document.hidden) return
     void store.refreshMcpData({ notifyNewAgentClips: true })
   }, 3000)
-})
-
-const allowReadLatest = computed<boolean>({
-  get: () => store.mcpSettings.value.allowReadLatest,
-  set: (val) => {
-    void store.setMcpAllowReadLatest(val)
-  },
 })
 
 const isMcpFirstRun = computed(() =>
@@ -340,29 +279,6 @@ async function copyConfigSnippet() {
 
 <template>
   <section class="tote-contain flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--tote-bg)] [scrollbar-gutter:stable]">
-    <div class="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 bg-[var(--tote-bg)] px-5 py-2 text-xs">
-      <span class="font-semibold text-[var(--tote-text)]">
-        {{ store.health.value?.displayServer === 'browser' ? 'Preview mode' : 'Local MCP (stdio)' }}
-      </span>
-      <div class="flex items-center gap-3">
-        <UTooltip text="Includes up to 10 recent clips and screenshots when Allow latest clips is on. When off, only pinned, shared, or bundled clips are visible.">
-          <label class="inline-flex cursor-pointer items-center gap-2 text-[var(--tote-text-muted)]">
-            <span class="underline decoration-dotted underline-offset-2">Allow latest clips</span>
-            <USwitch v-model="allowReadLatest" size="xs" aria-label="Allow agents to read your latest clips" />
-          </label>
-        </UTooltip>
-        <UButton
-          size="xs"
-          color="neutral"
-          variant="ghost"
-          icon="i-coolicons-reload-round"
-          @click="void store.refreshMcpData({ verifyChain: true })"
-        >
-          Refresh
-        </UButton>
-      </div>
-    </div>
-
     <div class="flex flex-col gap-7 px-5 py-5">
       <section>
         <div class="mb-2.5 flex items-baseline justify-between gap-2">
@@ -553,88 +469,22 @@ async function copyConfigSnippet() {
               Shared with agents
             </h2>
             <p class="mt-0.5 text-xs text-[var(--tote-text-muted)]">
-              Clips marked Share with agents, pinned clips, and your active Context Bundle (Ctrl+B).
+              Clips and Context Bundles marked Share with agents.
             </p>
           </div>
           <span class="tote-meta-mono shrink-0 font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
-            {{ sharedTotalCount }}
+            {{ store.allMcpSharedClips.value.length }}
           </span>
         </div>
 
-        <div
-          v-if="activeBundleText"
-          class="-mx-2 mb-1.5 rounded-md bg-[var(--tote-surface)]"
-        >
-          <div
-            role="button"
-            tabindex="0"
-            :aria-expanded="isExpanded('active-bundle')"
-            class="flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-2 text-[13px] transition-colors duration-150 hover:bg-[var(--tote-surface-hover)]"
-            @click="toggleExpanded('active-bundle')"
-            @keydown.enter.prevent="toggleExpanded('active-bundle')"
-            @keydown.space.prevent="toggleExpanded('active-bundle')"
-          >
-            <div class="flex min-w-0 flex-1 items-center gap-2">
-              <UIcon
-                name="i-coolicons-chevron-right-round"
-                class="size-3.5 shrink-0 text-[var(--tote-text-muted)] transition-transform duration-150"
-                :class="isExpanded('active-bundle') ? 'rotate-90 text-[var(--tote-text)]' : ''"
-              />
-              <span class="flex size-[24px] shrink-0 items-center justify-center text-[var(--tote-accent-text)]">
-                <UIcon name="i-coolicons-layers-round" class="size-[18px]" />
-              </span>
-              <span class="shrink-0 font-medium text-[var(--tote-text)]">
-                Active Context Bundle
-              </span>
-              <span class="tote-meta-mono min-w-0 truncate font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
-                {{ activeBundleMeta }}
-              </span>
-            </div>
-            <div class="flex shrink-0 items-center gap-1" @click.stop>
-              <UTooltip :text="copiedBundle ? 'Copied' : 'Copy active bundle'">
-                <UButton
-                  size="xs"
-                  :color="copiedBundle ? 'primary' : 'neutral'"
-                  :variant="copiedBundle ? 'soft' : 'ghost'"
-                  :icon="copiedBundle ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
-                  aria-label="Copy active bundle"
-                  @click="void copyActiveBundle()"
-                />
-              </UTooltip>
-              <UTooltip text="Stop sharing active bundle with agents">
-                <UButton
-                  size="xs"
-                  color="neutral"
-                  variant="soft"
-                  @click="void clearActiveBundle()"
-                >
-                  Clear
-                </UButton>
-              </UTooltip>
-            </div>
-          </div>
-
-          <Transition name="tote-expand">
-            <div
-              v-if="isExpanded('active-bundle')"
-              class="border-t border-[var(--tote-border)] p-3"
-            >
-              <pre
-                dir="auto"
-                class="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-[var(--tote-bg)] p-2.5 font-mono text-xs leading-relaxed text-[var(--tote-text)] [overflow-wrap:anywhere]"
-              >{{ activeBundleText }}</pre>
-            </div>
-          </Transition>
-        </div>
-
         <p
-          v-if="store.allMcpSharedClips.value.length === 0 && !activeBundleText"
+          v-if="store.allMcpSharedClips.value.length === 0"
           class="py-1 text-xs text-[var(--tote-text-muted)]"
         >
-          Nothing shared yet. Pin a clip, mark it Share with agents, or create a Context Bundle with Ctrl+B.
+          Nothing shared yet. Right-click a clip or Context Bundle and choose Share with agents.
         </p>
 
-        <div v-else-if="store.allMcpSharedClips.value.length > 0" class="flex flex-col gap-0.5">
+        <div v-else class="flex flex-col gap-0.5">
           <div
             v-for="clip in visibleSharedClips"
             :key="clip.id"
@@ -704,14 +554,6 @@ async function copyConfigSnippet() {
                 <span class="tote-meta-mono font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
                   {{ formatRelativeAge(clip.updatedAt) }}
                 </span>
-                <UTooltip
-                  v-if="clip.pinned"
-                  text="Pinned clips are readable by approved agents"
-                >
-                  <span class="inline-flex size-5 items-center justify-center text-[var(--tote-accent)]">
-                    <UIcon name="i-coolicons-pin-duotone-round" class="size-3.5" />
-                  </span>
-                </UTooltip>
                 <UTooltip text="Open in Clips preview">
                   <UButton
                     size="xs"
@@ -732,10 +574,7 @@ async function copyConfigSnippet() {
                     @click="void store.pasteClip(clip, { copyOnly: true })"
                   />
                 </UTooltip>
-                <UTooltip
-                  v-if="clip.mcpShared"
-                  :text="clip.pinned ? 'Remove share mark (stays shared while pinned)' : 'Stop sharing with agents'"
-                >
+                <UTooltip text="Stop sharing with agents">
                   <UButton
                     size="xs"
                     color="neutral"
@@ -743,19 +582,6 @@ async function copyConfigSnippet() {
                     icon="i-coolicons-close-round"
                     aria-label="Stop sharing clip"
                     @click="void store.toggleMcpShared(clip)"
-                  />
-                </UTooltip>
-                <UTooltip
-                  v-else-if="clip.pinned"
-                  text="Unpin to stop sharing with agents"
-                >
-                  <UButton
-                    size="xs"
-                    color="neutral"
-                    variant="ghost"
-                    icon="i-coolicons-close-round"
-                    aria-label="Unpin clip"
-                    @click="void store.togglePin(clip)"
                   />
                 </UTooltip>
               </div>
@@ -897,8 +723,8 @@ async function copyConfigSnippet() {
                   autocomplete="off"
                   class="w-full font-mono"
                   @update:model-value="(val) => { collectionDrafts[client.id] = String(val) }"
-                  @blur="commitAllowedCollections(client)"
-                  @keydown.enter.prevent="commitAllowedCollections(client)"
+                  @blur="void commitAllowedCollections(client)"
+                  @keydown.enter.prevent="void commitAllowedCollections(client)"
                 />
               </label>
             </div>
@@ -951,7 +777,7 @@ async function copyConfigSnippet() {
         <Transition name="tote-expand">
           <div v-if="setupExpanded" class="space-y-2">
             <p class="text-xs text-[var(--tote-text-muted)]">
-              Connect Tote to Claude Code, Codex CLI, Cursor, or any MCP client, then approve it under Clients.
+              Connect Tote to Claude Code, Codex CLI, or any MCP client, then approve it under Clients.
             </p>
             <pre class="tote-meta-mono max-w-full overflow-x-auto rounded-md border border-[var(--tote-border)] bg-[var(--tote-surface)] px-3.5 py-3 font-mono text-[11px] leading-relaxed text-[var(--tote-text)]">{{ clientConfigSnippet }}</pre>
           </div>
@@ -963,18 +789,15 @@ async function copyConfigSnippet() {
           <h2 class="text-[13px] font-semibold text-[var(--tote-text)]">
             Audit log
           </h2>
-          <div class="flex flex-wrap items-center justify-end gap-2">
-            <span
-              v-if="!store.mcpAuditChainValid.value"
-              class="text-xs text-[var(--tote-text-muted)]"
-            >
+          <div
+            v-if="!store.mcpAuditChainValid.value"
+            class="flex flex-wrap items-center justify-end gap-2"
+          >
+            <span class="text-xs text-[var(--tote-text-muted)]">
               An entry was changed or removed outside Tote.
             </span>
-            <span
-              class="tote-meta-mono font-mono text-[11px]"
-              :class="store.mcpAuditChainValid.value ? 'text-[var(--tote-text-muted)]' : 'text-[var(--tote-accent-text)]'"
-            >
-              {{ store.mcpAuditChainValid.value ? 'Log verified' : 'Log mismatch' }}
+            <span class="tote-meta-mono font-mono text-[11px] text-[var(--tote-accent-text)]">
+              Log mismatch
             </span>
           </div>
         </div>

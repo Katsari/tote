@@ -539,6 +539,27 @@ pub fn delete_collection_rule(state: State<'_, AppState>, id: String) -> ToteRes
     state.lock_db()?.delete_collection_rule(&id)
 }
 
+fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+fn expand_home_path(raw: &str) -> PathBuf {
+    if raw == "~"
+        && let Some(home) = user_home_dir()
+    {
+        return home;
+    }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\"))
+        && let Some(home) = user_home_dir()
+    {
+        return home.join(rest);
+    }
+    PathBuf::from(raw)
+}
+
 #[tauri::command]
 pub fn export_encrypted_backup(
     state: State<'_, AppState>,
@@ -546,12 +567,9 @@ pub fn export_encrypted_backup(
     passphrase: String,
 ) -> ToteResult<BackupSummary> {
     let dest = match path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(custom) => PathBuf::from(custom),
+        Some(custom) => expand_home_path(custom),
         None => {
-            let base_dir = std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(PathBuf::from)
-                .unwrap_or_else(std::env::temp_dir);
+            let base_dir = user_home_dir().unwrap_or_else(std::env::temp_dir);
             let stamp = chrono::Utc::now().format("%Y-%m-%d");
             base_dir.join(format!("tote-backup-{stamp}.tote-backup"))
         }
@@ -572,8 +590,9 @@ pub fn import_encrypted_backup(
             "Enter the path to a .tote-backup file.".to_string(),
         ));
     }
+    let resolved = expand_home_path(trimmed);
     let db = state.lock_db()?;
-    run_import_backup(&db, &state.images_dir, Path::new(trimmed), &passphrase)
+    run_import_backup(&db, &state.images_dir, &resolved, &passphrase)
 }
 
 #[tauri::command]
@@ -903,8 +922,7 @@ pub fn create_bundle_clip(state: State<'_, AppState>, markdown: String) -> ToteR
     }
     let content = format!("{trimmed}\n");
     let db = state.lock_db()?;
-    db.set_setting(setting_keys::ACTIVE_BUNDLE, &content)?;
-    insert_markdown_clip(&db, content, "Context Bundle")
+    insert_markdown_clip(&db, content, crate::config::CONTEXT_BUNDLE_SOURCE_APP)
 }
 
 #[tauri::command]
@@ -954,10 +972,7 @@ fn insert_markdown_clip(db: &crate::db::Db, content: String, source_app: &str) -
 
 #[tauri::command]
 pub fn get_active_bundle(state: State<'_, AppState>) -> ToteResult<Option<String>> {
-    let db = state.lock_db()?;
-    Ok(db
-        .get_setting(setting_keys::ACTIVE_BUNDLE)?
-        .filter(|v| !v.trim().is_empty()))
+    state.lock_db()?.get_shared_bundle()
 }
 
 #[tauri::command]
@@ -1208,6 +1223,25 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn expand_home_path_resolves_tilde_prefix_and_keeps_regular_paths() {
+        if let Some(home) = user_home_dir() {
+            assert_eq!(expand_home_path("~"), home);
+            assert_eq!(
+                expand_home_path("~/tote-backup.tote-backup"),
+                home.join("tote-backup.tote-backup")
+            );
+            assert_eq!(
+                expand_home_path(r"~\tote-backup.tote-backup"),
+                home.join("tote-backup.tote-backup")
+            );
+        }
+        assert_eq!(
+            expand_home_path("/tmp/tote-backup.tote-backup"),
+            PathBuf::from("/tmp/tote-backup.tote-backup")
+        );
     }
 }
 

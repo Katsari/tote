@@ -806,7 +806,7 @@ impl Db {
         let mut stmt = self.conn.prepare(
             "SELECT DISTINCT collection
              FROM clips
-             WHERE (pinned = 1 OR mcp_shared = 1)
+             WHERE mcp_shared = 1
                AND (expires_at IS NULL OR expires_at > ?1 OR pinned = 1)
                AND collection IS NOT NULL
                AND TRIM(collection) != ''
@@ -843,7 +843,7 @@ impl Db {
         let mut sql = format!(
             "SELECT {CLIP_MCP_COLUMNS_PREFIXED}
              FROM clips c
-             WHERE (c.pinned = 1 OR c.mcp_shared = 1)
+             WHERE c.mcp_shared = 1
                AND (c.expires_at IS NULL OR c.expires_at > ?1 OR c.pinned = 1)"
         );
         let mut values: Vec<Value> = vec![Value::Integer(now)];
@@ -906,7 +906,7 @@ impl Db {
              FROM clips_fts f
              JOIN clips c ON c.rowid = f.rowid
              WHERE clips_fts MATCH ?1
-               AND (c.pinned = 1 OR c.mcp_shared = 1)
+               AND c.mcp_shared = 1
                AND (c.expires_at IS NULL OR c.expires_at > ?2 OR c.pinned = 1)"
         );
         let mut values: Vec<Value> = vec![Value::Text(fts_query), Value::Integer(now)];
@@ -931,7 +931,7 @@ impl Db {
                     "SELECT {CLIP_MCP_COLUMNS_PREFIXED}
                      FROM clips c
                      WHERE c.id = ?1
-                       AND (c.pinned = 1 OR c.mcp_shared = 1)
+                       AND c.mcp_shared = 1
                        AND (c.expires_at IS NULL OR c.expires_at > ?2 OR c.pinned = 1)"
                 ),
                 params![id, now],
@@ -939,6 +939,25 @@ impl Db {
             )
             .optional()?;
         Ok(clip)
+    }
+
+    pub fn get_shared_bundle(&self) -> ToteResult<Option<String>> {
+        let now = now_ms();
+        let content = self
+            .conn
+            .query_row(
+                "SELECT content
+                 FROM clips
+                 WHERE mcp_shared = 1
+                   AND source_app = ?1
+                   AND (expires_at IS NULL OR expires_at > ?2 OR pinned = 1)
+                 ORDER BY updated_at DESC
+                 LIMIT 1",
+                params![crate::config::CONTEXT_BUNDLE_SOURCE_APP, now],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(content.filter(|raw| !raw.trim().is_empty()))
     }
 
     pub fn get_image_clip_by_path(&self, image_path: &str) -> ToteResult<Option<Clip>> {
@@ -1890,14 +1909,15 @@ mod tests {
         assert!(!kind_plan.iter().any(|p| p.contains("TEMP B-TREE")));
 
         let mcp_allowed_plan = explain(
-            "SELECT id FROM clips WHERE (pinned = 1 OR mcp_shared = 1) AND (expires_at IS NULL OR expires_at > 1 OR pinned = 1) ORDER BY updated_at DESC LIMIT 25",
+            "SELECT id FROM clips WHERE mcp_shared = 1 AND (expires_at IS NULL OR expires_at > 1 OR pinned = 1) ORDER BY updated_at DESC LIMIT 25",
         );
         assert!(
             mcp_allowed_plan
                 .iter()
-                .any(|p| p.contains("idx_clips_mcp_allowed")),
-            "expected idx_clips_mcp_allowed: {mcp_allowed_plan:?}"
+                .any(|p| p.contains("idx_clips_mcp_shared_updated")),
+            "expected idx_clips_mcp_shared_updated: {mcp_allowed_plan:?}"
         );
+        assert!(!mcp_allowed_plan.iter().any(|p| p.contains("TEMP B-TREE")));
 
         let image_path_plan = explain(
             "SELECT id FROM clips WHERE kind = 'image' AND image_path = '/tmp/a.png' AND image_path != '' ORDER BY updated_at DESC LIMIT 1",

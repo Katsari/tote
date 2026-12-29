@@ -290,11 +290,16 @@ defineShortcuts({
     <TemplateFillModal
       v-if="store.templateFillClip.value !== null"
       :clip="store.templateFillClip.value"
-      @close="store.templateFillClip.value = null"
+      :copy-only="Boolean(store.templateFillOptions.value?.copyOnly)"
+      @close="() => {
+        store.templateFillClip.value = null
+        store.templateFillOptions.value = undefined
+      }"
       @paste-filled="(text) => void store.pasteFilledTemplate(text)"
       @paste-raw="(clip) => {
         const opts = store.templateFillOptions.value
         store.templateFillClip.value = null
+        store.templateFillOptions.value = undefined
         void store.pasteClip(clip, { ...opts, skipTemplate: true })
       }"
     />

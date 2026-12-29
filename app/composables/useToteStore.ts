@@ -77,7 +77,6 @@ export const useToteStore = createSharedComposable(() => {
     health,
     onHistoryLimitChanged: () => void clipsStore.refreshClips(),
     onClipSortOrderChanged: () => clipsStore.reorderClips(),
-    onRefreshActiveBundle: () => scratchpadStore.refreshActiveBundle(),
   })
   const clipsStore = useToteClips({
     bridge,
@@ -86,12 +85,6 @@ export const useToteStore = createSharedComposable(() => {
     clipSortOrder: settingsStore.clipSortOrder,
     announce,
     onBundleRemove: clipId => scratchpadStore.removeBundleClip(clipId),
-    onBundleClipChanged: async (previousContent, nextContent) => {
-      const currentActive = scratchpadStore.activeBundle.value?.trim()
-      if (currentActive && currentActive === previousContent.trim()) {
-        await scratchpadStore.saveActiveBundle(nextContent)
-      }
-    },
     onMcpChanged: () => {
       if (activeTab.value === 'mcp') {
         void settingsStore.refreshMcpData()
@@ -113,6 +106,9 @@ export const useToteStore = createSharedComposable(() => {
       previewOpen.value = true
       activeTab.value = 'clips'
     },
+    onShareBundleClip: async (clip) => {
+      await clipsStore.toggleMcpShared(clip)
+    },
   })
 
   let initialized = false
@@ -126,10 +122,9 @@ export const useToteStore = createSharedComposable(() => {
 
     // Run image resolver preload and primary queries concurrently so the clip list
     // paints on the first frame without waiting on OCR probing or secondary tabs.
-    const [h, settings, savedBundle] = await Promise.all([
+    const [h, settings] = await Promise.all([
       bridge.getHealth().catch(() => null),
       bridge.getAppSettings().catch(() => null),
-      bridge.getActiveBundle().catch(() => null),
       preloadImageResolver(),
       clipsStore.refreshClips(),
       clipsStore.refreshCollections(),
@@ -145,10 +140,9 @@ export const useToteStore = createSharedComposable(() => {
     const appVersion = h?.version || runtimeConfig.public.appVersion
     settingsStore.scheduleAutoUpdateCheck(appVersion)
     if (settings) {
-      settingsStore.appSettings.value = settings
+      settingsStore.applyLoadedAppSettings(settings)
       clipsStore.reorderClips()
     }
-    scratchpadStore.activeBundle.value = savedBundle
 
     const listeners = await Promise.all([
       bridge.onClipAdded((clip) => {
@@ -167,7 +161,7 @@ export const useToteStore = createSharedComposable(() => {
         if (clip.collection) {
           void clipsStore.refreshCollections()
         }
-        if (activeTab.value === 'mcp' && (clip.mcpShared || clip.pinned || clip.sourceApp === 'MCP Agent')) {
+        if (activeTab.value === 'mcp' && (clip.mcpShared || clip.sourceApp === 'MCP Agent')) {
           void settingsStore.refreshMcpData()
         }
       }),

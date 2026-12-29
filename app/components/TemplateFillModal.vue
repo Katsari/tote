@@ -5,6 +5,7 @@ import { extractTemplateVariables, renderTemplate } from '~/utils/templates'
 const props = defineProps<{
   clip: Clip | null
   clipboardText?: string
+  copyOnly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -116,7 +117,7 @@ function submit() {
             variant="ghost"
             @click="emit('pasteRaw', clip)"
           >
-            Paste raw template
+            {{ copyOnly ? 'Copy raw template' : 'Paste raw template' }}
           </UButton>
           <div class="flex items-center gap-1.5">
             <UButton

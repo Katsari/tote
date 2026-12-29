@@ -155,7 +155,7 @@ impl McpServer {
                                 "name": "tote-mcp",
                                 "version": env!("CARGO_PKG_VERSION")
                             },
-                            "instructions": "Tote local clipboard shelf and scratchpad MCP server. Use tote_read_latest to inspect the user's latest copied text, error, or screenshot (when enabled); tote_get_pinned, tote_search, tote_get_clip, tote_get_image, and tote_bundle to read approved clips and Context Bundles; and tote_push to copy clean commands, SQL, code, or text straight to the user's system clipboard and Tote shelf. Credentials and API keys are automatically redacted."
+                            "instructions": "Tote local clipboard shelf and scratchpad MCP server. Use tote_read_latest to inspect the user's latest copied text, error, or screenshot (when enabled); tote_get_pinned, tote_search, tote_get_clip, tote_get_image, and tote_bundle to read clips and Context Bundles marked Share with agents; and tote_push to copy clean commands, SQL, code, or text straight to the user's system clipboard and Tote shelf. Credentials and API keys are automatically redacted."
                         }),
                     )
                 })
@@ -467,7 +467,7 @@ mod tests {
         let mut other = NewClip::from_text("other pinned clip".into(), None, t + 1);
         other.pinned = true;
         other.collection = Some("Personal".into());
-        server.db().upsert_clip_at(other, t + 1).unwrap();
+        let other = server.db().upsert_clip_at(other, t + 1).unwrap();
 
         let private_clip = NewClip::from_text(
             "private needle secret-private-value".into(),
@@ -475,6 +475,52 @@ mod tests {
             t + 2,
         );
         server.db().upsert_clip_at(private_clip, t + 2).unwrap();
+
+        // Pinned-only clips must stay invisible across tote_get_pinned, tote_search, tote_get_clip, and tote_list_collections.
+        let all_shared = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 20,
+                "method": "tools/call",
+                "params": { "name": "tote_get_pinned", "arguments": {} }
+            }),
+        );
+        let all_shared_text = all_shared["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(!all_shared_text.contains("other pinned clip"));
+
+        let pinned_search = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 21,
+                "method": "tools/call",
+                "params": { "name": "tote_search", "arguments": { "query": "other pinned" } }
+            }),
+        );
+        let pinned_search_payload: Value = serde_json::from_str(
+            pinned_search["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            pinned_search_payload["clips"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+
+        let pinned_get = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 22,
+                "method": "tools/call",
+                "params": { "name": "tote_get_clip", "arguments": { "id": other.id } }
+            }),
+        );
+        assert_eq!(pinned_get["result"]["isError"], true);
 
         let filtered = call(
             &mut server,
@@ -503,7 +549,7 @@ mod tests {
         );
         let cols_text = cols["result"]["content"][0]["text"].as_str().unwrap();
         assert!(cols_text.contains("Work/Deploy"));
-        assert!(cols_text.contains("Personal"));
+        assert!(!cols_text.contains("Personal"));
     }
 
     #[test]
@@ -639,6 +685,20 @@ mod tests {
         let payload: Value =
             serde_json::from_str(pushed["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         let clip_id = payload["id"].as_str().unwrap();
+
+        // Pinned-only image is denied until explicitly marked Share with agents.
+        let denied_before_share = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 30,
+                "method": "tools/call",
+                "params": { "name": "tote_get_image", "arguments": { "id": clip_id } }
+            }),
+        );
+        assert_eq!(denied_before_share["result"]["isError"], true);
+
+        server.db().toggle_mcp_shared(clip_id).unwrap();
 
         let img_res = call(
             &mut server,
@@ -776,18 +836,72 @@ mod tests {
             )
             .unwrap();
 
-        // Active bundle using Smart Markdown's Image ID + Image path lines.
+        // Unshared Context Bundle (current **Screenshot** format) must NOT be readable by
+        // tote_bundle or grant tote_get_image access.
         let bundle_md = format!(
-            "# Context\n\n## Screenshot (Vivaldi)\n\n- Image ID: `{}`\n- Image path: `{}`\n- Dimensions: 2x3\n",
+            "**Screenshot**\n- Image ID: `{}`\n- Image path: `{}`\n- Dimensions: 2x3\n",
             bundled_clip.id,
             bundled_path.display()
         );
-        server
+        let bundle_clip = server
             .db()
-            .set_setting(ACTIVE_BUNDLE_KEY, &bundle_md)
+            .upsert_clip_at(
+                NewClip::from_text(
+                    bundle_md.clone(),
+                    Some(crate::config::CONTEXT_BUNDLE_SOURCE_APP.into()),
+                    t + 2,
+                ),
+                t + 2,
+            )
             .unwrap();
 
-        // Allowed by clip ID.
+        let unshared_bundle = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 20,
+                "method": "tools/call",
+                "params": { "name": "tote_bundle", "arguments": {} }
+            }),
+        );
+        assert!(
+            unshared_bundle["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("No shared Context Bundle")
+        );
+
+        let denied_before_share = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 21,
+                "method": "tools/call",
+                "params": { "name": "tote_get_image", "arguments": { "id": bundled_clip.id } }
+            }),
+        );
+        assert_eq!(denied_before_share["result"]["isError"], true);
+
+        // Explicitly share the Context Bundle clip.
+        server.db().toggle_mcp_shared(&bundle_clip.id).unwrap();
+
+        let shared_bundle = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 22,
+                "method": "tools/call",
+                "params": { "name": "tote_bundle", "arguments": {} }
+            }),
+        );
+        assert!(
+            shared_bundle["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains(&bundled_clip.id)
+        );
+
+        // Allowed by clip ID once bundle is shared.
         let by_id = call(
             &mut server,
             json!({
@@ -811,6 +925,22 @@ mod tests {
             }),
         );
         assert_eq!(by_stem["result"]["isError"], false);
+
+        // Stopping sharing on the bundle revokes both tote_bundle and image access immediately.
+        server.db().toggle_mcp_shared(&bundle_clip.id).unwrap();
+        let after_unshare = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 23,
+                "method": "tools/call",
+                "params": { "name": "tote_get_image", "arguments": { "id": bundled_clip.id } }
+            }),
+        );
+        assert_eq!(after_unshare["result"]["isError"], true);
+
+        // Re-share to verify collection-scope enforcement below.
+        server.db().toggle_mcp_shared(&bundle_clip.id).unwrap();
 
         // Unbundled, unpinned, unshared image remains denied.
         let denied_private = call(
@@ -1026,7 +1156,7 @@ mod tests {
             Some("Ghostty".into()),
             t,
         );
-        snake.pinned = true;
+        snake.mcp_shared = true;
         snake.collection = Some("Work/SQL".into());
         let snake = server.db().upsert_clip_at(snake, t).unwrap();
 
@@ -1054,7 +1184,7 @@ mod tests {
                 Some("Notes".into()),
                 t + 10 + i,
             );
-            filler.pinned = true;
+            filler.mcp_shared = true;
             filler.collection = Some("Other".into());
             server.db().upsert_clip_at(filler, t + 10 + i).unwrap();
         }
@@ -1281,7 +1411,7 @@ mod tests {
             Some("Terminal".to_string()),
             2000,
         );
-        secret_clip.pinned = true;
+        secret_clip.mcp_shared = true;
         server.db().upsert_clip_at(secret_clip, 2000).unwrap();
 
         let oracle_res = call(

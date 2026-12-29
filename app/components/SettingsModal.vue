@@ -73,10 +73,48 @@ const liveShortcutModifiers = ref<string[]>([])
 const shortcutRecorderRef = ref<HTMLElement | null>(null)
 let heldSuperKey = false
 let hydratingDraft = false
+let draftHydrated = false
 let lastSavedSnapshot = ''
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 let savedBadgeTimer: ReturnType<typeof setTimeout> | null = null
 let saveQueue: Promise<void> = Promise.resolve()
+
+const testingAi = ref(false)
+const aiTestStatus = ref<{ ok: boolean, message: string } | null>(null)
+const newCustomLabel = ref('')
+const newCustomPrompt = ref('')
+
+const newRuleName = ref('')
+const newRuleApp = ref('')
+const newRuleDomain = ref('')
+const newRuleRegex = ref('')
+const newRuleCollection = ref('')
+const newRuleExpireMinutes = ref('')
+
+const backupPassphrase = ref('')
+const backupPath = ref('')
+const backupBusy = ref(false)
+
+const checkingUpdates = ref(false)
+const updateResult = computed<UpdateCheckResult | null>({
+  get: () => store.latestUpdate.value,
+  set: (value) => {
+    store.latestUpdate.value = value
+  },
+})
+const updateError = ref<string | null>(null)
+const installingUpdate = ref(false)
+const updateProgress = ref<UpdateProgressEvent | null>(null)
+const updateInstalledVersion = ref<string | null>(null)
+let unlistenUpdateProgress: (() => void) | null = null
+
+function flushPendingSave() {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer)
+    debounceTimer = null
+    void persistDraft()
+  }
+}
 
 function clearTimers() {
   if (debounceTimer) {
@@ -98,6 +136,7 @@ function clearTimers() {
 }
 
 onBeforeUnmount(() => {
+  flushPendingSave()
   clearTimers()
   unlistenUpdateProgress?.()
   unlistenUpdateProgress = null
@@ -304,6 +343,23 @@ const apiKeyPlaceholder = computed(() => {
   return API_KEY_PLACEHOLDERS[draft.value.aiProvider]
 })
 
+function hydrateDraftFrom(source: AppSettings) {
+  const next = { ...source }
+  if (next.aiProvider !== 'disabled' && next.aiBaseUrl.trim()) {
+    next.aiBaseUrl = resolveProviderBaseUrl(next.aiProvider, next.aiBaseUrl)
+  }
+  hydratingDraft = true
+  draft.value = {
+    ...next,
+    aiCustomActions: (next.aiCustomActions ?? []).map(a => ({ ...a })),
+  }
+  lastSavedSnapshot = JSON.stringify(draft.value)
+  draftHydrated = true
+  nextTick(() => {
+    hydratingDraft = false
+  })
+}
+
 watch(open, (isOpen) => {
   showApiKey.value = false
   showBackupPassphrase.value = false
@@ -313,32 +369,27 @@ watch(open, (isOpen) => {
     aiTestStatus.value = null
     saveState.value = 'idle'
     stopShortcutRecording()
-    const next = { ...store.appSettings.value }
-    if (next.aiProvider !== 'disabled' && next.aiBaseUrl.trim()) {
-      next.aiBaseUrl = resolveProviderBaseUrl(next.aiProvider, next.aiBaseUrl)
+    draftHydrated = false
+    if (store.settingsLoaded.value) {
+      hydrateDraftFrom(store.appSettings.value)
     }
-    hydratingDraft = true
-    draft.value = {
-      ...next,
-      aiCustomActions: (next.aiCustomActions ?? []).map(a => ({ ...a })),
-    }
-    lastSavedSnapshot = JSON.stringify(draft.value)
     void store.refreshCollectionRules()
-    nextTick(() => {
-      hydratingDraft = false
+    void store.refreshAppSettings().then((fresh) => {
+      if (!open.value || !fresh) return
+      const isClean = !draftHydrated || JSON.stringify(draft.value) === lastSavedSnapshot
+      if (isClean) {
+        hydrateDraftFrom(fresh)
+      }
     })
   }
   else {
     stopShortcutRecording()
-    if (debounceTimer) {
-      clearTimeout(debounceTimer)
-      debounceTimer = null
-      void persistDraft()
-    }
+    flushPendingSave()
   }
 }, { immediate: true })
 
 function persistDraft(): Promise<void> {
+  if (!draftHydrated || !store.settingsLoaded.value) return saveQueue
   const snapshot = {
     ...draft.value,
     aiCustomActions: draft.value.aiCustomActions.map(a => ({ ...a })),
@@ -375,7 +426,7 @@ function persistDraft(): Promise<void> {
 }
 
 function scheduleDebouncedSave() {
-  if (hydratingDraft || !open.value) return
+  if (hydratingDraft || !draftHydrated || !store.settingsLoaded.value || !open.value) return
   if (debounceTimer) clearTimeout(debounceTimer)
   debounceTimer = setTimeout(() => {
     debounceTimer = null
@@ -400,7 +451,7 @@ watch(
     draft.value.mcpAllowReadLatest,
   ],
   () => {
-    if (hydratingDraft || !open.value) return
+    if (hydratingDraft || !draftHydrated || !store.settingsLoaded.value || !open.value) return
     if (debounceTimer) {
       clearTimeout(debounceTimer)
       debounceTimer = null
@@ -433,35 +484,6 @@ const translateLanguageOptions: Array<{ label: string, value: string }> = AI_TRA
   label: lang,
   value: lang,
 }))
-
-const testingAi = ref(false)
-const aiTestStatus = ref<{ ok: boolean, message: string } | null>(null)
-const newCustomLabel = ref('')
-const newCustomPrompt = ref('')
-
-const newRuleName = ref('')
-const newRuleApp = ref('')
-const newRuleDomain = ref('')
-const newRuleRegex = ref('')
-const newRuleCollection = ref('')
-const newRuleExpireMinutes = ref('')
-
-const backupPassphrase = ref('')
-const backupPath = ref('')
-const backupBusy = ref(false)
-
-const checkingUpdates = ref(false)
-const updateResult = computed<UpdateCheckResult | null>({
-  get: () => store.latestUpdate.value,
-  set: (value) => {
-    store.latestUpdate.value = value
-  },
-})
-const updateError = ref<string | null>(null)
-const installingUpdate = ref(false)
-const updateProgress = ref<UpdateProgressEvent | null>(null)
-const updateInstalledVersion = ref<string | null>(null)
-let unlistenUpdateProgress: (() => void) | null = null
 
 const installUpdateLabel = computed(() => {
   if (!installingUpdate.value) {
@@ -580,12 +602,17 @@ async function runImportBackup() {
   backupBusy.value = true
   try {
     const res = await bridge.importEncryptedBackup(backupPath.value, backupPassphrase.value)
-    await Promise.all([
+    const [, , , , , freshSettings] = await Promise.all([
       store.refreshClips(),
       store.refreshCollections(),
+      store.refreshCollectionOrder(),
       store.loadScratchpads(),
       store.refreshCollectionRules(),
+      store.refreshAppSettings(),
     ])
+    if (freshSettings) {
+      hydrateDraftFrom(freshSettings)
+    }
     toast.add({
       title: 'Backup imported',
       description: `${res.clipCount} ${res.clipCount === 1 ? 'clip' : 'clips'} and ${res.ruleCount} ${res.ruleCount === 1 ? 'rule' : 'rules'} restored.`,
@@ -1064,7 +1091,7 @@ async function openLogsFolder() {
                       Allow latest clips
                     </p>
                     <p class="text-[11px] text-[var(--tote-text-muted)]">
-                      Includes up to 10 recent clips when Allow latest clips is on. When off, agents can only read pinned, shared, or bundled clips.
+                      Let approved agents read up to 10 recent clips. When off, agents can only read clips marked Share with agents.
                     </p>
                   </div>
                   <USwitch v-model="draft.mcpAllowReadLatest" size="sm" class="shrink-0" />
@@ -1084,7 +1111,7 @@ async function openLogsFolder() {
                   <div class="min-w-0">
                     <p class="truncate font-medium text-[var(--tote-text)]">{{ rule.name }}</p>
                     <p class="truncate font-mono text-[11px] text-[var(--tote-text-muted)]">
-                      {{ [rule.matchSourceApp && `app:${rule.matchSourceApp}`, rule.matchUrlDomain && `domain:${rule.matchUrlDomain}`, rule.matchRegex && `/${rule.matchRegex}/`, rule.targetCollection && `-> ${rule.targetCollection}`, rule.expireAfterMinutes && `expire ${rule.expireAfterMinutes}m`].filter(Boolean).join('  ') }}
+                      {{ [rule.matchSourceApp && `app:${rule.matchSourceApp}`, rule.matchUrlDomain && `domain:${rule.matchUrlDomain}`, rule.matchRegex && `/${rule.matchRegex}/`, rule.targetCollection && `-> ${rule.targetCollection}`, rule.expireAfterMinutes && `expire ${rule.expireAfterMinutes}m`].filter(Boolean).join(' · ') }}
                     </p>
                   </div>
                   <div class="flex shrink-0 items-center gap-1.5">
@@ -1217,7 +1244,7 @@ async function openLogsFolder() {
                         value-key="value"
                         label-key="label"
                         size="sm"
-                        class="w-full font-mono"
+                        class="w-full"
                         @update:model-value="(v) => { draft.aiEffortQuick = v as AiReasoningEffort }"
                       />
                     </label>
@@ -1230,7 +1257,7 @@ async function openLogsFolder() {
                         value-key="value"
                         label-key="label"
                         size="sm"
-                        class="w-full font-mono"
+                        class="w-full"
                         @update:model-value="(v) => { draft.aiEffortComplex = v as AiReasoningEffort }"
                       />
                     </label>

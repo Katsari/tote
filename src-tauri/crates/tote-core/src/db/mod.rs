@@ -113,6 +113,7 @@ impl Db {
             DROP INDEX IF EXISTS idx_clips_expires_at;
             DROP INDEX IF EXISTS idx_clips_source_app;
             DROP INDEX IF EXISTS idx_mcp_audit_timestamp;
+            DROP INDEX IF EXISTS idx_clips_mcp_allowed;
 
             CREATE INDEX IF NOT EXISTS idx_clips_updated_at ON clips(updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_clips_kind_updated ON clips(kind, updated_at DESC);
@@ -120,9 +121,6 @@ impl Db {
             CREATE INDEX IF NOT EXISTS idx_clips_mcp_shared_updated ON clips(mcp_shared, updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_clips_pinned_updated ON clips(pinned, updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_clips_source_app_updated ON clips(source_app, updated_at DESC);
-            CREATE INDEX IF NOT EXISTS idx_clips_mcp_allowed
-                ON clips(updated_at DESC)
-                WHERE pinned = 1 OR mcp_shared = 1;
             CREATE INDEX IF NOT EXISTS idx_clips_expiring
                 ON clips(expires_at)
                 WHERE expires_at IS NOT NULL AND pinned = 0;

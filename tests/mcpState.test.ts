@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
-import type { Clip, HealthStatus, McpAuditEntry, ToteTab } from '~/types/tote'
+import type { AppSettings, Clip, HealthStatus, McpAuditEntry, ToteTab } from '~/types/tote'
 import type { ToteBridge } from '~/composables/useToteBridge'
-import { mergeMcpReadableClips, useToteSettings } from '~/composables/useToteSettings'
+import { DEFAULT_APP_SETTINGS } from '~/utils/aiConfig'
+import { useToteSettings } from '~/composables/useToteSettings'
 import { useToteScratchpad } from '~/composables/useToteScratchpad'
 
 vi.mock('evlog/client', () => ({
@@ -53,19 +56,8 @@ function makeAudit(id: string, timestamp: number): McpAuditEntry {
   }
 }
 
-describe('mergeMcpReadableClips', () => {
-  it('merges mcpShared and pinned clips without duplicates and orders newest first', () => {
-    const sharedOnly = makeClip({ id: 'a', mcpShared: true, updatedAt: 100 })
-    const both = makeClip({ id: 'b', mcpShared: true, pinned: true, updatedAt: 300 })
-    const pinnedOnly = makeClip({ id: 'c', pinned: true, updatedAt: 200 })
-
-    const merged = mergeMcpReadableClips([sharedOnly, both], [both, pinnedOnly])
-    expect(merged.map(c => c.id)).toEqual(['b', 'c', 'a'])
-  })
-})
-
 describe('useToteSettings MCP refresh efficiency', () => {
-  it('fetches summaries and skips redundant audit chain verification while audit head is unchanged', async () => {
+  it('fetches only explicitly shared summaries and skips redundant audit chain verification while audit head is unchanged', async () => {
     let currentAudit: McpAuditEntry[] = [makeAudit('a1', 1000)]
 
     const listClipSummaries = vi.fn(async (filter?: { mcpShared?: boolean, pinned?: boolean, sourceApp?: string }) => {
@@ -97,12 +89,12 @@ describe('useToteSettings MCP refresh efficiency', () => {
       health: ref<HealthStatus | null>(null),
     })
 
-    // First refresh verifies the chain and loads summaries (never full listClips).
+    // First refresh verifies the chain and loads shared + agent summaries (never pinned-only or full listClips).
     await store.refreshMcpData({ verifyChain: true })
     expect(listClips).not.toHaveBeenCalled()
-    expect(listClipSummaries).toHaveBeenCalledTimes(3)
+    expect(listClipSummaries).toHaveBeenCalledTimes(2)
     expect(verifyMcpAuditChain).toHaveBeenCalledTimes(1)
-    expect(store.allMcpSharedClips.value.map(c => c.id)).toEqual(['p1', 's1'])
+    expect(store.allMcpSharedClips.value.map(c => c.id)).toEqual(['s1'])
 
     // Background poll with unchanged audit head does not re-hash the full audit chain.
     await store.refreshMcpData({ notifyNewAgentClips: true })
@@ -115,39 +107,157 @@ describe('useToteSettings MCP refresh efficiency', () => {
   })
 })
 
-describe('useToteScratchpad active bundle clear with Undo', () => {
-  it('clears activeBundle and restores it when the user clicks Undo on the toast', async () => {
-    const saveActiveBundle = vi.fn(async () => {})
+describe('useToteScratchpad opt-in Context Bundle sharing', () => {
+  it('keeps newly created bundles local by default and offers one-click sharing from the toast', async () => {
+    const clipA = makeClip({ id: 'c1', content: 'first note', summary: false })
+    const clipB = makeClip({ id: 'c2', content: 'second note', summary: false })
+    const createdBundle = makeClip({
+      id: 'bundle-1',
+      kind: 'code',
+      content: 'first note\n\nsecond note\n',
+      sourceApp: 'Context Bundle',
+      mcpShared: false,
+      summary: false,
+    })
+    const createBundleClip = vi.fn(async () => createdBundle)
+    const onBundleClipCreated = vi.fn()
+    const onShareBundleClip = vi.fn(async () => {})
     const toastAdd = vi.fn()
     const bridge = {
-      saveActiveBundle,
-      getActiveBundle: vi.fn(async () => null),
-      listScratchpads: vi.fn(async () => []),
+      createBundleClip,
+      getClip: vi.fn(async (id: string) => (id === 'c1' ? clipA : clipB)),
     } as unknown as ToteBridge
 
     const pad = useToteScratchpad({
       bridge,
       toast: { add: toastAdd } as unknown as ReturnType<typeof useToast>,
-      getClipById: () => undefined,
-      activeTab: ref<ToteTab>('mcp'),
-      onBundleClipCreated: vi.fn(),
+      getClipById: (id: string) => (id === 'c1' ? clipA : id === 'c2' ? clipB : undefined),
+      activeTab: ref<ToteTab>('clips'),
+      onBundleClipCreated,
+      onShareBundleClip,
     })
 
-    pad.activeBundle.value = '# Context Bundle\n\n## Clip 1 - TEXT\n\nhello\n'
-    await pad.clearActiveBundle()
+    pad.toggleBundleClip(clipA)
+    pad.toggleBundleClip(clipB)
+    await pad.compileAndSaveBundle()
 
-    expect(pad.activeBundle.value).toBeNull()
-    expect(saveActiveBundle).toHaveBeenLastCalledWith('')
-    expect(toastAdd).toHaveBeenCalledTimes(1)
+    expect(createBundleClip).toHaveBeenCalledTimes(1)
+    expect(onShareBundleClip).not.toHaveBeenCalled()
 
     const toastPayload = toastAdd.mock.calls[0]![0] as { actions?: Array<{ label: string, onClick: () => void }> }
-    const undoAction = toastPayload.actions?.find(a => a.label === 'Undo')
-    expect(undoAction).toBeDefined()
+    const shareAction = toastPayload.actions?.find(a => a.label === 'Share with agents')
+    expect(shareAction).toBeDefined()
+    shareAction!.onClick()
+    expect(onShareBundleClip).toHaveBeenCalledWith(createdBundle)
+  })
 
-    undoAction!.onClick()
-    await vi.waitFor(() => {
-      expect(pad.activeBundle.value).toBe('# Context Bundle\n\n## Clip 1 - TEXT\n\nhello\n')
+  it('does not toggle sharing off when bundle toast action is clicked after already sharing', async () => {
+    const clipA = makeClip({ id: 'c1', content: 'first note', summary: false })
+    const clipB = makeClip({ id: 'c2', content: 'second note', summary: false })
+    const createdBundle = makeClip({
+      id: 'bundle-2',
+      kind: 'code',
+      content: 'first note\n\nsecond note\n',
+      sourceApp: 'Context Bundle',
+      mcpShared: false,
+      summary: false,
     })
-    expect(saveActiveBundle).toHaveBeenLastCalledWith('# Context Bundle\n\n## Clip 1 - TEXT\n\nhello\n')
+    const onShareBundleClip = vi.fn(async () => {})
+    const toastAdd = vi.fn()
+    const bridge = {
+      createBundleClip: vi.fn(async () => createdBundle),
+      getClip: vi.fn(async (id: string) => (id === 'c1' ? clipA : clipB)),
+    } as unknown as ToteBridge
+
+    let sharedViaToolbar = false
+    const pad = useToteScratchpad({
+      bridge,
+      toast: { add: toastAdd } as unknown as ReturnType<typeof useToast>,
+      getClipById: (id: string) => {
+        if (id === 'bundle-2') return { ...createdBundle, mcpShared: sharedViaToolbar }
+        return id === 'c1' ? clipA : id === 'c2' ? clipB : undefined
+      },
+      activeTab: ref<ToteTab>('clips'),
+      onBundleClipCreated: vi.fn(),
+      onShareBundleClip,
+    })
+
+    pad.toggleBundleClip(clipA)
+    pad.toggleBundleClip(clipB)
+    await pad.compileAndSaveBundle()
+
+    sharedViaToolbar = true
+    const toastPayload = toastAdd.mock.calls[0]![0] as { actions?: Array<{ label: string, onClick: () => void }> }
+    toastPayload.actions?.find(a => a.label === 'Share with agents')?.onClick()
+    expect(onShareBundleClip).not.toHaveBeenCalled()
+  })
+})
+
+describe('settings persistence safety', () => {
+  it('loads persisted settings before applying single-field updates so AI keys are never overwritten', async () => {
+    const persisted: AppSettings = {
+      ...DEFAULT_APP_SETTINGS,
+      aiProvider: 'openai',
+      aiApiKey: 'sk-test-saved-key',
+      aiModel: 'gpt-5-mini',
+      clipSortOrder: 'pinned-first',
+    }
+    const getAppSettings = vi.fn(async () => ({ ...persisted }))
+    const setAppSettings = vi.fn(async (next: AppSettings) => ({ ...next }))
+    const bridge = {
+      getAppSettings,
+      setAppSettings,
+      getHealth: vi.fn(async () => null),
+    } as unknown as ToteBridge
+
+    const store = useToteSettings({
+      bridge,
+      toast: { add: vi.fn() } as unknown as ReturnType<typeof useToast>,
+      docked: ref(false),
+      health: ref<HealthStatus | null>(null),
+    })
+
+    // Trigger a quick UI toggle before init() has populated appSettings.
+    await store.setClipSortOrder('recent')
+
+    expect(getAppSettings).toHaveBeenCalledTimes(1)
+    expect(setAppSettings).toHaveBeenCalledTimes(1)
+    const written = setAppSettings.mock.calls[0]![0]
+    expect(written.aiProvider).toBe('openai')
+    expect(written.aiApiKey).toBe('sk-test-saved-key')
+    expect(written.clipSortOrder).toBe('recent')
+  })
+
+  it('refuses to overwrite SQLite settings when initial load fails', async () => {
+    const getAppSettings = vi.fn(async () => {
+      throw new Error('db busy')
+    })
+    const setAppSettings = vi.fn()
+    const bridge = {
+      getAppSettings,
+      setAppSettings,
+    } as unknown as ToteBridge
+
+    const store = useToteSettings({
+      bridge,
+      toast: { add: vi.fn() } as unknown as ReturnType<typeof useToast>,
+      docked: ref(false),
+      health: ref<HealthStatus | null>(null),
+    })
+
+    await store.setShowShortcutBar(false)
+    expect(setAppSettings).not.toHaveBeenCalled()
+  })
+
+  it('declares SettingsModal refs before its immediate open watcher and flushes saves on unmount', () => {
+    const source = readFileSync(resolve(process.cwd(), 'app/components/SettingsModal.vue'), 'utf8')
+    const aiTestDecl = source.indexOf('const aiTestStatus = ref')
+    const openWatch = source.indexOf('watch(open,')
+    expect(aiTestDecl).toBeGreaterThan(-1)
+    expect(openWatch).toBeGreaterThan(aiTestDecl)
+
+    const unmountBlock = source.slice(source.indexOf('onBeforeUnmount(() => {'), source.indexOf('onBeforeUnmount(() => {') + 160)
+    expect(unmountBlock).toContain('flushPendingSave()')
+    expect(unmountBlock.indexOf('flushPendingSave()')).toBeLessThan(unmountBlock.indexOf('clearTimers()'))
   })
 })

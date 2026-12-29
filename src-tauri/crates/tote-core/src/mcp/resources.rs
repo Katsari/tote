@@ -1,6 +1,5 @@
 use serde_json::{Value, json};
 
-use crate::config::setting_keys;
 use crate::db::{McpClient, normalize_collection_path};
 use crate::redact::redact_text;
 
@@ -15,14 +14,14 @@ pub(super) fn list_resources(server: &McpServer) -> Value {
     let mut resources = vec![
         json!({
             "uri": URI_ACTIVE_BUNDLE,
-            "name": "Active Context Bundle",
-            "description": "Redacted multi-clip Markdown Context Bundle compiled in Tote.",
+            "name": "Shared Context Bundle",
+            "description": "Redacted multi-clip Markdown Context Bundle marked Share with agents in Tote.",
             "mimeType": "text/markdown",
         }),
         json!({
             "uri": URI_PINNED_CLIPS,
-            "name": "Pinned and shared clips",
-            "description": "Redacted JSON list of pinned or MCP-shared clips.",
+            "name": "Shared clips",
+            "description": "Redacted JSON list of clips marked Share with agents.",
             "mimeType": "application/json",
         }),
     ];
@@ -54,13 +53,13 @@ pub(super) fn read_resource(
         if client.allowed_collections.is_some() {
             server.audit("resources/read", "denied", 0, Some("collection restricted"));
             return Err(
-                "Active Context Bundles cannot be read by collection-restricted clients."
+                "Shared Context Bundles cannot be read by collection-restricted clients."
                     .to_string(),
             );
         }
-        let text = match server.db().get_setting(setting_keys::ACTIVE_BUNDLE) {
-            Ok(Some(raw)) if !raw.trim().is_empty() => redact_text(&raw),
-            Ok(_) => "No active Context Bundle.".to_string(),
+        let text = match server.db().get_shared_bundle() {
+            Ok(Some(raw)) => redact_text(&raw),
+            Ok(None) => "No shared Context Bundle.".to_string(),
             Err(err) => {
                 let msg = err.to_string();
                 server.audit("resources/read", "failure", 0, Some(&msg));
@@ -127,12 +126,12 @@ pub(super) fn list_prompts() -> Value {
         "prompts": [
             {
                 "name": "tote-debug-bundle",
-                "description": "Load the active redacted Context Bundle from Tote into a debugging prompt.",
+                "description": "Load the shared redacted Context Bundle from Tote into a debugging prompt.",
                 "arguments": []
             },
             {
                 "name": "tote-review-pinned",
-                "description": "Load pinned or shared clips from Tote (optionally filtered by collection) for review.",
+                "description": "Load shared clips from Tote (optionally filtered by collection) for review.",
                 "arguments": [
                     {
                         "name": "collection",
@@ -156,20 +155,21 @@ pub(super) fn get_prompt(
             if client.allowed_collections.is_some() {
                 server.audit("prompts/get", "denied", 0, Some("collection restricted"));
                 return Err(
-                    "Active Context Bundles cannot be read by collection-restricted clients."
+                    "Shared Context Bundles cannot be read by collection-restricted clients."
                         .to_string(),
                 );
             }
             let bundle = server
                 .db()
-                .get_setting(setting_keys::ACTIVE_BUNDLE)
+                .get_shared_bundle()
                 .map_err(|err| err.to_string())?
-                .filter(|raw| !raw.trim().is_empty())
                 .map(|raw| redact_text(&raw))
-                .unwrap_or_else(|| "No active Context Bundle is compiled in Tote yet.".to_string());
+                .unwrap_or_else(|| {
+                    "No shared Context Bundle is available in Tote yet.".to_string()
+                });
             server.audit("prompts/get", "success", 1, Some(name));
             Ok(json!({
-                "description": "Debug using Tote's active Context Bundle",
+                "description": "Debug using Tote's shared Context Bundle",
                 "messages": [{
                     "role": "user",
                     "content": {
@@ -199,7 +199,7 @@ pub(super) fn get_prompt(
                 serde_json::to_string_pretty(&filtered).unwrap_or_else(|_| "[]".into());
             server.audit("prompts/get", "success", filtered.len() as i64, Some(name));
             Ok(json!({
-                "description": "Review pinned and shared clips from Tote",
+                "description": "Review shared clips from Tote",
                 "messages": [{
                     "role": "user",
                     "content": {

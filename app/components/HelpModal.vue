@@ -144,11 +144,11 @@ const shortcutGroups = computed<ShortcutGroup[]>(() => [
               </li>
               <li class="text-pretty">
                 <strong class="font-medium text-[var(--tote-text)]">Send context to an agent:</strong>
-                Mark 2 or more clips with <UKbd value="Ctrl" size="sm" /> <UKbd value="B" size="sm" /> and click Create bundle to build one redacted Markdown bundle, then paste it or tell your agent "read my Tote bundle".
+                Mark 2 or more clips with <UKbd value="Ctrl" size="sm" /> <UKbd value="B" size="sm" /> and click Create bundle to build one redacted Markdown bundle, then paste it or mark it Share with agents so your agent can read it.
               </li>
               <li class="text-pretty">
                 <strong class="font-medium text-[var(--tote-text)]">Two-way MCP:</strong>
-                Pin or share clips so approved agents can search them, and paste commands agents send to your From agent list.
+                Mark clips or Context Bundles Share with agents so approved clients can search them, and paste items agents send to your From agent list.
               </li>
             </ul>
           </div>

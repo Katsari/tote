@@ -17,7 +17,6 @@ const props = defineProps<{
   bundleActive: boolean
   bundlePosition: (clipId: string) => number
   scrollElement: HTMLElement | null
-  nowMs: number
 }>()
 
 const emit = defineEmits<{

@@ -13,15 +13,14 @@ export interface UseToteScratchpadDeps {
   getClipById: (id: string) => Clip | undefined
   activeTab: Ref<ToteTab>
   onBundleClipCreated: (clip: Clip) => void
+  onShareBundleClip?: (clip: Clip) => Promise<void>
 }
 
-export function useToteScratchpad({ bridge, toast, getClipById, activeTab, onBundleClipCreated }: UseToteScratchpadDeps) {
+export function useToteScratchpad({ bridge, toast, getClipById, activeTab, onBundleClipCreated, onShareBundleClip }: UseToteScratchpadDeps) {
   const scratchpads = ref<Scratchpad[]>([])
   const activeScratchpadId = ref<string>('')
   const bundleClipIds = ref<string[]>([])
-  const activeBundle = ref<string | null>(null)
   const compilingBundle = ref(false)
-  let clearingBundle = false
 
   async function loadScratchpads() {
     try {
@@ -112,53 +111,6 @@ export function useToteScratchpad({ bridge, toast, getClipById, activeTab, onBun
     bundleClipIds.value = []
   }
 
-  async function saveActiveBundle(markdown: string) {
-    const normalized = markdown.trim() ? markdown : ''
-    await bridge.saveActiveBundle(normalized)
-    activeBundle.value = normalized || null
-  }
-
-  async function refreshActiveBundle() {
-    try {
-      activeBundle.value = await bridge.getActiveBundle()
-    }
-    catch {
-      // Non-fatal metadata fetch.
-    }
-  }
-
-  async function clearActiveBundle() {
-    if (clearingBundle) return
-    clearingBundle = true
-    const previous = activeBundle.value
-    try {
-      await saveActiveBundle('')
-      let undone = false
-      toast.add({
-        title: 'Active bundle cleared',
-        description: 'Agents can no longer read it.',
-        duration: 5000,
-        actions: previous
-          ? [
-              {
-                label: 'Undo',
-                color: 'neutral',
-                variant: 'soft',
-                onClick: () => {
-                  if (undone) return
-                  undone = true
-                  void saveActiveBundle(previous)
-                },
-              },
-            ]
-          : undefined,
-      })
-    }
-    finally {
-      clearingBundle = false
-    }
-  }
-
   async function compileAndSaveBundle(note?: string): Promise<string | null> {
     if (compilingBundle.value) return null
     compilingBundle.value = true
@@ -178,7 +130,6 @@ export function useToteScratchpad({ bridge, toast, getClipById, activeTab, onBun
       }
       const compiled = compileContextBundle(selected, note)
       const created = await bridge.createBundleClip(compiled.markdown)
-      activeBundle.value = created.content
       bundleClipIds.value = []
       let copied = false
       try {
@@ -201,11 +152,27 @@ export function useToteScratchpad({ bridge, toast, getClipById, activeTab, onBun
         outcome: 'success',
       }, { clipCount: compiled.clipCount, redactedCount: compiled.redactedCount })
       onBundleClipCreated(created)
+      let shared = false
       toast.add({
         title: copied ? 'Bundle created and copied' : 'Bundle created',
         description: compiled.redactedCount > 0
           ? `${compiled.clipCount} clips, ${compiled.redactedCount} ${compiled.redactedCount === 1 ? 'secret' : 'secrets'} redacted.`
           : `${compiled.clipCount} clips.`,
+        duration: 5000,
+        actions: onShareBundleClip
+          ? [
+              {
+                label: 'Share with agents',
+                color: 'neutral',
+                variant: 'soft',
+                onClick: () => {
+                  if (shared || getClipById(created.id)?.mcpShared) return
+                  shared = true
+                  void onShareBundleClip(created)
+                },
+              },
+            ]
+          : undefined,
       })
       return created.content
     }
@@ -218,7 +185,6 @@ export function useToteScratchpad({ bridge, toast, getClipById, activeTab, onBun
     scratchpads,
     activeScratchpadId,
     bundleClipIds,
-    activeBundle,
     compilingBundle,
     loadScratchpads,
     saveScratchpad,
@@ -228,9 +194,6 @@ export function useToteScratchpad({ bridge, toast, getClipById, activeTab, onBun
     removeBundleClip,
     toggleBundleClip,
     clearBundleSelection,
-    saveActiveBundle,
-    refreshActiveBundle,
-    clearActiveBundle,
     compileAndSaveBundle,
   }
 }

@@ -422,7 +422,7 @@ async function cleanupActiveTab() {
 
   const targetPad = store.scratchpads.value.find(p => p.id === targetPadId)
   if (!targetPad || targetPad.content !== originalText) {
-    toast.add({ title: 'Tab changed during cleanup — skipped overwrite' })
+    toast.add({ title: 'Tab changed during cleanup. Kept your edits.' })
     return
   }
   try {
@@ -583,7 +583,7 @@ async function cleanupActiveTab() {
           variant="ghost"
           icon="i-coolicons-sparkles-round"
           :loading="store.aiRunning.value"
-          :disabled="store.aiRunning.value"
+          :disabled="store.aiRunning.value || !editorContent.trim()"
           @click="void cleanupActiveTab()"
         >
           Clean up

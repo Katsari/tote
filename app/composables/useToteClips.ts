@@ -36,7 +36,6 @@ export interface UseToteClipsDeps {
   clipSortOrder: Ref<ClipSortOrder>
   announce?: (message: string) => void
   onBundleRemove: (clipId: string) => void
-  onBundleClipChanged?: (previousContent: string, nextContent: string) => Promise<void>
   onMcpChanged: () => void
   onTemplateFillRequested?: (clip: Clip, options?: PasteOptions) => void
 }
@@ -48,7 +47,6 @@ export function useToteClips({
   clipSortOrder,
   announce,
   onBundleRemove,
-  onBundleClipChanged,
   onMcpChanged,
   onTemplateFillRequested,
 }: UseToteClipsDeps) {
@@ -757,10 +755,6 @@ export function useToteClips({
     const ok = await updateClipContent(clip, nextContent, { silent: true })
     if (!ok) return false
 
-    if (clip.sourceApp === 'Context Bundle' && onBundleClipChanged) {
-      await onBundleClipChanged(previous, nextContent).catch(() => {})
-    }
-
     const stack = clipUndoStacks.get(clip.id) ?? []
     stack.push(previous)
     if (stack.length > 15) stack.shift()
@@ -808,15 +802,10 @@ export function useToteClips({
     if (!stack || stack.length === 0) return
 
     undoingTransform = true
-    const currentClip = getClipById(targetId)
-    const currentContent = currentClip?.content ?? ''
     const previous = stack.pop()!
     try {
       const updated = await bridge.updateClipContent(targetId, previous)
       replaceLocalClip(updated)
-      if (updated.sourceApp === 'Context Bundle' && onBundleClipChanged) {
-        await onBundleClipChanged(currentContent, previous).catch(() => {})
-      }
       await writeSystemClipboard(previous).catch(() => {})
       if (stack.length === 0) {
         clipUndoStacks.delete(targetId)
