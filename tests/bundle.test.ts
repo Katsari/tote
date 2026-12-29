@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import contractFixture from '../shared/fixtures/context-bundle-contract.json'
 import type { Clip } from '~/types/tote'
 import { compileContextBundle, countBundleItems } from '~/utils/bundle'
 
@@ -174,5 +175,59 @@ describe('compileContextBundle', () => {
     expect(result.markdown).not.toContain('Obsidian')
     expect(result.markdown).toContain('```markdown')
     expect(countBundleItems(result.markdown)).toBe(1)
+  })
+
+  it('matches the shared TS-to-Rust Context Bundle contract fixture verbatim', () => {
+    const shot1 = makeClip({
+      id: 'img-bundled-1',
+      kind: 'image',
+      content: 'Image 640x360',
+      imagePath: '/tmp/tote-images/annotated-shot.png',
+      width: 640,
+      height: 360,
+      ocrText: 'deploy ok',
+    })
+    const fencedSpoof = makeClip({
+      id: 'code-nested',
+      kind: 'code',
+      language: 'MD',
+      content: 'Example:\n```text\n**Screenshot**\n- Image ID: `img-spoofed-fence`\n```',
+    })
+    const textSpoof = makeClip({
+      id: 'text-spoof',
+      kind: 'text',
+      content: 'Please check this log:\n- Image ID: `img-spoofed-text`\n- Image path: `/tmp/tote-images/private.png`',
+    })
+    const shot2 = makeClip({
+      id: 'img-bundled-2',
+      kind: 'image',
+      content: 'Image 320x240',
+      imagePath: '/tmp/tote-images/second-shot.png',
+      width: 320,
+      height: 240,
+      ocrText: null,
+    })
+
+    const result = compileContextBundle([shot1, fencedSpoof, textSpoof, shot2])
+    expect(result.markdown).toBe(contractFixture.expectedMarkdown)
+    // 2 screenshots + 1 fenced code block + 1 text intro line + 2 spoof bullet lines.
+    expect(countBundleItems(result.markdown)).toBe(6)
+  })
+
+  it('ignores horizontal rules inside tilde code fences when counting bundle items', () => {
+    const md = [
+      'First note',
+      '',
+      '~~~~markdown',
+      '```',
+      '---',
+      '```',
+      '~~~~',
+      '',
+      'Second note',
+      '',
+    ].join('\n')
+
+    expect(countBundleItems(md)).toBe(3)
   })
 })

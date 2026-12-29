@@ -696,22 +696,25 @@ function handleRowQuickCopy(clip: Clip) {
   void store.pasteClip(clip, { copyOnly: true })
 }
 
-const contextMenuClip = ref<Clip | null>(null)
+const contextMenuClipId = ref<string | null>(null)
+const contextMenuClip = computed(() =>
+  contextMenuClipId.value ? store.getClipById(contextMenuClipId.value) ?? null : null,
+)
 
 function handleListContextMenuCapture(event: MouseEvent) {
   const target = event.target instanceof HTMLElement ? event.target : null
   const clipEl = target?.closest<HTMLElement>('[data-clip-id]')
   const clipId = clipEl?.dataset.clipId
-  const clip = clipId ? store.clips.value.find(c => c.id === clipId) ?? null : null
+  const clip = clipId ? store.getClipById(clipId) ?? null : null
   if (!clip) {
-    contextMenuClip.value = null
+    contextMenuClipId.value = null
     event.preventDefault()
     event.stopPropagation()
     event.stopImmediatePropagation()
     return
   }
   store.selectedClipId.value = clip.id
-  contextMenuClip.value = clip
+  contextMenuClipId.value = clip.id
 }
 </script>
 

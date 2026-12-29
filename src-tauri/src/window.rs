@@ -763,17 +763,27 @@ fn capture_previous_window() -> Option<PreviousWindow> {
     #[cfg(target_os = "linux")]
     {
         if crate::paste::current_session_type() == "x11" {
-            // Chain both subcommands into one process spawn so warm reveal never pays
-            // for two sequential X11 CLI round-trips before showing the window.
-            let output = std::process::Command::new("xdotool")
+            // Try chaining both subcommands into one spawn first; if xdotool is older
+            // (Ubuntu / Pop!_OS 22.04 ships 3.20160805 without `getwindowclassname`),
+            // fall back to `xdotool getactivewindow` + `xprop` via `x11_window_class`.
+            let (id, chained_class) = match std::process::Command::new("xdotool")
                 .args(["getactivewindow", "getwindowclassname"])
                 .output()
-                .ok()?;
-            if !output.status.success() {
-                return None;
-            }
-            let (id, chained_class) =
-                parse_xdotool_active_window_output(&String::from_utf8_lossy(&output.stdout))?;
+            {
+                Ok(output) if output.status.success() => {
+                    parse_xdotool_active_window_output(&String::from_utf8_lossy(&output.stdout))?
+                }
+                _ => {
+                    let fallback = std::process::Command::new("xdotool")
+                        .arg("getactivewindow")
+                        .output()
+                        .ok()?;
+                    if !fallback.status.success() {
+                        return None;
+                    }
+                    parse_xdotool_active_window_output(&String::from_utf8_lossy(&fallback.stdout))?
+                }
+            };
             let raw_class = chained_class.or_else(|| crate::clipboard::x11_window_class(&id));
             if let Some(ref cls) = raw_class
                 && (cls.eq_ignore_ascii_case("tote")

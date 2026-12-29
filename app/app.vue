@@ -4,7 +4,7 @@ const store = useToteStore()
 </script>
 
 <template>
-  <UApp :toaster="{ position: 'bottom-right', duration: 2200, progress: false }">
+  <UApp :toaster="{ position: 'bottom-right', duration: 2200, progress: false, max: 3 }">
     <div role="status" aria-live="polite" aria-atomic="true" class="sr-only">
       {{ store.liveAnnouncement.value }}
     </div>

@@ -35,6 +35,9 @@ function handleAnnotatedSaved(updated: import('~/types/tote').Clip) {
 }
 
 onBeforeUnmount(() => {
+  if (store.editingClip.value) {
+    store.editingClip.value = false
+  }
   if (copiedFieldTimer) {
     clearTimeout(copiedFieldTimer)
     copiedFieldTimer = null
@@ -130,9 +133,22 @@ watch(() => clip.value?.id, (nextId, prevId) => {
   }
 })
 
-watch(() => store.editingClip.value, (editing) => {
-  if (editing && clip.value) {
-    if (pendingDraftRestore.value?.clipId === clip.value.id) {
+let editHydratedForClipId: string | null = null
+
+watch(
+  [() => store.editingClip.value, () => clip.value?.id, () => clip.value?.summary],
+  ([editing, id, isSummary]) => {
+    if (!editing || !clip.value || !id) {
+      editHydratedForClipId = null
+      return
+    }
+    if (isSummary) {
+      void store.ensureClipLoaded(clip.value)
+      return
+    }
+    if (editHydratedForClipId === id) return
+    editHydratedForClipId = id
+    if (pendingDraftRestore.value?.clipId === id) {
       draftContent.value = pendingDraftRestore.value.draft
       editingOriginalContent.value = pendingDraftRestore.value.original
       pendingDraftRestore.value = null
@@ -141,8 +157,9 @@ watch(() => store.editingClip.value, (editing) => {
       draftContent.value = clip.value.content
       editingOriginalContent.value = clip.value.content
     }
-  }
-})
+  },
+  { immediate: true },
+)
 
 const COLOR_FORMAT_ORDER: Array<keyof ParsedColor> = ['hex', 'rgb', 'hsl']
 

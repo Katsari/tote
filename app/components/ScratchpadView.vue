@@ -35,7 +35,7 @@ const editorContent = ref<string>(
 const tabLanguageModes = reactive<Record<string, EditorLangMode>>({})
 const renamingPadId = ref<string | null>(null)
 const renameDraft = ref('')
-const saveState = ref<'idle' | 'saving' | 'saved'>('idle')
+const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
 const copiedTab = ref(false)
 const addingTab = ref(false)
 const deletingTab = ref(false)
@@ -65,7 +65,7 @@ watch(
     }
     else {
       const active = pads.find(p => p.id === activePadId.value)
-      if (active && saveState.value !== 'saving' && active.content !== editorContent.value) {
+      if (active && saveState.value !== 'saving' && saveState.value !== 'error' && active.content !== editorContent.value) {
         editorContent.value = active.content
       }
     }
@@ -185,7 +185,7 @@ async function flushPendingSave() {
       inFlightSaves.delete(job.id)
     }
     if (activePadId.value === job.id) {
-      saveState.value = 'idle'
+      saveState.value = 'error'
     }
     toast.add({
       title: 'Could not save tab',
@@ -231,6 +231,13 @@ async function addTab() {
     const nextNum = store.scratchpads.value.length + 1
     const created = await store.createScratchpad(`Tab ${nextNum}`)
     activePadId.value = created.id
+  }
+  catch (err) {
+    toast.add({
+      title: 'Could not create tab',
+      description: formatUserError(err, 'Try again in a moment.'),
+      color: 'error',
+    })
   }
   finally {
     addingTab.value = false
@@ -319,6 +326,15 @@ async function removeTab(padId?: string) {
       langMode: tabLanguageModes[pad.id],
     }
 
+    const ok = await store.deleteScratchpad(pad.id)
+    if (!ok) {
+      toast.add({
+        title: 'Could not close tab',
+        description: 'Try closing the tab again.',
+        color: 'error',
+      })
+      return
+    }
     if (pendingSave?.id === pad.id) {
       if (pendingSaveTimer) {
         clearTimeout(pendingSaveTimer)
@@ -328,7 +344,6 @@ async function removeTab(padId?: string) {
     }
     inFlightSaves.delete(pad.id)
     delete tabLanguageModes[pad.id]
-    await store.deleteScratchpad(pad.id)
     if (wasActive) {
       const remaining = store.scratchpads.value
       const nextPad = remaining[Math.min(padIndex, remaining.length - 1)] ?? remaining[0]
@@ -365,6 +380,13 @@ async function removeTab(padId?: string) {
           },
         },
       ],
+    })
+  }
+  catch (err) {
+    toast.add({
+      title: 'Could not close tab',
+      description: formatUserError(err, 'Try again in a moment.'),
+      color: 'error',
     })
   }
   finally {
@@ -537,7 +559,7 @@ async function cleanupActiveTab() {
             :key="saveState"
             class="tote-meta-mono pr-1 text-[11px] text-[var(--tote-text-muted)]"
           >
-            {{ saveState === 'saving' ? 'Saving...' : 'Saved' }}
+            {{ saveState === 'saving' ? 'Saving...' : saveState === 'error' ? 'Save failed' : 'Saved' }}
           </span>
         </Transition>
 

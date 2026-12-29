@@ -8,7 +8,17 @@ import { useToteSettings } from '~/composables/useToteSettings'
 
 export const useToteStore = createSharedComposable(() => {
   const bridge = useToteBridge()
-  const toast = useToast()
+  const rawToast = useToast()
+  const toast: ReturnType<typeof useToast> = {
+    ...rawToast,
+    add(item) {
+      if (item.id !== undefined) {
+        return rawToast.add(item)
+      }
+      const key = `${item.color ?? 'default'}:${item.title ?? ''}:${item.description ?? ''}`
+      return rawToast.add({ ...item, id: key })
+    },
+  }
   const runtimeConfig = useRuntimeConfig()
 
   const activeTab = ref<ToteTab>('clips')
@@ -35,6 +45,12 @@ export const useToteStore = createSharedComposable(() => {
   const revealTick = ref(0)
   const scrollTopTick = ref(0)
   const liveAnnouncement = ref('')
+
+  watch([previewOpen, activeTab], ([isPreviewOpen, tab]) => {
+    if (!isPreviewOpen || tab !== 'clips') {
+      editingClip.value = false
+    }
+  })
 
   let announceTimer: ReturnType<typeof setTimeout> | null = null
   let announceRafId: number | null = null
@@ -124,7 +140,7 @@ export const useToteStore = createSharedComposable(() => {
     // paints on the first frame without waiting on OCR probing or secondary tabs.
     const [h, settings] = await Promise.all([
       bridge.getHealth().catch(() => null),
-      bridge.getAppSettings().catch(() => null),
+      settingsStore.refreshAppSettings(),
       preloadImageResolver(),
       clipsStore.refreshClips(),
       clipsStore.refreshCollections(),
@@ -140,7 +156,6 @@ export const useToteStore = createSharedComposable(() => {
     const appVersion = h?.version || runtimeConfig.public.appVersion
     settingsStore.scheduleAutoUpdateCheck(appVersion)
     if (settings) {
-      settingsStore.applyLoadedAppSettings(settings)
       clipsStore.reorderClips()
     }
 

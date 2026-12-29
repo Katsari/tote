@@ -225,6 +225,25 @@ impl Db {
         )?;
         self.ensure_column("mcp_clients", "allowed_collections", "TEXT")?;
 
+        // Deduplicate any historical case-insensitive duplicate client names (keeping the
+        // earliest approved row, or earliest row overall) before enforcing uniqueness.
+        self.conn.execute_batch(
+            "DELETE FROM mcp_clients
+             WHERE id NOT IN (
+                 SELECT id FROM (
+                     SELECT id,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY LOWER(name)
+                                ORDER BY approved DESC, created_at ASC, rowid ASC
+                            ) AS rn
+                     FROM mcp_clients
+                 )
+                 WHERE rn = 1
+             );
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_clients_name_nocase
+                 ON mcp_clients(LOWER(name));",
+        )?;
+
         scratchpad::seed_scratchpads(&self.conn)?;
         clips::seed_collections(&self.conn)?;
         Ok(())

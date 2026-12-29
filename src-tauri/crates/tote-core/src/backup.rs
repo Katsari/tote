@@ -116,10 +116,14 @@ pub fn export_encrypted_backup(
         let Some(raw_path) = clip.image_path.as_deref() else {
             continue;
         };
-        let path = Path::new(raw_path);
-        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+        let Some(file_name) = raw_path
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+        else {
             continue;
         };
+        let path = Path::new(raw_path);
         if !seen_files.insert(file_name.to_string()) {
             continue;
         }
@@ -173,7 +177,9 @@ pub fn export_encrypted_backup(
     let encoded = serde_json::to_vec_pretty(&envelope)
         .map_err(|err| ToteError::InvalidInput(format!("Could not encode backup file: {err}")))?;
 
-    if let Some(parent) = dest_path.parent() {
+    if let Some(parent) = dest_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(dest_path, encoded)?;
@@ -241,11 +247,17 @@ pub fn import_encrypted_backup(
     let mut restored_clips = 0usize;
     for clip in &payload.clips {
         let remapped_image = clip.image_path.as_deref().and_then(|raw_path| {
-            let name = Path::new(raw_path).file_name()?.to_str()?;
+            let name = raw_path
+                .rsplit(['/', '\\'])
+                .next()
+                .filter(|n| !n.is_empty() && *n != "." && *n != "..")?;
             Some(images_dir.join(name).to_string_lossy().into_owned())
         });
+        let existing_same_id = db.get_clip(&clip.id)?.is_some();
         let new_clip = NewClip {
-            id: Some(clip.id.clone()),
+            // Avoid PK collisions if a clip with the same ID was edited/annotated locally
+            // (giving it a different content_hash) since this backup was exported.
+            id: (!existing_same_id).then(|| clip.id.clone()),
             kind: clip.kind,
             content: clip.content.clone(),
             preview: clip.preview.clone(),
@@ -263,14 +275,24 @@ pub fn import_encrypted_backup(
             mcp_shared: clip.mcp_shared,
             expires_at: clip.expires_at,
         };
-        if db.upsert_clip_at(new_clip, clip.updated_at).is_ok() {
-            restored_clips += 1;
-        }
+        db.upsert_clip_at(new_clip, clip.updated_at)?;
+        restored_clips += 1;
     }
 
     let mut restored_pads = 0usize;
+    let existing_pads = db.list_scratchpads()?;
+    let mut updated_pad_ids = HashSet::new();
     for pad in &payload.scratchpads {
-        if let Some(existing) = db.get_scratchpad_by_title(&pad.title)? {
+        let matched = existing_pads
+            .iter()
+            .find(|p| p.id == pad.id && !updated_pad_ids.contains(&p.id))
+            .or_else(|| {
+                existing_pads.iter().find(|p| {
+                    p.title.eq_ignore_ascii_case(&pad.title) && !updated_pad_ids.contains(&p.id)
+                })
+            });
+        if let Some(existing) = matched {
+            updated_pad_ids.insert(existing.id.clone());
             if !pad.content.trim().is_empty() {
                 db.save_scratchpad(
                     &existing.id,
@@ -281,6 +303,7 @@ pub fn import_encrypted_backup(
             }
         } else {
             let created = db.create_scratchpad(&pad.title)?;
+            updated_pad_ids.insert(created.id.clone());
             db.save_scratchpad(
                 &created.id,
                 Some(&pad.title),
@@ -338,13 +361,52 @@ mod tests {
         let dst_images = base.join("dst-images");
         std::fs::create_dir_all(&src_images).unwrap();
 
+        let png_bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+        std::fs::write(src_images.join("win-shot.png"), &png_bytes).unwrap();
+
         let db1 = Db::open_in_memory().unwrap();
         let ts = now_ms();
         let mut clip =
             NewClip::from_text("SELECT * FROM users;".into(), Some("DataGrip".into()), ts);
+        clip.id = Some("clip-edited-id".into());
         clip.pinned = true;
+        clip.mcp_shared = true;
         clip.collection = Some("SQL".into());
         db1.upsert_clip_at(clip, ts).unwrap();
+
+        // Image clip with a Windows-style path to verify cross-platform basename export + remap.
+        db1.upsert_clip_at(
+            NewClip {
+                id: Some("img-win-1".into()),
+                kind: crate::classifier::ClipKind::Image,
+                content: "Image 2×2".into(),
+                preview: "Image 2×2".into(),
+                language: Some("IMG".into()),
+                image_path: Some(r"C:\Users\alice\AppData\Local\tote\images\win-shot.png".into()),
+                width: Some(2),
+                height: Some(2),
+                byte_size: png_bytes.len() as i64,
+                ocr_text: None,
+                html_content: None,
+                source_app: Some("Snipping Tool".into()),
+                content_hash: "hash-win-shot".into(),
+                pinned: false,
+                collection: None,
+                mcp_shared: true,
+                expires_at: None,
+            },
+            ts + 1,
+        )
+        .unwrap();
+
+        // Two distinct scratchpads sharing the same title must both survive round-trip.
+        let pad1 = db1.create_scratchpad("Notes").unwrap();
+        db1.save_scratchpad(&pad1.id, Some("Notes"), "First pad body", Some(true))
+            .unwrap();
+        let pad2 = db1.create_scratchpad("Notes").unwrap();
+        db1.save_scratchpad(&pad2.id, Some("Notes"), "Second pad body", Some(false))
+            .unwrap();
+
         db1.set_setting(setting_keys::AI_API_KEY, "sk-secret-do-not-export")
             .unwrap();
         db1.set_setting(setting_keys::AI_TRANSLATE_TARGET, "French")
@@ -364,16 +426,60 @@ mod tests {
         let archive = base.join("export.tote-backup");
         let exported =
             export_encrypted_backup(&db1, &src_images, &archive, "correct-horse-battery").unwrap();
-        assert_eq!(exported.clip_count, 1);
+        assert_eq!(exported.clip_count, 2);
+        assert_eq!(exported.image_count, 1);
         assert_eq!(exported.rule_count, 1);
 
+        // Pre-seed db2 with a locally edited clip sharing the same ID (`clip-edited-id`)
+        // but a different content_hash, plus a matching-title scratchpad, to verify zero PK collisions.
         let db2 = Db::open_in_memory().unwrap();
+        let mut local_edit = NewClip::from_text(
+            "SELECT id FROM users WHERE active = 1;".into(),
+            Some("DataGrip".into()),
+            ts + 100,
+        );
+        local_edit.id = Some("clip-edited-id".into());
+        db2.upsert_clip_at(local_edit, ts + 100).unwrap();
+
         assert!(import_encrypted_backup(&db2, &dst_images, &archive, "wrong-passphrase").is_err());
 
         let imported =
             import_encrypted_backup(&db2, &dst_images, &archive, "correct-horse-battery").unwrap();
-        assert_eq!(imported.clip_count, 1);
+        assert_eq!(imported.clip_count, 2);
+        assert_eq!(imported.image_count, 1);
         assert_eq!(imported.rule_count, 1);
+
+        // Cross-platform image file restored and path remapped into dst_images.
+        let restored_img_path = dst_images.join("win-shot.png");
+        assert_eq!(std::fs::read(&restored_img_path).unwrap(), png_bytes);
+        let restored_img_clip = db2.get_clip("img-win-1").unwrap().unwrap();
+        assert_eq!(
+            restored_img_clip.image_path.as_deref(),
+            Some(restored_img_path.to_string_lossy().as_ref())
+        );
+        assert!(restored_img_clip.mcp_shared);
+
+        // Both the locally edited clip and the backed-up version exist (no PK collision), with mcp_shared preserved.
+        let all_clips = db2.list_all_clips_for_backup().unwrap();
+        let sql_clip = all_clips
+            .iter()
+            .find(|c| c.content == "SELECT * FROM users;")
+            .expect("backed-up SQL clip should be imported");
+        assert!(sql_clip.mcp_shared);
+        assert!(sql_clip.pinned);
+        assert_ne!(sql_clip.id, "clip-edited-id");
+
+        // Both duplicate-titled scratchpads preserved without overwriting each other.
+        let pads = db2.list_scratchpads().unwrap();
+        let note_bodies: Vec<&str> = pads
+            .iter()
+            .filter(|p| p.title == "Notes")
+            .map(|p| p.content.as_str())
+            .collect();
+        assert!(note_bodies.contains(&"First pad body"));
+        assert!(note_bodies.contains(&"Second pad body"));
+
+        // Settings restored except sensitive AI_API_KEY.
         assert_eq!(
             db2.get_setting(setting_keys::AI_TRANSLATE_TARGET)
                 .unwrap()
@@ -381,6 +487,47 @@ mod tests {
             Some("French")
         );
         assert_eq!(db2.get_setting(setting_keys::AI_API_KEY).unwrap(), None);
+
+        // Tampered archive containing a path-traversal image entry must never write outside dst_images.
+        let tampered_archive = base.join("tampered.tote-backup");
+        let tampered_payload = BackupPayload {
+            version: BACKUP_VERSION,
+            exported_at: ts,
+            clips: Vec::new(),
+            images: vec![BackupImage {
+                file_name: "../escape.png".into(),
+                data_b64: B64.encode(&png_bytes),
+            }],
+            scratchpads: Vec::new(),
+            rules: Vec::new(),
+            settings: HashMap::new(),
+        };
+        let salt = [7u8; SALT_LEN];
+        let nonce_bytes = [9u8; NONCE_LEN];
+        let key = derive_key("correct-horse-battery", &salt).unwrap();
+        let ct = ChaCha20Poly1305::new(&key.into())
+            .encrypt(
+                Nonce::from_slice(&nonce_bytes),
+                serde_json::to_vec(&tampered_payload).unwrap().as_ref(),
+            )
+            .unwrap();
+        let env = BackupEnvelope {
+            version: BACKUP_VERSION,
+            kdf: "argon2id".into(),
+            salt_b64: B64.encode(salt),
+            nonce_b64: B64.encode(nonce_bytes),
+            ciphertext_b64: B64.encode(ct),
+        };
+        std::fs::write(&tampered_archive, serde_json::to_vec(&env).unwrap()).unwrap();
+        let tampered_res = import_encrypted_backup(
+            &db2,
+            &dst_images,
+            &tampered_archive,
+            "correct-horse-battery",
+        )
+        .unwrap();
+        assert_eq!(tampered_res.image_count, 0);
+        assert!(!base.join("escape.png").exists());
 
         let _ = std::fs::remove_dir_all(&base);
     }

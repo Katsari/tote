@@ -193,16 +193,44 @@ export function countBundleItems(markdown: string): number {
 
   // Clean adaptive format: fenced blocks, **Screenshot** blocks, bullet items, and text blocks.
   let count = 0
-  let inFence = false
-  let fenceMarker = ''
+  let fenceChar = ''
+  let fenceLen = 0
   let inScreenshot = false
   let inParagraph = false
   let hasDivider = false
 
+  const matchFenceOpen = (line: string): [string, number] | null => {
+    const ch = line[0]
+    if (ch !== '`' && ch !== '~') return null
+    let len = 0
+    while (len < line.length && line[len] === ch) len += 1
+    return len >= 3 ? [ch, len] : null
+  }
+  const isFenceClose = (line: string, ch: string, minLen: number): boolean => {
+    let len = 0
+    while (len < line.length && line[len] === ch) len += 1
+    return len >= minLen && line.slice(len).trim() === ''
+  }
+
   const lines = markdown.split(/\r?\n/)
+  let scanChar = ''
+  let scanLen = 0
   for (const rawLine of lines) {
     const line = rawLine.trim()
-    if (line === '---' && !inFence) {
+    if (scanLen > 0) {
+      if (isFenceClose(line, scanChar, scanLen)) {
+        scanChar = ''
+        scanLen = 0
+      }
+      continue
+    }
+    const open = matchFenceOpen(line)
+    if (open) {
+      scanChar = open[0]
+      scanLen = open[1]
+      continue
+    }
+    if (line === '---') {
       hasDivider = true
       break
     }
@@ -213,16 +241,17 @@ export function countBundleItems(markdown: string): number {
   let inDividedText = false
   for (const rawLine of lines) {
     const line = rawLine.trim()
-    if (inFence) {
-      if (line.startsWith(fenceMarker)) {
-        inFence = false
-        fenceMarker = ''
+    if (fenceLen > 0) {
+      if (isFenceClose(line, fenceChar, fenceLen)) {
+        fenceChar = ''
+        fenceLen = 0
       }
       continue
     }
-    if (line.startsWith('```') || line.startsWith('~~~')) {
-      inFence = true
-      fenceMarker = line.slice(0, 3)
+    const open = matchFenceOpen(line)
+    if (open) {
+      fenceChar = open[0]
+      fenceLen = open[1]
       inScreenshot = false
       inParagraph = false
       inDividedText = false

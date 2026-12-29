@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import type { AppSettings, Clip, HealthStatus, McpAuditEntry, ToteTab } from '~/types/tote'
@@ -246,18 +244,58 @@ describe('settings persistence safety', () => {
     })
 
     await store.setShowShortcutBar(false)
+    const saved = await store.saveAppSettings({ ...DEFAULT_APP_SETTINGS, historyLimit: 100 })
+    expect(saved).toBe(false)
     expect(setAppSettings).not.toHaveBeenCalled()
   })
 
-  it('declares SettingsModal refs before its immediate open watcher and flushes saves on unmount', () => {
-    const source = readFileSync(resolve(process.cwd(), 'app/components/SettingsModal.vue'), 'utf8')
-    const aiTestDecl = source.indexOf('const aiTestStatus = ref')
-    const openWatch = source.indexOf('watch(open,')
-    expect(aiTestDecl).toBeGreaterThan(-1)
-    expect(openWatch).toBeGreaterThan(aiTestDecl)
+  it('prevents a stale refreshAppSettings call from overwriting a newer settings write', async () => {
+    const initial: AppSettings = {
+      ...DEFAULT_APP_SETTINGS,
+      aiApiKey: 'sk-old',
+      historyLimit: 500,
+    }
+    const updated: AppSettings = {
+      ...initial,
+      aiApiKey: 'sk-new',
+      historyLimit: 1000,
+    }
 
-    const unmountBlock = source.slice(source.indexOf('onBeforeUnmount(() => {'), source.indexOf('onBeforeUnmount(() => {') + 160)
-    expect(unmountBlock).toContain('flushPendingSave()')
-    expect(unmountBlock.indexOf('flushPendingSave()')).toBeLessThan(unmountBlock.indexOf('clearTimers()'))
+    let resolveStale!: (value: AppSettings) => void
+    let callCount = 0
+    const getAppSettings = vi.fn(() => {
+      callCount += 1
+      if (callCount === 1) return Promise.resolve(initial)
+      return new Promise<AppSettings>((resolve) => {
+        resolveStale = resolve
+      })
+    })
+    const setAppSettings = vi.fn(async (next: AppSettings) => ({ ...next }))
+    const bridge = {
+      getAppSettings,
+      setAppSettings,
+      getHealth: vi.fn(async () => null),
+    } as unknown as ToteBridge
+
+    const store = useToteSettings({
+      bridge,
+      toast: { add: vi.fn() } as unknown as ReturnType<typeof useToast>,
+      docked: ref(false),
+      health: ref<HealthStatus | null>(null),
+    })
+
+    await store.refreshAppSettings()
+    expect(store.appSettings.value.aiApiKey).toBe('sk-old')
+
+    // Start a slow background refresh, then commit a newer write before it resolves.
+    const staleRefresh = store.refreshAppSettings()
+    const ok = await store.saveAppSettings(updated, { silent: true })
+    expect(ok).toBe(true)
+    expect(store.appSettings.value.aiApiKey).toBe('sk-new')
+
+    resolveStale(initial)
+    await staleRefresh
+    expect(store.appSettings.value.aiApiKey).toBe('sk-new')
+    expect(store.appSettings.value.historyLimit).toBe(1000)
   })
 })

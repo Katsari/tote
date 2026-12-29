@@ -297,4 +297,99 @@ mod tests {
         db.apply_collection_rules(&mut term_clip, now).unwrap();
         assert_eq!(term_clip.expires_at, Some(now + 30 * 60_000));
     }
+
+    #[test]
+    fn auto_rules_handle_disabled_domain_boundary_invalid_regex_precedence_and_pruning_protection()
+    {
+        let db = Db::open_in_memory().unwrap();
+
+        // Invalid regex is rejected at upsert time.
+        assert!(
+            db.upsert_collection_rule(&CollectionRuleInput {
+                id: None,
+                name: "Bad regex".into(),
+                enabled: true,
+                match_source_app: None,
+                match_url_domain: None,
+                match_regex: Some("[unclosed".into()),
+                target_collection: Some("Work".into()),
+                expire_after_minutes: None,
+            })
+            .is_err()
+        );
+
+        // Disabled rule must never match.
+        db.upsert_collection_rule(&CollectionRuleInput {
+            id: None,
+            name: "Disabled rule".into(),
+            enabled: false,
+            match_source_app: Some("Firefox".into()),
+            match_url_domain: None,
+            match_regex: None,
+            target_collection: Some("DisabledCol".into()),
+            expire_after_minutes: Some(1),
+        })
+        .unwrap();
+
+        // Two matching rules: first matching target_collection wins, shortest expiry (min) wins.
+        db.upsert_collection_rule(&CollectionRuleInput {
+            id: None,
+            name: "GitHub primary".into(),
+            enabled: true,
+            match_source_app: None,
+            match_url_domain: Some("github.com".into()),
+            match_regex: None,
+            target_collection: Some("Work/GitHub".into()),
+            expire_after_minutes: Some(60),
+        })
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        db.upsert_collection_rule(&CollectionRuleInput {
+            id: None,
+            name: "GitHub shorter expiry".into(),
+            enabled: true,
+            match_source_app: Some("Firefox".into()),
+            match_url_domain: Some("github.com".into()),
+            match_regex: None,
+            target_collection: Some("Work/Secondary".into()),
+            expire_after_minutes: Some(15),
+        })
+        .unwrap();
+
+        let now = 1_700_000_000_000i64;
+        // Domain boundary: `notgithub.com` must NOT match `github.com`.
+        let mut spoof_domain = NewClip::from_text(
+            "https://notgithub.com/Katsari/tote".into(),
+            Some("Firefox".into()),
+            now,
+        );
+        db.apply_collection_rules(&mut spoof_domain, now).unwrap();
+        assert_eq!(spoof_domain.collection, None);
+        assert_eq!(spoof_domain.expires_at, None);
+
+        // Subdomain `gist.github.com` matches both rules: first collection + shortest expiry.
+        let mut gh_clip = NewClip::from_text(
+            "https://gist.github.com/Katsari/1234".into(),
+            Some("Firefox".into()),
+            now,
+        );
+        db.apply_collection_rules(&mut gh_clip, now).unwrap();
+        assert_eq!(gh_clip.collection.as_deref(), Some("Work/GitHub"));
+        assert_eq!(gh_clip.expires_at, Some(now + 15 * 60_000));
+
+        // Auto-collected clip is protected when history limit prunes uncollected clips.
+        let saved_collected = db.upsert_clip_at(gh_clip, now).unwrap();
+        db.upsert_clip_at(
+            NewClip::from_text("plain older".into(), None, now + 1),
+            now + 1,
+        )
+        .unwrap();
+        db.upsert_clip_at(
+            NewClip::from_text("plain newer".into(), None, now + 2),
+            now + 2,
+        )
+        .unwrap();
+        db.prune_excess_clips(1).unwrap();
+        assert!(db.get_clip(&saved_collected.id).unwrap().is_some());
+    }
 }

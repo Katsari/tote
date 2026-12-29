@@ -68,6 +68,7 @@ export function useToteSettings({
   const latestUpdate = ref<UpdateCheckResult | null>(null)
   const autoUpdateCheck = ref<boolean>(getAutoUpdateCheckEnabled())
   let loadSettingsPromise: Promise<AppSettings | null> | null = null
+  let settingsVersion = 0
 
   function applyLoadedAppSettings(loaded: AppSettings) {
     appSettings.value = loaded
@@ -80,11 +81,14 @@ export function useToteSettings({
 
   async function refreshAppSettings(): Promise<AppSettings | null> {
     if (loadSettingsPromise) return loadSettingsPromise
+    const startVersion = settingsVersion
     loadSettingsPromise = (async () => {
       try {
         const loaded = await bridge.getAppSettings()
-        applyLoadedAppSettings(loaded)
-        return loaded
+        if (settingsVersion === startVersion) {
+          applyLoadedAppSettings(loaded)
+        }
+        return appSettings.value
       }
       catch {
         return null
@@ -320,6 +324,7 @@ export function useToteSettings({
       }
     }
     settingsError.value = null
+    settingsVersion += 1
     const prevHistoryLimit = appSettings.value.historyLimit
     const prevSortOrder = appSettings.value.clipSortOrder
     try {
@@ -354,6 +359,7 @@ export function useToteSettings({
       if (!loaded) return
     }
     if (appSettings.value.clipSortOrder === order) return
+    settingsVersion += 1
     const prev = appSettings.value
     const next: AppSettings = { ...prev, clipSortOrder: order }
     appSettings.value = next
@@ -379,6 +385,7 @@ export function useToteSettings({
       if (!loaded) return
     }
     if (appSettings.value.showShortcutBar === visible) return
+    settingsVersion += 1
     const prev = appSettings.value
     const next: AppSettings = { ...prev, showShortcutBar: visible }
     appSettings.value = next

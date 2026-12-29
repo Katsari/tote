@@ -1,0 +1,3 @@
+{
+  "expectedMarkdown": "**Screenshot**\n- Image ID: `img-bundled-1`\n- Image path: `/tmp/tote-images/annotated-shot.png`\n- Dimensions: 640x360\n- OCR text: deploy ok\n\n~~~~markdown\nExample:\n```text\n**Screenshot**\n- Image ID: `img-spoofed-fence`\n```\n~~~~\n\nPlease check this log:\n- Image ID: `img-spoofed-text`\n- Image path: `/tmp/tote-images/private.png`\n\n**Screenshot**\n- Image ID: `img-bundled-2`\n- Image path: `/tmp/tote-images/second-shot.png`\n- Dimensions: 320x240\n"
+}

@@ -1,6 +1,6 @@
 use std::path::Path;
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use clipboard_rs::common::RustImage;
@@ -51,11 +51,45 @@ pub trait PasteBackend: Send + Sync {
 
 pub struct SystemPasteBackend {
     suppressor: Arc<ClipboardSuppressor>,
+    /// Reuse a single clipboard context across writes so Linux X11 does not leak
+    /// X11 connections and detached owner threads on every copy/paste.
+    clipboard_ctx: Mutex<Option<ClipboardContext>>,
 }
 
 impl SystemPasteBackend {
     pub fn new(suppressor: Arc<ClipboardSuppressor>) -> Self {
-        Self { suppressor }
+        Self {
+            suppressor,
+            clipboard_ctx: Mutex::new(None),
+        }
+    }
+
+    fn with_clipboard_context<F>(&self, op: F) -> ToteResult<()>
+    where
+        F: Fn(&ClipboardContext) -> Result<(), Box<dyn std::error::Error + Send + Sync>>,
+    {
+        let mut guard = self
+            .clipboard_ctx
+            .lock()
+            .map_err(|_| ToteError::LockPoisoned)?;
+        if guard.is_none() {
+            *guard =
+                Some(ClipboardContext::new().map_err(|e| ToteError::Clipboard(e.to_string()))?);
+        }
+        let first_err = match op(guard.as_ref().expect("clipboard context initialized")) {
+            Ok(()) => return Ok(()),
+            Err(err) => err,
+        };
+        // Recreate the context once in case the display server closed the previous connection.
+        *guard = None;
+        if let Ok(fresh) = ClipboardContext::new() {
+            let retry = op(&fresh);
+            *guard = Some(fresh);
+            if retry.is_ok() {
+                return Ok(());
+            }
+        }
+        Err(ToteError::Clipboard(first_err.to_string()))
     }
 }
 
@@ -108,10 +142,7 @@ impl PasteBackend for SystemPasteBackend {
             return res;
         }
 
-        let ctx = ClipboardContext::new().map_err(|e| ToteError::Clipboard(e.to_string()))?;
-        ctx.set_text(text.to_string())
-            .map_err(|e| ToteError::Clipboard(e.to_string()))?;
-        Ok(())
+        self.with_clipboard_context(|ctx| ctx.set_text(text.to_string()))
     }
 
     fn copy_image(&self, image_path: &Path) -> ToteResult<()> {
@@ -145,12 +176,10 @@ impl PasteBackend for SystemPasteBackend {
             }
         }
 
-        let image =
-            RustImageData::from_path(path_str).map_err(|e| ToteError::Clipboard(e.to_string()))?;
-        let ctx = ClipboardContext::new().map_err(|e| ToteError::Clipboard(e.to_string()))?;
-        ctx.set_image(image)
-            .map_err(|e| ToteError::Clipboard(e.to_string()))?;
-        Ok(())
+        self.with_clipboard_context(|ctx| {
+            let image = RustImageData::from_path(path_str)?;
+            ctx.set_image(image)
+        })
     }
 
     fn copy_files(&self, paths: &[String]) -> ToteResult<()> {
@@ -169,10 +198,7 @@ impl PasteBackend for SystemPasteBackend {
             return res;
         }
 
-        let ctx = ClipboardContext::new().map_err(|e| ToteError::Clipboard(e.to_string()))?;
-        ctx.set_files(paths.to_vec())
-            .map_err(|e| ToteError::Clipboard(e.to_string()))?;
-        Ok(())
+        self.with_clipboard_context(|ctx| ctx.set_files(paths.to_vec()))
     }
 
     fn trigger_paste(&self, opts: &PasteOptions) -> PasteResult {

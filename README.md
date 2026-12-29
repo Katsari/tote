@@ -36,7 +36,7 @@ https://github.com/user-attachments/assets/1b4e6373-3fcc-403b-9ed2-bdcdc48cea74
 - ✨ **Optional AI actions:** Run built-in or custom AI prompts on any clip without switching apps, using your own API key (OpenAI, Anthropic, Gemini, OpenRouter, or local Ollama). Tote removes secrets before sending.
 - 📁 **Collections and rules:** Group clips into nested collections (`Work/Notes`) and set rules to sort or expire new clips by app, domain, or regex.
 - 📝 **Scratchpad and Context Bundles:** Keep up to 5 scratchpad tabs to draft snippets before pasting, or mark clips with `Ctrl+B` to combine them into one Markdown bundle.
-- 🔌 **Local MCP server:** Connects coding agents (`tote-mcp`) to the clips, screenshots, and Context Bundles you approve. Agents can also send text or images back to your shelf, and Tote removes secrets before anything is shared.
+- 🔌 **Local MCP server:** Connects coding agents (`tote-mcp`) to the clips, screenshots, and Context Bundles you explicitly share. Agents can also send text or images back to your shelf, and Tote removes secrets before anything is shared.
 
 ## Install
 
@@ -52,7 +52,7 @@ Works on Debian, Ubuntu, Fedora, openSUSE, Arch, and Omarchy. Installs `tote` an
 
 ### Windows
 
-Download and run `Tote_<version>_x64.msi` from [GitHub Releases](https://github.com/Katsari/tote/releases/latest). The `.msi` installs `tote` and `tote-mcp` and upgrades cleanly in place when a new version comes out.
+Download and run `Tote_<version>_x64.msi` from [GitHub Releases](https://github.com/Katsari/tote/releases/latest). The `.msi` installs `tote` and `tote-mcp`. After installing, Tote checks for updates daily and lets you install signed updates from **Settings** (under **About**).
 
 > [!NOTE]
 > The Windows installer is not code-signed yet. If Windows SmartScreen warns you, select **More info** and then **Run anyway**.
@@ -136,13 +136,13 @@ Tote removes secrets before text leaves over MCP. Each client has its own permis
 | Copy selected clip | `Ctrl+Enter` |
 | Paste as plain text or file path | `Shift+Enter` |
 | Quick paste top 9 | `1` to `9` (or `Alt+1` to `9` while searching) |
-| Preview selected clip | `Ctrl+Space` or double-click |
-| Edit clip or annotate image | `Ctrl+E` |
+| Preview selected clip | `Ctrl+Space`, `Right arrow`, or double-click |
+| Edit clip or annotate image | `Ctrl+E` or `E` |
 | Transform menu | `Ctrl+K` |
 | Convert clip to Markdown | `Ctrl+M` |
 | Pin or unpin clip | `Ctrl+P` |
 | Add or remove clip in Context Bundle | `Ctrl+B` |
-| Delete clip (with Undo) | `Del` or `Ctrl+Backspace` |
+| Delete clip | `Del` or `Ctrl+Backspace` |
 | Switch views (Clips, Scratchpad, MCP) | `Ctrl+1`, `Ctrl+2`, `Ctrl+3` |
 | Keep window open | `Ctrl+D` |
 | Switch light or dark theme | `Ctrl+Shift+T` |

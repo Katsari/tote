@@ -1,4 +1,4 @@
-import type { Ref } from 'vue'
+import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import type {
   Clip,
   ClipFilter,
@@ -71,8 +71,14 @@ export function useToteClips({
   const clipUndoStacks = new Map<string, string[]>()
   const inFlightDeletes = new Set<string>()
   const hydratingPromises = new Map<string, Promise<Clip | null>>()
+  const DELETE_TOAST_ID = 'tote-clip-deleted'
+  let deletedBatch: { count: number, restorable: Clip[] } = { count: 0, restorable: [] }
   let undoingTransform = false
   let refreshSeq = 0
+
+  function clearDeletedBatch() {
+    deletedBatch = { count: 0, restorable: [] }
+  }
 
   function triggerClipPulse(clipId: string) {
     if (pulseTimer) {
@@ -130,6 +136,7 @@ export function useToteClips({
     }
     pendingImageCleanups.clear()
     clipUndoStacks.clear()
+    clearDeletedBatch()
   }
 
   function cancelPendingImageCleanup(clipId: string) {
@@ -481,26 +488,37 @@ export function useToteClips({
     selectIndex(next)
   }
 
-  async function pasteClip(clip: Clip, options?: PasteOptions) {
-    if (!options?.skipTemplate && clip.pinned && (clip.kind === 'text' || clip.kind === 'code')) {
-      const fullClip = clip.summary ? (await bridge.getClip(clip.id)) ?? clip : clip
-      const vars = extractTemplateVariables(fullClip.content)
-      if (vars.length > 0 && onTemplateFillRequested) {
-        onTemplateFillRequested(fullClip, options)
-        return
-      }
-      if (hasTemplatePlaceholders(fullClip.content)) {
-        const rendered = renderTemplate(fullClip.content, {})
-        await writeSystemClipboard(rendered)
-        triggerClipPulse(fullClip.id)
-        triggerClipCopied(fullClip.id)
-        toast.add({ title: 'Snippet rendered and copied' })
-        return
-      }
-    }
+  async function resolveLatestClipboardText(excludeClipId?: string): Promise<string> {
+    const latest = clips.value.find(c => c.id !== excludeClipId && c.kind !== 'image' && c.kind !== 'file')
+    if (!latest) return ''
+    if (!latest.summary) return latest.content
+    const hydrated = await ensureClipLoaded(latest)
+    return hydrated && !hydrated.summary ? hydrated.content : ''
+  }
 
+  async function pasteClip(clip: Clip, options?: PasteOptions) {
     const startedAt = nowMs()
     try {
+      if (!options?.skipTemplate && clip.pinned && (clip.kind === 'text' || clip.kind === 'code')) {
+        const fullClip = clip.summary ? (await bridge.getClip(clip.id)) ?? clip : clip
+        const vars = extractTemplateVariables(fullClip.content)
+        if (vars.length > 0 && onTemplateFillRequested) {
+          onTemplateFillRequested(fullClip, options)
+          return
+        }
+        if (hasTemplatePlaceholders(fullClip.content)) {
+          const clipboardText = fullClip.content.includes('{{clipboard}}')
+            ? await resolveLatestClipboardText(fullClip.id)
+            : ''
+          const rendered = renderTemplate(fullClip.content, {}, { clipboard: clipboardText })
+          await writeSystemClipboard(rendered)
+          triggerClipPulse(fullClip.id)
+          triggerClipCopied(fullClip.id)
+          toast.add({ title: 'Snippet rendered and copied' })
+          return
+        }
+      }
+
       const res = await bridge.pasteClip(clip.id, options)
       logClientEvent('clip.paste', {
         clip: { id: clip.id, kind: clip.kind, byteSize: clip.byteSize },
@@ -564,30 +582,64 @@ export function useToteClips({
     await pasteClip(selectedClip.value, options)
   }
 
-  async function restoreClip(snapshot: Clip) {
-    try {
-      const restored = await bridge.restoreClip(snapshot)
+  async function restoreClips(snapshots: Clip[]) {
+    if (snapshots.length === 0) return
+    let lastRestored: Clip | null = null
+    let restoredCount = 0
+    let lastErr: unknown = null
+    for (const snapshot of snapshots) {
+      try {
+        lastRestored = await bridge.restoreClip(snapshot)
+        restoredCount += 1
+      }
+      catch (err) {
+        lastErr = err
+        logClientError('clip.restore', err, { clip: { id: snapshot.id, kind: snapshot.kind } })
+      }
+    }
+    if (restoredCount > 0) {
       await refreshClips()
-      selectedClipId.value = restored.id
+      if (lastRestored) {
+        selectedClipId.value = lastRestored.id
+      }
       void refreshCollections()
       onMcpChanged()
-      toast.add({ title: 'Clip restored' })
-    }
-    catch (err) {
-      logClientError('clip.restore', err, { clip: { id: snapshot.id, kind: snapshot.kind } })
       toast.add({
-        title: 'Could not restore clip',
-        description: formatUserError(err, 'Try again in a moment.'),
+        title: restoredCount === 1 ? 'Clip restored' : `${restoredCount} clips restored`,
+      })
+    }
+    if (lastErr && restoredCount < snapshots.length) {
+      toast.add({
+        title: restoredCount === 0 ? 'Could not restore clip' : 'Could not restore all clips',
+        description: formatUserError(lastErr, 'Try again in a moment.'),
         color: 'error',
       })
     }
   }
 
+  async function restoreClip(snapshot: Clip) {
+    await restoreClips([snapshot])
+  }
+
   async function deleteClip(clip: Clip) {
     if (inFlightDeletes.has(clip.id)) return
     inFlightDeletes.add(clip.id)
-    const snapshot: Clip = { ...clip }
     try {
+      // Hydrate summary rows before deleting so Undo never restores an empty-content shell.
+      let snapshot: Clip = { ...clip }
+      if (snapshot.summary) {
+        const hydrated = await ensureClipLoaded(snapshot)
+        if (hydrated && !hydrated.summary) {
+          snapshot = { ...hydrated }
+        }
+        else {
+          const fetched = await bridge.getClip(snapshot.id).catch(() => null)
+          if (fetched) {
+            snapshot = { ...fetched, summary: false }
+          }
+        }
+      }
+
       const ok = await bridge.deleteClip(clip.id)
       if (ok) {
         const idx = clipIndexById.value.get(clip.id) ?? -1
@@ -599,25 +651,41 @@ export function useToteClips({
           const nextIdx = Math.min(Math.max(idx, 0), next.length - 1)
           selectedClipId.value = next[nextIdx]?.id ?? null
         }
-        let undone = false
         if (snapshot.kind === 'image' && snapshot.imagePath) {
           scheduleImageCleanup(snapshot.id, snapshot.imagePath)
         }
+        deletedBatch.count += 1
+        if (!snapshot.summary) {
+          deletedBatch.restorable.push(snapshot)
+        }
+        const batchCount = deletedBatch.count
+        const restorableCount = deletedBatch.restorable.length
         toast.add({
-          title: 'Clip deleted',
-          actions: [
-            {
-              label: 'Undo',
-              color: 'neutral',
-              variant: 'soft',
-              onClick: () => {
-                if (undone) return
-                undone = true
-                cancelPendingImageCleanup(snapshot.id)
-                void restoreClip(snapshot)
-              },
-            },
-          ],
+          id: DELETE_TOAST_ID,
+          title: batchCount === 1 ? 'Clip deleted' : `${batchCount} clips deleted`,
+          // Toggle duration by 1ms on consecutive deletes so Reka UI resets the auto-dismiss timer.
+          duration: 3200 + (batchCount % 2),
+          'onUpdate:open': (open: boolean) => {
+            if (!open) clearDeletedBatch()
+          },
+          actions: restorableCount > 0
+            ? [
+                {
+                  label: 'Undo',
+                  color: 'neutral',
+                  variant: 'soft',
+                  onClick: () => {
+                    const toRestore = deletedBatch.restorable.slice()
+                    if (toRestore.length === 0) return
+                    clearDeletedBatch()
+                    for (const item of toRestore) {
+                      cancelPendingImageCleanup(item.id)
+                    }
+                    void restoreClips(toRestore)
+                  },
+                },
+              ]
+            : undefined,
         })
         onMcpChanged()
       }

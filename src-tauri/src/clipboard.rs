@@ -354,9 +354,10 @@ pub fn sweep_orphaned_images(
     let referenced_names: std::collections::HashSet<std::ffi::OsString> = referenced_paths
         .iter()
         .filter_map(|p| {
-            std::path::Path::new(p)
-                .file_name()
-                .map(|n| n.to_os_string())
+            p.rsplit(['/', '\\'])
+                .next()
+                .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+                .map(std::ffi::OsString::from)
         })
         .collect();
 

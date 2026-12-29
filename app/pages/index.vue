@@ -41,7 +41,91 @@ function handleGlobalContextMenu(event: MouseEvent) {
   event.preventDefault()
 }
 
+const templateFillClipboard = ref('')
+watch(
+  () => store.templateFillClip.value,
+  async (clip) => {
+    if (!clip || !clip.content.includes('{{clipboard}}')) {
+      templateFillClipboard.value = ''
+      return
+    }
+    const latest = store.clips.value.find(c => c.id !== clip.id && c.kind !== 'image' && c.kind !== 'file')
+    if (!latest) {
+      templateFillClipboard.value = ''
+      return
+    }
+    const hydrated = latest.summary ? await store.ensureClipLoaded(latest) : latest
+    templateFillClipboard.value = hydrated && !hydrated.summary ? hydrated.content : ''
+  },
+)
+
+function handleEscapeKey(event: KeyboardEvent) {
+  // Let nested popups (select lists, context menus, filter menus) dismiss before calling preventDefault.
+  if (hasOpenNestedPopup()) return
+  if (store.templateFillClip.value !== null) {
+    event.preventDefault()
+    store.templateFillClip.value = null
+    store.templateFillOptions.value = undefined
+    return
+  }
+  if (store.helpOpen.value) {
+    event.preventDefault()
+    store.helpOpen.value = false
+    return
+  }
+  if (store.settingsOpen.value) {
+    event.preventDefault()
+    store.settingsOpen.value = false
+    return
+  }
+  if (store.collectionManagerOpen.value) {
+    event.preventDefault()
+    store.collectionManagerOpen.value = false
+    return
+  }
+  if (store.collectionPickerClip.value !== null) {
+    event.preventDefault()
+    store.collectionPickerClip.value = null
+    return
+  }
+  if (store.paletteOpen.value) {
+    event.preventDefault()
+    store.paletteOpen.value = false
+    return
+  }
+  // Let self-managed modals (AI preview, image annotation) handle their own Escape without preventDefault.
+  if (hasAnyOpenDialog()) return
+  if (store.editingClip.value) {
+    event.preventDefault()
+    store.editingClip.value = false
+    return
+  }
+  if (store.activeTab.value !== 'clips') {
+    event.preventDefault()
+    store.activeTab.value = 'clips'
+    return
+  }
+  if (store.searchQuery.value) {
+    event.preventDefault()
+    store.searchQuery.value = ''
+    return
+  }
+  if (store.previewOpen.value) {
+    event.preventDefault()
+    store.previewOpen.value = false
+    return
+  }
+  if (!store.docked.value) {
+    event.preventDefault()
+    void store.hideWindow()
+  }
+}
+
 function handleGlobalKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    handleEscapeKey(event)
+    return
+  }
   if (event.key !== '?' || event.ctrlKey || event.metaKey || event.altKey) return
   if (isEditableTarget(event.target)) {
     const isEmptySearchInput = event.target instanceof HTMLInputElement
@@ -93,20 +177,40 @@ function toggleTheme() {
 }
 
 defineShortcuts({
-  meta_1: () => {
-    store.activeTab.value = 'clips'
+  meta_1: {
+    usingInput: true,
+    handler: () => {
+      if (hasAnyOpenDialog()) return
+      store.activeTab.value = 'clips'
+    },
   },
-  meta_2: () => {
-    store.activeTab.value = 'scratchpad'
+  meta_2: {
+    usingInput: true,
+    handler: () => {
+      if (hasAnyOpenDialog()) return
+      store.activeTab.value = 'scratchpad'
+    },
   },
-  meta_3: () => {
-    store.activeTab.value = 'mcp'
+  meta_3: {
+    usingInput: true,
+    handler: () => {
+      if (hasAnyOpenDialog()) return
+      store.activeTab.value = 'mcp'
+    },
   },
-  meta_d: () => {
-    void store.toggleDocked()
+  meta_d: {
+    usingInput: true,
+    handler: () => {
+      if (hasAnyOpenDialog()) return
+      void store.toggleDocked()
+    },
   },
-  meta_shift_t: () => {
-    toggleTheme()
+  meta_shift_t: {
+    usingInput: true,
+    handler: () => {
+      if (hasAnyOpenDialog()) return
+      toggleTheme()
+    },
   },
   meta_k: {
     usingInput: true,
@@ -154,7 +258,7 @@ defineShortcuts({
       if (store.settingsOpen.value) {
         store.settingsOpen.value = false
       }
-      else {
+      else if (!hasAnyOpenDialog()) {
         store.openSettings('general')
       }
     },
@@ -171,62 +275,6 @@ defineShortcuts({
         || hasAnyOpenDialog()
       ) return
       store.helpOpen.value = !store.helpOpen.value
-    },
-  },
-  'escape': {
-    usingInput: true,
-    handler: () => {
-      // Let nested popups (select lists, context menus, filter menus) dismiss before closing modals.
-      if (hasOpenNestedPopup()) {
-        return
-      }
-      if (store.templateFillClip.value !== null) {
-        store.templateFillClip.value = null
-        return
-      }
-      if (store.helpOpen.value) {
-        store.helpOpen.value = false
-        return
-      }
-      if (store.settingsOpen.value) {
-        store.settingsOpen.value = false
-        return
-      }
-      if (store.collectionManagerOpen.value) {
-        store.collectionManagerOpen.value = false
-        return
-      }
-      if (store.collectionPickerClip.value !== null) {
-        store.collectionPickerClip.value = null
-        return
-      }
-      if (store.paletteOpen.value) {
-        store.paletteOpen.value = false
-        return
-      }
-      // Let self-managed modals (AI preview, image annotation) handle their own Escape.
-      if (hasAnyOpenDialog()) {
-        return
-      }
-      if (store.editingClip.value) {
-        store.editingClip.value = false
-        return
-      }
-      if (store.activeTab.value !== 'clips') {
-        store.activeTab.value = 'clips'
-        return
-      }
-      if (store.searchQuery.value) {
-        store.searchQuery.value = ''
-        return
-      }
-      if (store.previewOpen.value) {
-        store.previewOpen.value = false
-        return
-      }
-      if (!store.docked.value) {
-        void store.hideWindow()
-      }
     },
   },
 })
@@ -290,6 +338,7 @@ defineShortcuts({
     <TemplateFillModal
       v-if="store.templateFillClip.value !== null"
       :clip="store.templateFillClip.value"
+      :clipboard-text="templateFillClipboard"
       :copy-only="Boolean(store.templateFillOptions.value?.copyOnly)"
       @close="() => {
         store.templateFillClip.value = null

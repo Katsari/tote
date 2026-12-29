@@ -123,14 +123,34 @@ function clientPermissionsOf(client: McpClient): McpClientPermissions {
   }
 }
 
-async function updateClientScope(
+const permissionQueues = new Map<string, Promise<void>>()
+
+function parseAllowedCollections(raw: string): string[] | null {
+  const parsed = raw
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+  return parsed.length > 0 ? parsed : null
+}
+
+function updateClientScope(
   client: McpClient,
   patch: Partial<McpClientPermissions>,
-) {
-  await store.setMcpClientPermissions(client.id, {
-    ...clientPermissionsOf(client),
-    ...patch,
+): Promise<void> {
+  const prev = permissionQueues.get(client.id) ?? Promise.resolve()
+  const next = prev.then(async () => {
+    const latest = store.mcpClients.value.find(c => c.id === client.id) ?? client
+    const pendingDraft = Object.prototype.hasOwnProperty.call(collectionDrafts.value, client.id)
+      ? parseAllowedCollections(collectionDrafts.value[client.id] ?? '')
+      : latest.allowedCollections
+    await store.setMcpClientPermissions(client.id, {
+      ...clientPermissionsOf(latest),
+      allowedCollections: pendingDraft,
+      ...patch,
+    })
   })
+  permissionQueues.set(client.id, next)
+  return next
 }
 
 function collectionInputValue(client: McpClient): string {
@@ -142,18 +162,19 @@ function collectionInputValue(client: McpClient): string {
 
 async function commitAllowedCollections(client: McpClient) {
   const raw = collectionInputValue(client)
-  const parsed = raw
-    .split(',')
-    .map(s => s.trim())
-    .filter(Boolean)
-  const nextList = parsed.length > 0 ? parsed : null
+  const nextList = parseAllowedCollections(raw)
   const prevJoined = (client.allowedCollections ?? []).join(', ')
   const nextJoined = (nextList ?? []).join(', ')
   if (prevJoined !== nextJoined) {
     collectionDrafts.value[client.id] = nextJoined
     await updateClientScope(client, { allowedCollections: nextList })
+    if (collectionDrafts.value[client.id] === nextJoined) {
+      delete collectionDrafts.value[client.id]
+    }
   }
-  delete collectionDrafts.value[client.id]
+  else {
+    delete collectionDrafts.value[client.id]
+  }
 }
 
 function clipSummaryMeta(clip: Clip): string {

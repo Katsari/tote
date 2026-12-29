@@ -228,6 +228,12 @@ fn append_mcp_scope_clauses(sql: &mut String, values: &mut Vec<Value>, query: &M
     }
 }
 
+fn extract_cross_platform_basename(path: &str) -> Option<&str> {
+    path.rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty() && *name != "." && *name != "..")
+}
+
 impl Db {
     fn ensure_collection_row(&self, path: &str, ts: i64) -> ToteResult<()> {
         if let Some(clean) = normalize_collection_path(path) {
@@ -271,12 +277,16 @@ impl Db {
                 "UPDATE clips
                  SET updated_at = ?1,
                      expires_at = CASE WHEN expires_at IS NOT NULL THEN ?2 ELSE expires_at END,
-                     source_app = COALESCE(?3, source_app),
+                     source_app = CASE
+                         WHEN source_app = ?9 THEN source_app
+                         ELSE COALESCE(?3, source_app)
+                     END,
                      mcp_shared = CASE WHEN ?4 = 1 THEN 1 ELSE mcp_shared END,
                      pinned = CASE WHEN ?5 = 1 THEN 1 ELSE pinned END,
                      collection = COALESCE(?6, collection),
-                     html_content = COALESCE(?7, html_content)
-                 WHERE id = ?8",
+                     html_content = COALESCE(?7, html_content),
+                     ocr_text = COALESCE(?8, ocr_text)
+                 WHERE id = ?10",
                 params![
                     ts,
                     input.expires_at,
@@ -285,6 +295,8 @@ impl Db {
                     bool_to_int(input.pinned),
                     normalized_collection,
                     input.html_content,
+                    input.ocr_text,
+                    crate::config::CONTEXT_BUNDLE_SOURCE_APP,
                     id
                 ],
             )?;
@@ -624,24 +636,25 @@ impl Db {
     }
 
     /// Checks whether any clip row currently references `path` (matching either
-    /// full path or filename inside `images_dir`).
+    /// full path or filename inside `images_dir`, across both `/` and `\` separators).
     pub fn is_image_path_referenced(&self, path: &str) -> ToteResult<bool> {
-        let filename = Path::new(path)
-            .file_name()
-            .and_then(|f| f.to_str())
-            .unwrap_or(path);
-        let suffix = format!("%/{filename}");
+        let filename = extract_cross_platform_basename(path).unwrap_or(path);
+        let slash_suffix = format!("%/{filename}");
+        let backslash_suffix = format!("%\\{filename}");
         let count: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM clips
-             WHERE image_path = ?1 OR image_path = ?2 OR image_path LIKE ?3",
-            params![path, filename, suffix],
+             WHERE image_path = ?1
+                OR image_path = ?2
+                OR image_path LIKE ?3
+                OR image_path LIKE ?4",
+            params![path, filename, slash_suffix, backslash_suffix],
             |r| r.get(0),
         )?;
         Ok(count > 0)
     }
 
-    /// Re-roots any image_path pointing outside `images_dir` when the matching
-    /// filename exists inside `images_dir` (e.g. after moving data directories).
+    /// Re-roots any image_path pointing outside `images_dir` (or carrying foreign
+    /// path separators) when the matching filename exists inside `images_dir`.
     pub fn repair_image_paths(&self, images_dir: &Path) -> ToteResult<usize> {
         let mut stmt = self.conn.prepare(
             "SELECT id, image_path FROM clips WHERE image_path IS NOT NULL AND image_path != ''",
@@ -654,20 +667,23 @@ impl Db {
         let mut updated = 0usize;
         for (id, old_path) in rows {
             let p = Path::new(&old_path);
-            if p.starts_with(images_dir) {
+            let has_foreign_sep = cfg!(unix) && old_path.contains('\\');
+            if !has_foreign_sep && p.starts_with(images_dir) && p.is_file() {
                 continue;
             }
-            let Some(file_name) = p.file_name() else {
+            let Some(file_name) = extract_cross_platform_basename(&old_path) else {
                 continue;
             };
             let candidate = images_dir.join(file_name);
             if candidate.is_file() {
                 let next_path = candidate.to_string_lossy().into_owned();
-                self.conn.execute(
-                    "UPDATE clips SET image_path = ?1 WHERE id = ?2",
-                    params![next_path, id],
-                )?;
-                updated += 1;
+                if next_path != old_path {
+                    self.conn.execute(
+                        "UPDATE clips SET image_path = ?1 WHERE id = ?2",
+                        params![next_path, id],
+                    )?;
+                    updated += 1;
+                }
             }
         }
         Ok(updated)
@@ -941,23 +957,34 @@ impl Db {
         Ok(clip)
     }
 
-    pub fn get_shared_bundle(&self) -> ToteResult<Option<String>> {
+    pub fn list_shared_bundles(&self, limit: i64) -> ToteResult<Vec<String>> {
         let now = now_ms();
-        let content = self
-            .conn
-            .query_row(
-                "SELECT content
-                 FROM clips
-                 WHERE mcp_shared = 1
-                   AND source_app = ?1
-                   AND (expires_at IS NULL OR expires_at > ?2 OR pinned = 1)
-                 ORDER BY updated_at DESC
-                 LIMIT 1",
-                params![crate::config::CONTEXT_BUNDLE_SOURCE_APP, now],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()?;
-        Ok(content.filter(|raw| !raw.trim().is_empty()))
+        let clamped = limit.clamp(1, 100);
+        let mut stmt = self.conn.prepare(
+            "SELECT content
+             FROM clips
+             WHERE mcp_shared = 1
+               AND source_app = ?1
+               AND (expires_at IS NULL OR expires_at > ?2 OR pinned = 1)
+             ORDER BY updated_at DESC
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(
+            params![crate::config::CONTEXT_BUNDLE_SOURCE_APP, now, clamped],
+            |r| r.get::<_, String>(0),
+        )?;
+        let mut out = Vec::new();
+        for row in rows {
+            let content = row?;
+            if !content.trim().is_empty() {
+                out.push(content);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn get_shared_bundle(&self) -> ToteResult<Option<String>> {
+        Ok(self.list_shared_bundles(1)?.into_iter().next())
     }
 
     pub fn get_image_clip_by_path(&self, image_path: &str) -> ToteResult<Option<Clip>> {

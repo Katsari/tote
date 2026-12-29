@@ -98,6 +98,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
           color="neutral"
           variant="ghost"
           icon="i-coolicons-text-wrap-round"
+          :disabled="props.editing"
           @click="emit('transform', 'fix-wrapped-lines')"
         >
           Unwrap
@@ -109,6 +110,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
         color="neutral"
         variant="ghost"
         icon="i-coolicons-braces-round"
+        :disabled="props.editing"
         @click="emit('transform', 'json-pretty')"
       >
         Format JSON
@@ -119,6 +121,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
         color="neutral"
         variant="ghost"
         icon="i-coolicons-file-text-round"
+        :disabled="props.editing"
         @click="emit('transform', 'html-to-markdown')"
       >
         To Markdown
@@ -129,6 +132,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
         color="neutral"
         variant="ghost"
         icon="i-coolicons-shield-check-round"
+        :disabled="props.editing"
         @click="emit('transform', 'redact-secrets')"
       >
         Redact

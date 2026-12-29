@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { TabsItem } from '@nuxt/ui'
-import type { AiProvider, AiReasoningEffort, AppSettings, ClipSortOrder, CollectionRule, SettingsSection, UpdateCheckResult, UpdateProgressEvent } from '~/types/tote'
+import type { AiProvider, AiReasoningEffort, ClipSortOrder, CollectionRule, SettingsSection, UpdateCheckResult, UpdateProgressEvent } from '~/types/tote'
 import { isTauri, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
+import { useSettingsDraft } from '~/composables/useSettingsDraft'
 import {
   activeModifiersFromKeyboardEvent,
   formatBytes,
@@ -19,11 +20,9 @@ import {
   DEFAULT_AI_EFFORT_COMPLEX,
   DEFAULT_AI_EFFORT_QUICK,
   DEFAULT_AI_TRANSLATE_TARGET,
-  DEFAULT_APP_SETTINGS,
   DEFAULT_GLOBAL_SHORTCUT,
   GLOBAL_SHORTCUT_PRESETS,
   normalizeReasoningEffort,
-  resolveProviderBaseUrl,
   resolveProviderChange,
 } from '~/utils/aiConfig'
 import { checkForUpdates, GITHUB_RELEASES_URL, markUpdateChecked } from '~/utils/updates'
@@ -66,18 +65,10 @@ const copiedWayland = ref(false)
 let copiedWaylandTimer: ReturnType<typeof setTimeout> | null = null
 const showApiKey = ref(false)
 const showBackupPassphrase = ref(false)
-const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
-const draft = ref<AppSettings>({ ...DEFAULT_APP_SETTINGS })
 const recordingShortcut = ref(false)
 const liveShortcutModifiers = ref<string[]>([])
 const shortcutRecorderRef = ref<HTMLElement | null>(null)
 let heldSuperKey = false
-let hydratingDraft = false
-let draftHydrated = false
-let lastSavedSnapshot = ''
-let debounceTimer: ReturnType<typeof setTimeout> | null = null
-let savedBadgeTimer: ReturnType<typeof setTimeout> | null = null
-let saveQueue: Promise<void> = Promise.resolve()
 
 const testingAi = ref(false)
 const aiTestStatus = ref<{ ok: boolean, message: string } | null>(null)
@@ -108,23 +99,7 @@ const updateProgress = ref<UpdateProgressEvent | null>(null)
 const updateInstalledVersion = ref<string | null>(null)
 let unlistenUpdateProgress: (() => void) | null = null
 
-function flushPendingSave() {
-  if (debounceTimer) {
-    clearTimeout(debounceTimer)
-    debounceTimer = null
-    void persistDraft()
-  }
-}
-
 function clearTimers() {
-  if (debounceTimer) {
-    clearTimeout(debounceTimer)
-    debounceTimer = null
-  }
-  if (savedBadgeTimer) {
-    clearTimeout(savedBadgeTimer)
-    savedBadgeTimer = null
-  }
   if (copiedLogsTimer) {
     clearTimeout(copiedLogsTimer)
     copiedLogsTimer = null
@@ -135,8 +110,43 @@ function clearTimers() {
   }
 }
 
+const open = computed({
+  get: () => store.settingsOpen.value,
+  set: (val: boolean) => {
+    store.settingsOpen.value = val
+  },
+})
+
+const {
+  draft,
+  saveState,
+  hydrateDraftFrom,
+  persistDraft,
+  dispose: disposeSettingsDraft,
+} = useSettingsDraft({
+  open,
+  appSettings: store.appSettings,
+  settingsLoaded: store.settingsLoaded,
+  refreshAppSettings: store.refreshAppSettings,
+  saveAppSettings: store.saveAppSettings,
+  onOpen: () => {
+    clearTimers()
+    showApiKey.value = false
+    showBackupPassphrase.value = false
+    store.settingsError.value = null
+    aiTestStatus.value = null
+    stopShortcutRecording()
+    void store.refreshCollectionRules()
+  },
+  onClose: () => {
+    showApiKey.value = false
+    showBackupPassphrase.value = false
+    stopShortcutRecording()
+  },
+})
+
 onBeforeUnmount(() => {
-  flushPendingSave()
+  disposeSettingsDraft()
   clearTimers()
   unlistenUpdateProgress?.()
   unlistenUpdateProgress = null
@@ -207,13 +217,6 @@ function handleShortcutKeyUp(event: KeyboardEvent) {
   liveShortcutModifiers.value = activeModifiersFromKeyboardEvent(event, { forceSuper: heldSuperKey })
     .map(mod => formatShortcutKeyCap(mod, displayServer.value))
 }
-
-const open = computed({
-  get: () => store.settingsOpen.value,
-  set: (val: boolean) => {
-    store.settingsOpen.value = val
-  },
-})
 
 const activeSection = computed<SettingsSection>({
   get: () => store.settingsSection.value,
@@ -342,138 +345,6 @@ const apiKeyPlaceholder = computed(() => {
   if (draft.value.aiProvider === 'disabled') return ''
   return API_KEY_PLACEHOLDERS[draft.value.aiProvider]
 })
-
-function hydrateDraftFrom(source: AppSettings) {
-  const next = { ...source }
-  if (next.aiProvider !== 'disabled' && next.aiBaseUrl.trim()) {
-    next.aiBaseUrl = resolveProviderBaseUrl(next.aiProvider, next.aiBaseUrl)
-  }
-  hydratingDraft = true
-  draft.value = {
-    ...next,
-    aiCustomActions: (next.aiCustomActions ?? []).map(a => ({ ...a })),
-  }
-  lastSavedSnapshot = JSON.stringify(draft.value)
-  draftHydrated = true
-  nextTick(() => {
-    hydratingDraft = false
-  })
-}
-
-watch(open, (isOpen) => {
-  showApiKey.value = false
-  showBackupPassphrase.value = false
-  if (isOpen) {
-    clearTimers()
-    store.settingsError.value = null
-    aiTestStatus.value = null
-    saveState.value = 'idle'
-    stopShortcutRecording()
-    draftHydrated = false
-    if (store.settingsLoaded.value) {
-      hydrateDraftFrom(store.appSettings.value)
-    }
-    void store.refreshCollectionRules()
-    void store.refreshAppSettings().then((fresh) => {
-      if (!open.value || !fresh) return
-      const isClean = !draftHydrated || JSON.stringify(draft.value) === lastSavedSnapshot
-      if (isClean) {
-        hydrateDraftFrom(fresh)
-      }
-    })
-  }
-  else {
-    stopShortcutRecording()
-    flushPendingSave()
-  }
-}, { immediate: true })
-
-function persistDraft(): Promise<void> {
-  if (!draftHydrated || !store.settingsLoaded.value) return saveQueue
-  const snapshot = {
-    ...draft.value,
-    aiCustomActions: draft.value.aiCustomActions.map(a => ({ ...a })),
-  }
-  const encoded = JSON.stringify(snapshot)
-  if (encoded === lastSavedSnapshot) return saveQueue
-
-  saveQueue = saveQueue.then(async () => {
-    const latest = {
-      ...draft.value,
-      aiCustomActions: draft.value.aiCustomActions.map(a => ({ ...a })),
-    }
-    const latestEncoded = JSON.stringify(latest)
-    if (latestEncoded === lastSavedSnapshot) return
-    saveState.value = 'saving'
-    if (savedBadgeTimer) {
-      clearTimeout(savedBadgeTimer)
-      savedBadgeTimer = null
-    }
-    const ok = await store.saveAppSettings(latest, { silent: true })
-    if (ok) {
-      lastSavedSnapshot = latestEncoded
-      saveState.value = 'saved'
-      savedBadgeTimer = setTimeout(() => {
-        if (saveState.value === 'saved') saveState.value = 'idle'
-        savedBadgeTimer = null
-      }, 1500)
-    }
-    else {
-      saveState.value = 'error'
-    }
-  })
-  return saveQueue
-}
-
-function scheduleDebouncedSave() {
-  if (hydratingDraft || !draftHydrated || !store.settingsLoaded.value || !open.value) return
-  if (debounceTimer) clearTimeout(debounceTimer)
-  debounceTimer = setTimeout(() => {
-    debounceTimer = null
-    void persistDraft()
-  }, 450)
-}
-
-// Instant auto-save for toggles, selects, and recorded global shortcuts.
-watch(
-  () => [
-    draft.value.aiProvider,
-    draft.value.aiEffortQuick,
-    draft.value.aiEffortComplex,
-    draft.value.aiTranslateTarget,
-    draft.value.globalShortcut,
-    draft.value.historyLimit,
-    draft.value.clipSortOrder,
-    draft.value.autostart,
-    draft.value.openAtCursor,
-    draft.value.showShortcutBar,
-    draft.value.clickToCopy,
-    draft.value.mcpAllowReadLatest,
-  ],
-  () => {
-    if (hydratingDraft || !draftHydrated || !store.settingsLoaded.value || !open.value) return
-    if (debounceTimer) {
-      clearTimeout(debounceTimer)
-      debounceTimer = null
-    }
-    void persistDraft()
-  },
-)
-
-// Debounced auto-save for free-text inputs (flushed on blur or modal close).
-watch(
-  () => [
-    draft.value.aiApiKey,
-    draft.value.aiBaseUrl,
-    draft.value.aiModel,
-    draft.value.aiModelQuick,
-    draft.value.aiModelComplex,
-    draft.value.ignoredApps,
-  ],
-  () => {
-    scheduleDebouncedSave()
-  },
-)
 
 const activeDefaults = computed(() => {
   if (draft.value.aiProvider === 'disabled') return null
@@ -820,6 +691,13 @@ async function openLogsFolder() {
             class="min-h-0 flex-1 overflow-y-auto px-5 pb-6 pt-4 text-xs [scrollbar-gutter:stable]"
             @submit.prevent="void persistDraft()"
           >
+            <p
+              v-if="store.settingsError.value && activeSection !== 'general'"
+              role="alert"
+              class="mb-3 rounded-md border border-[var(--tote-danger)]/30 bg-[var(--tote-bg)] px-2.5 py-2 text-[11px] text-[var(--tote-danger)] [overflow-wrap:anywhere]"
+            >
+              {{ store.settingsError.value }}
+            </p>
             <!-- General: Global shortcut + Startup and behavior -->
             <div v-if="activeSection === 'general'" class="flex flex-col gap-5">
               <div class="flex flex-col gap-3">

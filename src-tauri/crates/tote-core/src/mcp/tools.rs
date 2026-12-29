@@ -783,36 +783,88 @@ fn mime_type_for_image_bytes(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+fn fence_opener(trimmed: &str) -> Option<(char, usize)> {
+    let first = trimmed.chars().next()?;
+    if first != '`' && first != '~' {
+        return None;
+    }
+    let count = trimmed.chars().take_while(|&c| c == first).count();
+    (count >= 3).then_some((first, count))
+}
+
+fn is_fence_closer(trimmed: &str, ch: char, min_len: usize) -> bool {
+    let count = trimmed.chars().take_while(|&c| c == ch).count();
+    count >= min_len && trimmed[count..].trim().is_empty()
+}
+
+fn is_screenshot_metadata_line(trimmed: &str) -> bool {
+    trimmed.starts_with("- Image ID:")
+        || trimmed.starts_with("- Clip ID:")
+        || trimmed.starts_with("- Image path:")
+        || trimmed.starts_with("- Image:")
+        || trimmed.starts_with("- Dimensions:")
+        || trimmed.starts_with("- OCR text:")
+}
+
 fn parse_bundle_image_refs(bundle: &str) -> (BTreeSet<String>, Vec<String>) {
+    #[derive(Copy, Clone, PartialEq, Eq)]
+    enum Section {
+        None,
+        /// Current `compileContextBundle` format: `**Screenshot**` followed only by contiguous metadata bullets.
+        InlineScreenshot,
+        /// Legacy format: `## Screenshot ...` or `## Clip ...` until the next `## ` heading or `---`.
+        LegacyHeading,
+    }
+
     let mut ids = BTreeSet::new();
     let mut paths = Vec::new();
-    let mut in_fence = false;
-    let mut in_screenshot_section = false;
+    let mut active_fence: Option<(char, usize)> = None;
+    let mut section = Section::None;
+
     for line in bundle.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
+        if let Some((ch, min_len)) = active_fence {
+            if is_fence_closer(trimmed, ch, min_len) {
+                active_fence = None;
+            }
             continue;
         }
-        if in_fence {
+        if let Some(opener) = fence_opener(trimmed) {
+            active_fence = Some(opener);
+            if section == Section::InlineScreenshot {
+                section = Section::None;
+            }
             continue;
         }
         if let Some(heading) = trimmed.strip_prefix("## ") {
             let h = heading.trim();
-            in_screenshot_section = h.starts_with("Screenshot") || h.starts_with("Clip ");
+            section = if h.starts_with("Screenshot") || h.starts_with("Clip ") {
+                Section::LegacyHeading
+            } else {
+                Section::None
+            };
             continue;
         }
         if trimmed == "**Screenshot**" {
-            in_screenshot_section = true;
+            section = Section::InlineScreenshot;
             continue;
         }
         if trimmed == "---" {
-            in_screenshot_section = false;
+            section = Section::None;
             continue;
         }
-        if !in_screenshot_section {
-            continue;
+
+        match section {
+            Section::None => continue,
+            Section::InlineScreenshot => {
+                if !is_screenshot_metadata_line(trimmed) {
+                    section = Section::None;
+                    continue;
+                }
+            }
+            Section::LegacyHeading => {}
         }
+
         if let Some(rest) = trimmed
             .strip_prefix("- Image ID:")
             .or_else(|| trimmed.strip_prefix("- Clip ID:"))
@@ -973,11 +1025,22 @@ fn resolve_mcp_allowed_image_clip(
         }
     }
 
-    let Some(bundle) = server.db().get_shared_bundle()? else {
+    if client.allowed_collections.is_some() {
         return Ok(None);
-    };
+    }
 
-    let (bundle_ids, bundle_paths) = parse_bundle_image_refs(&bundle);
+    let bundles = server.db().list_shared_bundles(50)?;
+    if bundles.is_empty() {
+        return Ok(None);
+    }
+
+    let mut bundle_ids = BTreeSet::new();
+    let mut bundle_paths = Vec::new();
+    for bundle in &bundles {
+        let (ids, paths) = parse_bundle_image_refs(bundle);
+        bundle_ids.extend(ids);
+        bundle_paths.extend(paths);
+    }
     if bundle_ids.is_empty() && bundle_paths.is_empty() {
         return Ok(None);
     }
@@ -1005,12 +1068,26 @@ fn resolve_mcp_allowed_image_clip(
     // Annotated images keep their original clip ID while gaining a new UUID filename,
     // so bundles compiled before Clip ID lines were emitted can still be resolved by stem.
     for path in &bundle_paths {
-        let stem_matches = Path::new(path)
+        let Some(file_name) = path.rsplit(['/', '\\']).next() else {
+            continue;
+        };
+        let stem_matches = Path::new(file_name)
             .file_stem()
             .and_then(|s| s.to_str())
             .is_some_and(|stem| stem == id);
-        if stem_matches
-            && let Some(clip) = server.db().get_image_clip_by_path(path)?
+        if !stem_matches {
+            continue;
+        }
+        let found = match server.db().get_image_clip_by_path(path)? {
+            Some(clip) => Some(clip),
+            None => match server.images_dir() {
+                Some(dir) => server
+                    .db()
+                    .get_image_clip_by_path(&dir.join(file_name).to_string_lossy())?,
+                None => None,
+            },
+        };
+        if let Some(clip) = found
             && is_clip_unexpired(&clip, now)
         {
             return Ok(Some(clip));

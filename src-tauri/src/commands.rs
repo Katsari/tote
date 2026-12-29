@@ -210,6 +210,17 @@ pub async fn paste_clip(
     Ok(result)
 }
 
+fn strip_windows_verbatim_prefix(path: &Path) -> String {
+    let display = path.to_string_lossy();
+    if let Some(unc) = display.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{unc}");
+    }
+    display
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&display)
+        .to_string()
+}
+
 fn plain_text_payload(clip: &Clip, images_dir: &Path) -> ToteResult<String> {
     if clip.kind == ClipKind::Image {
         let Some(ref img_path) = clip.image_path else {
@@ -219,7 +230,7 @@ fn plain_text_payload(clip: &Clip, images_dir: &Path) -> ToteResult<String> {
             )));
         };
         let safe_path = resolve_safe_image_path(images_dir, img_path)?;
-        return Ok(safe_path.to_string_lossy().into_owned());
+        return Ok(strip_windows_verbatim_prefix(&safe_path));
     }
     Ok(clip.content.clone())
 }
@@ -240,7 +251,7 @@ pub fn delete_clip(state: State<'_, AppState>, id: String) -> ToteResult<bool> {
 #[tauri::command]
 pub fn cleanup_orphaned_image(state: State<'_, AppState>, image_path: String) -> ToteResult<bool> {
     let safe_path = resolve_safe_image_path(&state.images_dir, &image_path)?;
-    let safe_str = safe_path.to_string_lossy().to_string();
+    let safe_str = strip_windows_verbatim_prefix(&safe_path);
     let referenced = {
         let db = state.lock_db()?;
         db.is_image_path_referenced(&safe_str)? || db.is_image_path_referenced(&image_path)?
@@ -257,11 +268,16 @@ pub fn cleanup_orphaned_image(state: State<'_, AppState>, image_path: String) ->
 
 #[tauri::command]
 pub fn restore_clip(state: State<'_, AppState>, mut clip: Clip) -> ToteResult<Clip> {
+    if clip.kind != ClipKind::Image && clip.content.is_empty() && clip.byte_size > 0 {
+        return Err(ToteError::InvalidInput(
+            "Cannot restore an unhydrated clip summary.".to_string(),
+        ));
+    }
     if let Some(ref img_path) = clip.image_path
         && !img_path.trim().is_empty()
     {
         let safe = resolve_safe_image_path(&state.images_dir, img_path)?;
-        clip.image_path = Some(safe.to_string_lossy().to_string());
+        clip.image_path = Some(strip_windows_verbatim_prefix(&safe));
     }
     state.lock_db()?.restore_clip(&clip)
 }
@@ -436,10 +452,14 @@ pub struct AppSettings {
     pub clip_sort_order: String,
     #[serde(default = "default_show_shortcut_bar")]
     pub show_shortcut_bar: bool,
-    #[serde(default)]
+    #[serde(default = "default_autostart")]
     pub autostart: bool,
     #[serde(default = "default_open_at_cursor")]
     pub open_at_cursor: bool,
+}
+
+fn default_autostart() -> bool {
+    true
 }
 
 fn default_show_shortcut_bar() -> bool {
@@ -465,14 +485,7 @@ fn resolve_mcp_binary_path() -> String {
     {
         let candidate = dir.join(&bin_name);
         if candidate.exists() {
-            let display = candidate.display().to_string();
-            if let Some(unc) = display.strip_prefix(r"\\?\UNC\") {
-                return format!(r"\\{unc}");
-            }
-            return display
-                .strip_prefix(r"\\?\")
-                .unwrap_or(&display)
-                .to_string();
+            return strip_windows_verbatim_prefix(&candidate);
         }
     }
     bin_name
@@ -541,8 +554,8 @@ pub fn delete_collection_rule(state: State<'_, AppState>, id: String) -> ToteRes
 
 fn user_home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
         .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
         .map(PathBuf::from)
 }
 
@@ -580,6 +593,7 @@ pub fn export_encrypted_backup(
 
 #[tauri::command]
 pub fn import_encrypted_backup(
+    app: AppHandle,
     state: State<'_, AppState>,
     path: String,
     passphrase: String,
@@ -591,8 +605,45 @@ pub fn import_encrypted_backup(
         ));
     }
     let resolved = expand_home_path(trimmed);
-    let db = state.lock_db()?;
-    run_import_backup(&db, &state.images_dir, &resolved, &passphrase)
+    let (summary, open_at_cursor, pinned_first, imported_docked, imported_shortcut) = {
+        let db = state.lock_db()?;
+        let summary = run_import_backup(&db, &state.images_dir, &resolved, &passphrase)?;
+        let open_at_cursor = db
+            .get_setting(setting_keys::OPEN_AT_CURSOR)?
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
+            .unwrap_or(true);
+        let pinned_first = db
+            .get_setting(setting_keys::CLIP_SORT_ORDER)?
+            .map(|v| !v.trim().eq_ignore_ascii_case("recent"))
+            .unwrap_or(true);
+        let imported_docked = crate::window::parse_window_mode_docked(
+            db.get_setting(setting_keys::WINDOW_MODE)?.as_deref(),
+        );
+        let imported_shortcut = db
+            .get_setting(setting_keys::GLOBAL_SHORTCUT)?
+            .filter(|v| !v.trim().is_empty());
+        (
+            summary,
+            open_at_cursor,
+            pinned_first,
+            imported_docked,
+            imported_shortcut,
+        )
+    };
+
+    state.window_state.set_open_at_cursor(open_at_cursor);
+    state.window_state.set_pinned_first(pinned_first);
+    if imported_docked != state.window_state.is_docked() {
+        let _ = set_docked(&app, &state.window_state, imported_docked);
+    }
+    if let Some(shortcut) = imported_shortcut
+        && shortcut != state.window_state.active_shortcut()
+        && shortcut_from_env().is_none()
+    {
+        let _ = rebind_global_shortcut(&app, &state.window_state, &shortcut);
+    }
+
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -635,13 +686,8 @@ pub fn set_mcp_settings(
     })
 }
 
-#[tauri::command]
-pub fn get_app_settings(app: AppHandle, state: State<'_, AppState>) -> ToteResult<AppSettings> {
-    let db = state.lock_db()?;
-    let autostart = app
-        .autolaunch()
-        .is_enabled()
-        .unwrap_or_else(|_| db.get_bool_setting(setting_keys::AUTOSTART));
+fn load_app_settings_from_db(db: &Db, os_autostart: Option<bool>) -> ToteResult<AppSettings> {
+    let autostart = os_autostart.unwrap_or_else(|| db.get_bool_setting(setting_keys::AUTOSTART));
     let open_at_cursor = db
         .get_setting(setting_keys::OPEN_AT_CURSOR)?
         .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
@@ -689,7 +735,7 @@ pub fn get_app_settings(app: AppHandle, state: State<'_, AppState>) -> ToteResul
         ignored_apps: db
             .get_setting(setting_keys::IGNORED_APPS)?
             .unwrap_or_default(),
-        mcp_allow_read_latest: read_allow_read_latest(&db),
+        mcp_allow_read_latest: read_allow_read_latest(db),
         global_shortcut: db
             .get_setting(setting_keys::GLOBAL_SHORTCUT)?
             .filter(|v| !v.trim().is_empty())
@@ -706,12 +752,10 @@ pub fn get_app_settings(app: AppHandle, state: State<'_, AppState>) -> ToteResul
     })
 }
 
-#[tauri::command]
-pub fn set_app_settings(
-    app: AppHandle,
-    state: State<'_, AppState>,
+fn save_app_settings_to_db(
+    db: &Db,
     settings: AppSettings,
-) -> ToteResult<AppSettings> {
+) -> ToteResult<(AppSettings, Vec<String>)> {
     let normalized_shortcut = {
         let trimmed = settings.global_shortcut.trim();
         if trimmed.is_empty() {
@@ -720,32 +764,6 @@ pub fn set_app_settings(
             trimmed.to_string()
         }
     };
-
-    let prev_saved_shortcut = {
-        let db = state.lock_db()?;
-        db.get_setting(setting_keys::GLOBAL_SHORTCUT)?
-            .filter(|v| !v.trim().is_empty())
-            .unwrap_or_else(default_global_shortcut)
-    };
-
-    let should_rebind = normalized_shortcut != prev_saved_shortcut
-        || (!state.window_state.is_shortcut_registered() && shortcut_from_env().is_none());
-    if should_rebind {
-        rebind_global_shortcut(&app, &state.window_state, &normalized_shortcut)?;
-    }
-
-    let autolaunch = app.autolaunch();
-    if autolaunch.is_enabled().ok() != Some(settings.autostart) {
-        let result = if settings.autostart {
-            autolaunch.enable()
-        } else {
-            autolaunch.disable()
-        };
-        result.map_err(|err| {
-            ToteError::InvalidInput(format!("Could not update launch on login: {err}"))
-        })?;
-    }
-
     let normalized_effort_quick =
         normalize_effort(&settings.ai_effort_quick, DEFAULT_AI_EFFORT_QUICK);
     let normalized_effort_complex =
@@ -776,108 +794,93 @@ pub fn set_app_settings(
         })
         .collect();
 
-    let (normalized_provider, orphaned_images) = {
-        let db = state.lock_db()?;
-        let prev_history_limit = db.get_history_limit();
-        let provider = settings.ai_provider.trim().to_ascii_lowercase();
-        let normalized_provider = match provider.as_str() {
-            "openai" | "anthropic" | "google" | "openrouter" | "ollama" | "disabled" => provider,
-            _ => "disabled".to_string(),
-        };
-        db.set_setting(setting_keys::AI_PROVIDER, &normalized_provider)?;
-        db.set_setting(setting_keys::AI_API_KEY, settings.ai_api_key.trim())?;
-        db.set_setting(setting_keys::AI_BASE_URL, settings.ai_base_url.trim())?;
-        db.set_setting(setting_keys::AI_MODEL, settings.ai_model.trim())?;
-        db.set_setting(setting_keys::AI_MODEL_QUICK, settings.ai_model_quick.trim())?;
-        db.set_setting(
-            setting_keys::AI_MODEL_COMPLEX,
-            settings.ai_model_complex.trim(),
-        )?;
-        db.set_setting(setting_keys::AI_EFFORT_QUICK, &normalized_effort_quick)?;
-        db.set_setting(setting_keys::AI_EFFORT_COMPLEX, &normalized_effort_complex)?;
-        db.set_setting(
-            setting_keys::AI_TRANSLATE_TARGET,
-            &normalized_translate_target,
-        )?;
-        db.set_setting(
-            setting_keys::AI_VISION_ENABLED,
-            if settings.ai_vision_enabled {
-                "true"
-            } else {
-                "false"
-            },
-        )?;
-        let encoded_actions =
-            serde_json::to_string(&clean_custom_actions).unwrap_or_else(|_| "[]".into());
-        db.set_setting(setting_keys::AI_CUSTOM_ACTIONS, &encoded_actions)?;
-        db.set_setting(setting_keys::IGNORED_APPS, settings.ignored_apps.trim())?;
-        db.set_setting(setting_keys::GLOBAL_SHORTCUT, &normalized_shortcut)?;
-        db.set_setting(
-            setting_keys::HISTORY_LIMIT,
-            &settings.history_limit.to_string(),
-        )?;
-        db.set_setting(
-            setting_keys::CLICK_TO_COPY,
-            if settings.click_to_copy {
-                "true"
-            } else {
-                "false"
-            },
-        )?;
-        let normalized_clip_sort_order = normalize_clip_sort_order(&settings.clip_sort_order);
-        db.set_setting(setting_keys::CLIP_SORT_ORDER, &normalized_clip_sort_order)?;
-        db.set_setting(
-            setting_keys::SHOW_SHORTCUT_BAR,
-            if settings.show_shortcut_bar {
-                "true"
-            } else {
-                "false"
-            },
-        )?;
-        db.set_setting(
-            setting_keys::AUTOSTART,
-            if settings.autostart { "true" } else { "false" },
-        )?;
-        db.set_setting(
-            setting_keys::OPEN_AT_CURSOR,
-            if settings.open_at_cursor {
-                "true"
-            } else {
-                "false"
-            },
-        )?;
-        db.set_setting(
-            setting_keys::MCP_ALLOW_READ_LATEST,
-            if settings.mcp_allow_read_latest {
-                "true"
-            } else {
-                "false"
-            },
-        )?;
+    let prev_history_limit = db.get_history_limit();
+    let provider = settings.ai_provider.trim().to_ascii_lowercase();
+    let normalized_provider = match provider.as_str() {
+        "openai" | "anthropic" | "google" | "openrouter" | "ollama" | "disabled" => provider,
+        _ => "disabled".to_string(),
+    };
+    let normalized_clip_sort_order = normalize_clip_sort_order(&settings.clip_sort_order);
 
-        let lowered = settings.history_limit > 0
-            && (prev_history_limit == 0 || settings.history_limit < prev_history_limit);
-        let orphaned = if lowered {
-            db.prune_excess_clips(settings.history_limit)?
+    db.set_setting(setting_keys::AI_PROVIDER, &normalized_provider)?;
+    db.set_setting(setting_keys::AI_API_KEY, settings.ai_api_key.trim())?;
+    db.set_setting(setting_keys::AI_BASE_URL, settings.ai_base_url.trim())?;
+    db.set_setting(setting_keys::AI_MODEL, settings.ai_model.trim())?;
+    db.set_setting(setting_keys::AI_MODEL_QUICK, settings.ai_model_quick.trim())?;
+    db.set_setting(
+        setting_keys::AI_MODEL_COMPLEX,
+        settings.ai_model_complex.trim(),
+    )?;
+    db.set_setting(setting_keys::AI_EFFORT_QUICK, &normalized_effort_quick)?;
+    db.set_setting(setting_keys::AI_EFFORT_COMPLEX, &normalized_effort_complex)?;
+    db.set_setting(
+        setting_keys::AI_TRANSLATE_TARGET,
+        &normalized_translate_target,
+    )?;
+    db.set_setting(
+        setting_keys::AI_VISION_ENABLED,
+        if settings.ai_vision_enabled {
+            "true"
         } else {
-            Vec::new()
-        };
-        (normalized_provider, orphaned)
+            "false"
+        },
+    )?;
+    let encoded_actions =
+        serde_json::to_string(&clean_custom_actions).unwrap_or_else(|_| "[]".into());
+    db.set_setting(setting_keys::AI_CUSTOM_ACTIONS, &encoded_actions)?;
+    db.set_setting(setting_keys::IGNORED_APPS, settings.ignored_apps.trim())?;
+    db.set_setting(setting_keys::GLOBAL_SHORTCUT, &normalized_shortcut)?;
+    db.set_setting(
+        setting_keys::HISTORY_LIMIT,
+        &settings.history_limit.to_string(),
+    )?;
+    db.set_setting(
+        setting_keys::CLICK_TO_COPY,
+        if settings.click_to_copy {
+            "true"
+        } else {
+            "false"
+        },
+    )?;
+    db.set_setting(setting_keys::CLIP_SORT_ORDER, &normalized_clip_sort_order)?;
+    db.set_setting(
+        setting_keys::SHOW_SHORTCUT_BAR,
+        if settings.show_shortcut_bar {
+            "true"
+        } else {
+            "false"
+        },
+    )?;
+    db.set_setting(
+        setting_keys::AUTOSTART,
+        if settings.autostart { "true" } else { "false" },
+    )?;
+    db.set_setting(
+        setting_keys::OPEN_AT_CURSOR,
+        if settings.open_at_cursor {
+            "true"
+        } else {
+            "false"
+        },
+    )?;
+    db.set_setting(
+        setting_keys::MCP_ALLOW_READ_LATEST,
+        if settings.mcp_allow_read_latest {
+            "true"
+        } else {
+            "false"
+        },
+    )?;
+
+    let lowered = settings.history_limit > 0
+        && (prev_history_limit == 0 || settings.history_limit < prev_history_limit);
+    let orphaned = if lowered {
+        db.prune_excess_clips(settings.history_limit)?
+    } else {
+        Vec::new()
     };
 
-    if !orphaned_images.is_empty() {
-        remove_orphaned_images(&orphaned_images);
-    }
-
-    let normalized_clip_sort_order = normalize_clip_sort_order(&settings.clip_sort_order);
-    state
-        .window_state
-        .set_open_at_cursor(settings.open_at_cursor);
-    state
-        .window_state
-        .set_pinned_first(normalized_clip_sort_order != "recent");
-
-    Ok(AppSettings {
+    let saved = AppSettings {
         ai_provider: normalized_provider,
         ai_api_key: settings.ai_api_key.trim().to_string(),
         ai_base_url: settings.ai_base_url.trim().to_string(),
@@ -898,7 +901,79 @@ pub fn set_app_settings(
         show_shortcut_bar: settings.show_shortcut_bar,
         autostart: settings.autostart,
         open_at_cursor: settings.open_at_cursor,
-    })
+    };
+
+    Ok((saved, orphaned))
+}
+
+#[tauri::command]
+pub fn get_app_settings(app: AppHandle, state: State<'_, AppState>) -> ToteResult<AppSettings> {
+    let db = state.lock_db()?;
+    load_app_settings_from_db(&db, app.autolaunch().is_enabled().ok())
+}
+
+#[tauri::command]
+pub fn set_app_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> ToteResult<AppSettings> {
+    let normalized_shortcut = {
+        let trimmed = settings.global_shortcut.trim();
+        if trimmed.is_empty() {
+            default_global_shortcut()
+        } else {
+            trimmed.to_string()
+        }
+    };
+
+    let (prev_saved_shortcut, prev_saved_autostart) = {
+        let db = state.lock_db()?;
+        let shortcut = db
+            .get_setting(setting_keys::GLOBAL_SHORTCUT)?
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(default_global_shortcut);
+        let autostart = db.get_bool_setting(setting_keys::AUTOSTART);
+        (shortcut, autostart)
+    };
+
+    let shortcut_changed = normalized_shortcut != prev_saved_shortcut;
+    if shortcut_changed {
+        rebind_global_shortcut(&app, &state.window_state, &normalized_shortcut)?;
+    } else if !state.window_state.is_shortcut_registered() && shortcut_from_env().is_none() {
+        // Best-effort retry when an unchanged shortcut failed at startup so unrelated
+        // settings (like AI keys or sort order) are never blocked from saving.
+        let _ = rebind_global_shortcut(&app, &state.window_state, &normalized_shortcut);
+    }
+
+    let autolaunch = app.autolaunch();
+    let current_autostart = autolaunch.is_enabled().unwrap_or(prev_saved_autostart);
+    if current_autostart != settings.autostart {
+        let result = if settings.autostart {
+            autolaunch.enable()
+        } else {
+            autolaunch.disable()
+        };
+        result.map_err(|err| {
+            ToteError::InvalidInput(format!("Could not update launch on login: {err}"))
+        })?;
+    }
+
+    let (saved, orphaned_images) = {
+        let db = state.lock_db()?;
+        save_app_settings_to_db(&db, settings)?
+    };
+
+    if !orphaned_images.is_empty() {
+        remove_orphaned_images(&orphaned_images);
+    }
+
+    state.window_state.set_open_at_cursor(saved.open_at_cursor);
+    state
+        .window_state
+        .set_pinned_first(saved.clip_sort_order != "recent");
+
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -1096,14 +1171,24 @@ pub async fn fetch_url_preview(url: String) -> ToteResult<UrlPreview> {
         .map_err(|err| ToteError::InvalidInput(format!("URL preview task failed: {err}")))?
 }
 
-#[tauri::command]
-pub fn open_external_url(url: String) -> ToteResult<()> {
+fn validate_external_url(url: &str) -> ToteResult<&str> {
     let trimmed = url.trim();
     if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
         return Err(ToteError::InvalidInput(
             "Only http:// and https:// URLs can be opened".to_string(),
         ));
     }
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(ToteError::InvalidInput(
+            "URL contains invalid whitespace or control characters".to_string(),
+        ));
+    }
+    Ok(trimmed)
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> ToteResult<()> {
+    let trimmed = validate_external_url(&url)?;
     #[cfg(target_os = "linux")]
     let mut cmd = {
         let mut c = std::process::Command::new("xdg-open");
@@ -1118,8 +1203,13 @@ pub fn open_external_url(url: String) -> ToteResult<()> {
     };
     #[cfg(target_os = "windows")]
     let mut cmd = {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", "", trimmed]);
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        // Invoke url.dll directly instead of `cmd /C start`, which interprets `&`, `|`, `^`,
+        // and `%` as shell metacharacters (truncating query strings and enabling injection).
+        let mut c = std::process::Command::new("rundll32.exe");
+        c.args(["url.dll,FileProtocolHandler", trimmed]);
+        c.creation_flags(CREATE_NO_WINDOW);
         c
     };
     cmd.spawn()
@@ -1241,6 +1331,119 @@ mod tests {
         assert_eq!(
             expand_home_path("/tmp/tote-backup.tote-backup"),
             PathBuf::from("/tmp/tote-backup.tote-backup")
+        );
+    }
+
+    #[test]
+    fn app_settings_db_round_trip_defaults_normalization_and_pruning() {
+        let db = Db::open_in_memory().unwrap();
+
+        // Mirrors camelCase JSON sent from frontend DEFAULT_APP_SETTINGS (omitting autostart to test default true).
+        let incoming: AppSettings = serde_json::from_str(
+            r#"{
+                "aiProvider": "OpenAI",
+                "aiApiKey": "  sk-roundtrip-key  ",
+                "aiBaseUrl": "",
+                "aiModel": "gpt-5-mini",
+                "aiModelQuick": "",
+                "aiModelComplex": "",
+                "aiEffortQuick": "low",
+                "aiEffortComplex": "high",
+                "aiTranslateTarget": "Spanish",
+                "aiVisionEnabled": false,
+                "aiCustomActions": [],
+                "ignoredApps": "keepassxc",
+                "mcpAllowReadLatest": true,
+                "globalShortcut": "CmdOrCtrl+Shift+V",
+                "historyLimit": 2,
+                "clickToCopy": true,
+                "clipSortOrder": "recent",
+                "showShortcutBar": true,
+                "openAtCursor": false
+            }"#,
+        )
+        .unwrap();
+        assert!(incoming.autostart);
+
+        // Seed 3 unpinned clips so lowering historyLimit to 2 prunes the oldest.
+        for i in 0..3 {
+            db.upsert_clip_at(
+                crate::db::NewClip::from_text(format!("clip-{i}"), None, 1000 + i),
+                1000 + i,
+            )
+            .unwrap();
+        }
+
+        let (saved, _orphaned) = save_app_settings_to_db(&db, incoming).unwrap();
+        assert_eq!(saved.ai_provider, "openai");
+        assert_eq!(saved.ai_api_key, "sk-roundtrip-key");
+        assert_eq!(saved.history_limit, 2);
+        assert!(saved.mcp_allow_read_latest);
+
+        let reloaded = load_app_settings_from_db(&db, None).unwrap();
+        assert_eq!(reloaded.ai_provider, "openai");
+        assert_eq!(reloaded.ai_api_key, "sk-roundtrip-key");
+        assert_eq!(reloaded.clip_sort_order, "recent");
+        assert!(!reloaded.open_at_cursor);
+        assert!(reloaded.autostart);
+        assert_eq!(db.list_all_clips_for_backup().unwrap().len(), 2);
+
+        // Unknown provider normalizes to "disabled".
+        let mut bad_provider = reloaded;
+        bad_provider.ai_provider = "invalid-provider".into();
+        let (normalized, _) = save_app_settings_to_db(&db, bad_provider).unwrap();
+        assert_eq!(normalized.ai_provider, "disabled");
+    }
+
+    #[test]
+    fn insert_markdown_clip_keeps_context_bundles_unshared_and_preserves_source_app_on_recopy() {
+        let db = Db::open_in_memory().unwrap();
+        let md = "First note\n\nSecond note\n".to_string();
+        let bundle =
+            insert_markdown_clip(&db, md.clone(), crate::config::CONTEXT_BUNDLE_SOURCE_APP)
+                .unwrap();
+        assert!(!bundle.mcp_shared);
+        assert_eq!(db.get_shared_bundle().unwrap(), None);
+
+        // Re-copying the exact bundle text from another app must keep source_app = "Context Bundle".
+        let recopied = db
+            .upsert_clip_at(
+                crate::db::NewClip::from_text(md, Some("Vivaldi".into()), bundle.updated_at + 5),
+                bundle.updated_at + 5,
+            )
+            .unwrap();
+        assert_eq!(recopied.id, bundle.id);
+        assert_eq!(
+            recopied.source_app.as_deref(),
+            Some(crate::config::CONTEXT_BUNDLE_SOURCE_APP)
+        );
+
+        db.toggle_mcp_shared(&bundle.id).unwrap();
+        assert!(db.get_shared_bundle().unwrap().is_some());
+    }
+
+    #[test]
+    fn validate_external_url_and_strip_windows_verbatim_prefix() {
+        assert_eq!(
+            validate_external_url(" https://youtube.com/watch?v=abc&t=30s ").unwrap(),
+            "https://youtube.com/watch?v=abc&t=30s"
+        );
+        assert!(validate_external_url("file:///etc/passwd").is_err());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("https://example.com/a b").is_err());
+        assert!(validate_external_url("https://example.com/\ncalc").is_err());
+
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\C:\Users\alice\shot.png")),
+            r"C:\Users\alice\shot.png"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\server\share\shot.png")),
+            r"\\server\share\shot.png"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new("/home/alice/shot.png")),
+            "/home/alice/shot.png"
         );
     }
 }

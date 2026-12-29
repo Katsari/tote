@@ -1449,4 +1449,347 @@ mod tests {
         assert!(!corrupted.allows_collection(Some("Work")));
         assert!(!corrupted.allows_collection(None));
     }
+
+    #[test]
+    fn bundle_contract_fixture_allows_bundled_images_blocks_spoofs_and_handles_multiple_shared_bundles()
+     {
+        let base =
+            std::env::temp_dir().join(format!("tote-mcp-bundle-contract-{}", uuid::Uuid::new_v4()));
+        let images_dir = base.join("images");
+        std::fs::create_dir_all(&images_dir).unwrap();
+
+        let png_bytes = vec![
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+
+        let make_img = |id: &str, filename: &str, collection: Option<&str>| {
+            let p = images_dir.join(filename);
+            std::fs::write(&p, &png_bytes).unwrap();
+            NewClip {
+                id: Some(id.to_string()),
+                kind: crate::classifier::ClipKind::Image,
+                content: "Image 2×2".into(),
+                preview: "Image 2×2".into(),
+                language: Some("IMG".into()),
+                image_path: Some(p.to_string_lossy().into_owned()),
+                width: Some(2),
+                height: Some(2),
+                byte_size: png_bytes.len() as i64,
+                ocr_text: None,
+                html_content: None,
+                source_app: Some("Vivaldi".into()),
+                content_hash: format!("hash-{id}"),
+                pinned: false,
+                collection: collection.map(ToString::to_string),
+                mcp_shared: false,
+                expires_at: None,
+            }
+        };
+
+        let db = Db::open_in_memory().unwrap();
+        let mut server = McpServer::with_images_dir(db, images_dir.clone());
+        call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "clientInfo": { "name": "Contract Client" } }
+            }),
+        );
+        let client = server
+            .db()
+            .get_mcp_client_by_name("Contract Client")
+            .unwrap()
+            .unwrap();
+        server
+            .db()
+            .set_mcp_client_approved(&client.id, true)
+            .unwrap();
+
+        let t = now_ms();
+        server
+            .db()
+            .upsert_clip_at(
+                make_img("img-bundled-1", "annotated-shot.png", Some("Work")),
+                t,
+            )
+            .unwrap();
+        server
+            .db()
+            .upsert_clip_at(
+                make_img("img-bundled-2", "second-shot.png", Some("Work")),
+                t + 1,
+            )
+            .unwrap();
+        server
+            .db()
+            .upsert_clip_at(
+                make_img("img-spoofed-fence", "spoof-fence.png", None),
+                t + 2,
+            )
+            .unwrap();
+        server
+            .db()
+            .upsert_clip_at(make_img("img-spoofed-text", "private.png", None), t + 3)
+            .unwrap();
+        server
+            .db()
+            .upsert_clip_at(make_img("img-earlier-bundle", "earlier.png", None), t + 4)
+            .unwrap();
+
+        // Share an older Context Bundle referencing img-earlier-bundle.
+        let mut older_bundle = NewClip::from_text(
+            "**Screenshot**\n- Image ID: `img-earlier-bundle`\n- Image path: `/tmp/tote-images/earlier.png`\n".into(),
+            Some(crate::config::CONTEXT_BUNDLE_SOURCE_APP.into()),
+            t + 5,
+        );
+        older_bundle.mcp_shared = true;
+        server.db().upsert_clip_at(older_bundle, t + 5).unwrap();
+
+        // Share the exact TS-compiled contract fixture as a newer Context Bundle.
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../../shared/fixtures/context-bundle-contract.json"
+        ))
+        .unwrap();
+        let fixture_md = fixture["expectedMarkdown"].as_str().unwrap().to_string();
+        let mut contract_bundle = NewClip::from_text(
+            fixture_md,
+            Some(crate::config::CONTEXT_BUNDLE_SOURCE_APP.into()),
+            t + 10,
+        );
+        contract_bundle.mcp_shared = true;
+        server.db().upsert_clip_at(contract_bundle, t + 10).unwrap();
+
+        // Allowed: both real screenshots (by ID and stem) AND screenshot from the older shared bundle.
+        for (req_id, img_id) in [
+            (10, "img-bundled-1"),
+            (11, "annotated-shot"),
+            (12, "img-bundled-2"),
+            (13, "img-earlier-bundle"),
+        ] {
+            let res = call(
+                &mut server,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "method": "tools/call",
+                    "params": { "name": "tote_get_image", "arguments": { "id": img_id } }
+                }),
+            );
+            assert_eq!(
+                res["result"]["isError"], false,
+                "expected {img_id} to be allowed"
+            );
+            assert_eq!(res["result"]["content"][0]["type"], "image");
+        }
+
+        // Denied: spoofed IDs inside tilde-fenced code and plain text, plus spoofed path stem.
+        for (req_id, img_id) in [
+            (20, "img-spoofed-fence"),
+            (21, "img-spoofed-text"),
+            (22, "private"),
+        ] {
+            let res = call(
+                &mut server,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "method": "tools/call",
+                    "params": { "name": "tote_get_image", "arguments": { "id": img_id } }
+                }),
+            );
+            assert_eq!(
+                res["result"]["isError"], true,
+                "expected spoofed image {img_id} to be denied"
+            );
+        }
+
+        // Denied: collection-restricted client cannot use bundle-based image grants even if
+        // the underlying screenshot happens to belong to its allowed collection.
+        server
+            .db()
+            .set_mcp_client_permissions(
+                &client.id,
+                &McpClientPermissions {
+                    can_read: true,
+                    can_push: true,
+                    can_write_scratchpad: true,
+                    allowed_collections: Some(vec!["Work".into()]),
+                },
+            )
+            .unwrap();
+        let scoped_res = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 30,
+                "method": "tools/call",
+                "params": { "name": "tote_get_image", "arguments": { "id": "img-bundled-1" } }
+            }),
+        );
+        assert_eq!(scoped_res["result"]["isError"], true);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resources_and_prompts_enforce_opt_in_sharing_for_pinned_clips_and_bundles() {
+        let mut server = setup_approved_server();
+        let t = now_ms();
+
+        let mut pinned_only = NewClip::from_text(
+            "pinned-only-secret-token-body".into(),
+            Some("Notes".into()),
+            t,
+        );
+        pinned_only.pinned = true;
+        let pinned_only = server.db().upsert_clip_at(pinned_only, t).unwrap();
+
+        let unshared_bundle = server
+            .db()
+            .upsert_clip_at(
+                NewClip::from_text(
+                    "private-bundle-diagnostic-line".into(),
+                    Some(crate::config::CONTEXT_BUNDLE_SOURCE_APP.into()),
+                    t + 1,
+                ),
+                t + 1,
+            )
+            .unwrap();
+
+        // Before sharing: resources and prompts must NOT leak pinned-only clips or unshared bundles.
+        let pinned_res = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "resources/read",
+                "params": { "uri": "tote://clips/pinned" }
+            }),
+        );
+        assert!(
+            !pinned_res["result"]["contents"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("pinned-only-secret-token-body")
+        );
+
+        let bundle_res = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "resources/read",
+                "params": { "uri": "tote://bundle/active" }
+            }),
+        );
+        let bundle_text = bundle_res["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(bundle_text.contains("No shared Context Bundle"));
+        assert!(!bundle_text.contains("private-bundle-diagnostic-line"));
+
+        let debug_prompt = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 12,
+                "method": "prompts/get",
+                "params": { "name": "tote-debug-bundle", "arguments": {} }
+            }),
+        );
+        assert!(
+            !debug_prompt["result"]["messages"][0]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("private-bundle-diagnostic-line")
+        );
+
+        let review_prompt = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 13,
+                "method": "prompts/get",
+                "params": { "name": "tote-review-pinned", "arguments": {} }
+            }),
+        );
+        assert!(
+            !review_prompt["result"]["messages"][0]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("pinned-only-secret-token-body")
+        );
+
+        // After explicit Share with agents: all four return the shared content.
+        server.db().toggle_mcp_shared(&pinned_only.id).unwrap();
+        server.db().toggle_mcp_shared(&unshared_bundle.id).unwrap();
+
+        let pinned_res_after = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 20,
+                "method": "resources/read",
+                "params": { "uri": "tote://clips/pinned" }
+            }),
+        );
+        assert!(
+            pinned_res_after["result"]["contents"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("pinned-only-secret-token-body")
+        );
+
+        let bundle_res_after = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 21,
+                "method": "resources/read",
+                "params": { "uri": "tote://bundle/active" }
+            }),
+        );
+        assert!(
+            bundle_res_after["result"]["contents"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("private-bundle-diagnostic-line")
+        );
+
+        let debug_prompt_after = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 22,
+                "method": "prompts/get",
+                "params": { "name": "tote-debug-bundle", "arguments": {} }
+            }),
+        );
+        assert!(
+            debug_prompt_after["result"]["messages"][0]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("private-bundle-diagnostic-line")
+        );
+
+        let review_prompt_after = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 23,
+                "method": "prompts/get",
+                "params": { "name": "tote-review-pinned", "arguments": {} }
+            }),
+        );
+        assert!(
+            review_prompt_after["result"]["messages"][0]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("pinned-only-secret-token-body")
+        );
+    }
 }

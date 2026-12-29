@@ -127,21 +127,13 @@ impl Db {
         let id = Uuid::new_v4().to_string();
         let ts = now_ms();
         self.conn.execute(
-            "INSERT INTO mcp_clients (
+            "INSERT OR IGNORE INTO mcp_clients (
                 id, name, approved, can_read, can_push, can_write_scratchpad, allowed_collections, created_at
              ) VALUES (?1, ?2, 0, 1, 1, 1, NULL, ?3)",
             params![id, final_name, ts],
         )?;
-        Ok(McpClient {
-            id,
-            name: final_name.to_string(),
-            approved: false,
-            can_read: true,
-            can_push: true,
-            can_write_scratchpad: true,
-            allowed_collections: None,
-            created_at: ts,
-        })
+        self.get_mcp_client_by_name(final_name)?
+            .ok_or_else(|| ToteError::NotFound(format!("mcp client {final_name}")))
     }
 
     pub fn set_mcp_client_approved(&self, id: &str, approved: bool) -> ToteResult<McpClient> {
@@ -426,5 +418,17 @@ mod tests {
         assert!(updated.allows_collection(Some("sql")));
         assert!(!updated.allows_collection(Some("Personal")));
         assert!(!updated.allows_collection(None));
+    }
+
+    #[test]
+    fn upsert_mcp_client_is_case_insensitively_idempotent() {
+        let db = Db::open_in_memory().unwrap();
+        let first = db.upsert_mcp_client("Claude Code").unwrap();
+        let second = db.upsert_mcp_client("claude code").unwrap();
+        let third = db.upsert_mcp_client("  CLAUDE CODE  ").unwrap();
+
+        assert_eq!(first.id, second.id);
+        assert_eq!(first.id, third.id);
+        assert_eq!(db.list_mcp_clients().unwrap().len(), 1);
     }
 }
