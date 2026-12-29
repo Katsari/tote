@@ -101,7 +101,7 @@ export function redactSecrets(input: string): RedactionResult {
     const evResult = redactEvent({ text: output }, EVLOG_REDACT_CONFIG)
     if (typeof evResult.text === 'string' && evResult.text !== output) {
       output = evResult.text
-      if (count === 0) count += 1
+      count += 1
       categories.add('PAYMENT')
     }
   }
@@ -370,9 +370,46 @@ const MULTI_CHAR_HTML_TAG_RE = new RegExp(
 const SINGLE_CHAR_HTML_CLOSE_RE = /<\/(?:a|b|i|p|q|s|u)\s*>/i
 const SINGLE_CHAR_HTML_OPEN_WITH_ATTR_RE = new RegExp(
   `<(?:a|b|i|p|q|s|u)\\s+[a-zA-Z_:][\\w:.-]*\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s"'=<>` + '`' + `]+)${HTML_ATTRS}`,
+  'i',
 )
 const DANGEROUS_HTML_BLOCKS_RE = /<(script|style|noscript|template|title)\b[^>]*>[\s\S]*?<\/\1>/gi
-const JOPLIN_WRAPPER_RE = /<div\s+class="joplin-table-wrapper">([\s\S]*?)<\/div>/gi
+const JOPLIN_WRAPPER_OPEN_RE = /<div\s+class="joplin-table-wrapper">/gi
+const DIV_TAG_RE = /<\/?div(?:\s[^>]*)?>/gi
+
+function unwrapJoplinTableWrappers(markdown: string): string {
+  if (!markdown.includes('joplin-table-wrapper')) return markdown
+  let out = ''
+  let cursor = 0
+  JOPLIN_WRAPPER_OPEN_RE.lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = JOPLIN_WRAPPER_OPEN_RE.exec(markdown)) !== null) {
+    const openStart = match.index
+    const contentStart = openStart + match[0].length
+    DIV_TAG_RE.lastIndex = contentStart
+    let depth = 1
+    let closeStart = -1
+    let closeEnd = -1
+    let tagMatch: RegExpExecArray | null
+    while ((tagMatch = DIV_TAG_RE.exec(markdown)) !== null) {
+      if (tagMatch[0].startsWith('</')) {
+        depth -= 1
+        if (depth === 0) {
+          closeStart = tagMatch.index
+          closeEnd = closeStart + tagMatch[0].length
+          break
+        }
+      }
+      else {
+        depth += 1
+      }
+    }
+    if (closeStart === -1) break
+    out += markdown.slice(cursor, openStart) + markdown.slice(contentStart, closeStart)
+    cursor = closeEnd
+    JOPLIN_WRAPPER_OPEN_RE.lastIndex = closeEnd
+  }
+  return out + markdown.slice(cursor)
+}
 
 export function containsHtmlMarkup(input: string): boolean {
   if (!input.includes('<')) return false
@@ -470,9 +507,7 @@ async function getTurndownService(): Promise<TurndownService> {
 async function runTurndownSafe(html: string): Promise<string> {
   const sanitized = html.replace(DANGEROUS_HTML_BLOCKS_RE, '')
   const service = await getTurndownService()
-  return service
-    .turndown(sanitized)
-    .replace(JOPLIN_WRAPPER_RE, '$1')
+  return unwrapJoplinTableWrappers(service.turndown(sanitized))
     .replace(/\r\n?/g, '\n')
     .trim()
 }
@@ -526,6 +561,7 @@ export function toPlainText(input: string): string {
     .replace(/<style[\s\S]*?<\/style>/gi, '')
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/<(?:br|hr)\s*\/?>/gi, '\n')
+    .replace(/<\/(?:td|th)>/gi, ' ')
     .replace(/<\/(?:p|div|li|tr|h[1-6]|blockquote)>/gi, '\n')
     .replace(HTML_TAG_STRIP_RE, '')
     .replace(/&(?:amp|lt|gt|quot|#39|apos|nbsp);/gi, m => HTML_ENTITIES[m.toLowerCase()] ?? m)

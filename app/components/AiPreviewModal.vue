@@ -11,6 +11,7 @@ const props = defineProps<{
   title: string
   modelLabel: string
   running: boolean
+  cancelled?: boolean
   output: string
   error: string | null
   canReplace: boolean
@@ -43,7 +44,7 @@ const modalOpen = computed({
 })
 
 const hasOutput = computed(() => props.output.trim().length > 0)
-const canApply = computed(() => !props.running && !props.error && hasOutput.value)
+const canApply = computed(() => !props.running && !props.cancelled && !props.error && hasOutput.value)
 const effectivePrimary = computed<'copy' | 'replace'>(() =>
   props.primaryAction === 'copy' || !props.canReplace ? 'copy' : 'replace',
 )
@@ -121,6 +122,7 @@ onBeforeUnmount(() => {
             <p class="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--tote-text-muted)]">
               <span v-if="modelLabel" class="tote-meta-mono font-mono">{{ modelLabel }}</span>
               <span v-if="running">Generating response...</span>
+              <span v-else-if="cancelled">Cancelled</span>
               <span v-else-if="error" class="text-[var(--tote-danger)]">Request failed</span>
               <span v-else-if="hasOutput">Ready</span>
             </p>

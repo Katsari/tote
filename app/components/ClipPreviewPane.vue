@@ -361,6 +361,14 @@ async function copyText(text: string, keyOrLabel: string, showToast = false) {
 async function runTextCleanup() {
   if (!clip.value || clip.value.kind === 'image' || clip.value.kind === 'file' || store.aiRunning.value) return
   const targetClip = (clip.value.summary ? await store.ensureClipLoaded(clip.value) : clip.value) ?? clip.value
+  if (targetClip.summary) {
+    toast.add({
+      title: 'Could not load clip',
+      description: 'Try selecting the clip again before running AI cleanup.',
+      color: 'error',
+    })
+    return
+  }
   if (targetClip.sourceApp === 'Context Bundle') {
     store.requestAiPreview({
       actionId: 'polish-bundle',

@@ -443,9 +443,10 @@ pub fn normalize_clipboard_file_uri(raw: &str) -> Option<String> {
 
 pub const MAX_WAYLAND_CLIP_BYTES: u64 = 25 * 1024 * 1024;
 pub const MAX_CLIP_HTML_BYTES: usize = 256 * 1024;
+#[cfg(target_os = "linux")]
 const WAYLAND_HTML_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(350);
 
-const WAYLAND_HTML_MIMES: &[&str] = &[
+const HTML_MIMES: &[&str] = &[
     "text/html;charset=utf-8",
     "text/html",
     "text/html;charset=utf-16",
@@ -460,7 +461,7 @@ fn normalize_mime(mime: &str) -> String {
 }
 
 pub fn select_wayland_html_mime(mime_types: &[String]) -> Option<&str> {
-    for preferred in WAYLAND_HTML_MIMES {
+    for preferred in HTML_MIMES {
         if let Some(m) = mime_types.iter().find(|m| normalize_mime(m) == *preferred) {
             return Some(m.as_str());
         }
@@ -468,28 +469,56 @@ pub fn select_wayland_html_mime(mime_types: &[String]) -> Option<&str> {
     None
 }
 
-/// Decodes raw clipboard HTML bytes across UTF-8, UTF-16LE/BE (Firefox/Qt on Linux),
-/// and Windows `CF_HTML` buffers (stripping trailing NUL slack bytes and BOMs).
+fn decode_utf16_le(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .take_while(|&u| u != 0)
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+fn decode_utf16_be(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|c| u16::from_be_bytes([c[0], c[1]]))
+        .take_while(|&u| u != 0)
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// Decodes raw clipboard HTML bytes across UTF-8, UTF-16LE/BE (Firefox/Qt on Linux,
+/// with or without BOM), and Windows `CF_HTML` buffers (stripping trailing NUL slack).
 pub fn decode_clipboard_html_bytes(bytes: &[u8]) -> Option<String> {
+    decode_clipboard_html_bytes_with_mime(bytes, None)
+}
+
+pub fn decode_clipboard_html_bytes_with_mime(bytes: &[u8], mime: Option<&str>) -> Option<String> {
     // Allow extra headroom for Word/Excel <head><style> blocks stripped before final size cap.
     if bytes.is_empty() || bytes.len() > MAX_CLIP_HTML_BYTES * 2 {
         return None;
     }
 
+    let norm_mime = mime.map(normalize_mime);
+    let hint_utf16le = norm_mime
+        .as_deref()
+        .is_some_and(|m| m.contains("charset=utf-16le"));
+    let hint_utf16be = norm_mime
+        .as_deref()
+        .is_some_and(|m| m.contains("charset=utf-16be"));
+    let looks_bomless_utf16le =
+        bytes.len() >= 4 && bytes[0].is_ascii() && bytes[0] != 0 && bytes[1] == 0 && bytes[3] == 0;
+    let looks_bomless_utf16be =
+        bytes.len() >= 4 && bytes[0] == 0 && bytes[1].is_ascii() && bytes[1] != 0 && bytes[2] == 0;
+
     let decoded = if bytes.starts_with(&[0xFF, 0xFE]) {
-        let units: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .take_while(|&u| u != 0)
-            .collect();
-        String::from_utf16_lossy(&units)
+        decode_utf16_le(&bytes[2..])
     } else if bytes.starts_with(&[0xFE, 0xFF]) {
-        let units: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
-            .map(|c| u16::from_be_bytes([c[0], c[1]]))
-            .take_while(|&u| u != 0)
-            .collect();
-        String::from_utf16_lossy(&units)
+        decode_utf16_be(&bytes[2..])
+    } else if hint_utf16le || looks_bomless_utf16le {
+        decode_utf16_le(bytes)
+    } else if hint_utf16be || looks_bomless_utf16be {
+        decode_utf16_be(bytes)
     } else {
         let without_bom = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
         let end = without_bom
@@ -509,10 +538,30 @@ pub fn decode_clipboard_html_bytes(bytes: &[u8]) -> Option<String> {
     Some(decoded)
 }
 
+fn is_html_tag_boundary(bytes: &[u8], idx: usize) -> bool {
+    matches!(
+        bytes.get(idx),
+        Some(b'>' | b'/' | b' ' | b'\t' | b'\r' | b'\n')
+    )
+}
+
+fn starts_with_html_tag(lower: &str, tag: &str) -> bool {
+    lower.starts_with(tag) && is_html_tag_boundary(lower.as_bytes(), tag.len())
+}
+
 fn strip_html_head_section(input: &str) -> String {
     let lower = input.to_ascii_lowercase();
-    let Some(start) = lower.find("<head") else {
-        return input.to_string();
+    let lower_bytes = lower.as_bytes();
+    let mut offset = 0;
+    let start = loop {
+        let Some(rel) = lower[offset..].find("<head") else {
+            return input.to_string();
+        };
+        let pos = offset + rel;
+        if is_html_tag_boundary(lower_bytes, pos + "<head".len()) {
+            break pos;
+        }
+        offset = pos + "<head".len();
     };
     let Some(end_rel) = lower[start..].find("</head>") else {
         return input.to_string();
@@ -524,17 +573,19 @@ fn strip_html_head_section(input: &str) -> String {
 fn wrap_orphan_html_fragment(fragment: &str) -> String {
     let trimmed = fragment.trim();
     let lower = trimmed.to_ascii_lowercase();
-    if (lower.starts_with("<tr")
-        || lower.starts_with("<td")
-        || lower.starts_with("<th")
-        || lower.starts_with("<tbody")
-        || lower.starts_with("<thead")
-        || lower.starts_with("<tfoot"))
-        && !lower.contains("<table")
+    if starts_with_html_tag(&lower, "<tbody")
+        || starts_with_html_tag(&lower, "<thead")
+        || starts_with_html_tag(&lower, "<tfoot")
+    {
+        return format!("<table>{trimmed}</table>");
+    }
+    if starts_with_html_tag(&lower, "<tr")
+        || starts_with_html_tag(&lower, "<td")
+        || starts_with_html_tag(&lower, "<th")
     {
         return format!("<table><tbody>{trimmed}</tbody></table>");
     }
-    if lower.starts_with("<li") && !lower.contains("<ul") && !lower.contains("<ol") {
+    if starts_with_html_tag(&lower, "<li") {
         return format!("<ul>{trimmed}</ul>");
     }
     trimmed.to_string()
@@ -883,6 +934,9 @@ impl ToteClipboardHandler {
     fn capture_html(&self) -> Option<String> {
         #[cfg(target_os = "windows")]
         {
+            if !self.ctx.has(ContentFormat::Html) {
+                return None;
+            }
             // Read raw CF_HTML bytes via get_buffer instead of clipboard-rs's get_html(),
             // which slices UTF-8 strings by raw byte offsets without char-boundary checks.
             let bytes = self.ctx.get_buffer("HTML Format").ok()?;
@@ -892,11 +946,9 @@ impl ToteClipboardHandler {
         #[cfg(not(target_os = "windows"))]
         {
             let formats = self.ctx.available_formats().ok()?;
-            let html_format = ["text/html;charset=utf-8", "text/html"]
-                .into_iter()
-                .find_map(|pref| formats.iter().find(|f| normalize_mime(f) == pref))?;
+            let html_format = select_wayland_html_mime(&formats)?;
             let bytes = self.ctx.get_buffer(html_format).ok()?;
-            let decoded = decode_clipboard_html_bytes(&bytes)?;
+            let decoded = decode_clipboard_html_bytes_with_mime(&bytes, Some(html_format))?;
             normalize_captured_html(&decoded)
         }
     }
@@ -955,18 +1007,65 @@ fn read_wayland_offer_capped_timeout(
     timeout: std::time::Duration,
 ) -> Option<Vec<u8>> {
     use std::io::Read;
+    use std::os::fd::AsRawFd;
 
-    let pipe = offer.receive(mime).ok()?;
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    let _ = std::thread::Builder::new()
-        .name("tote-wayland-html-read".to_string())
-        .spawn(move || {
-            let mut buf = Vec::new();
-            if pipe.take(max_bytes).read_to_end(&mut buf).is_ok() && !buf.is_empty() {
-                let _ = tx.send(buf);
+    let mut pipe = offer.receive(mime).ok()?;
+    let fd = pipe.as_raw_fd();
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        if flags < 0 || libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
+            return None;
+        }
+    }
+
+    let deadline = std::time::Instant::now() + timeout;
+    let max_len = max_bytes as usize;
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+
+    while buf.len() < max_len {
+        match pipe.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                let take = n.min(max_len - buf.len());
+                buf.extend_from_slice(&chunk[..take]);
             }
-        });
-    rx.recv_timeout(timeout).ok()
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                    return None;
+                };
+                let timeout_ms = rem.as_millis().clamp(1, i32::MAX as u128) as i32;
+                let mut pfd = libc::pollfd {
+                    fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                let ready = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+                if ready < 0 {
+                    if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return None;
+                }
+                if ready == 0 {
+                    return None;
+                }
+                if (pfd.revents & (libc::POLLERR | libc::POLLNVAL)) != 0 {
+                    return None;
+                }
+                if (pfd.revents & libc::POLLHUP) != 0 && (pfd.revents & libc::POLLIN) == 0 {
+                    break;
+                }
+            }
+            Err(_) => return None,
+        }
+    }
+
+    if buf.is_empty() {
+        return None;
+    }
+    Some(buf)
 }
 
 #[cfg(target_os = "linux")]
@@ -1064,18 +1163,19 @@ fn spawn_wayland_watcher(
                                     }
                                     let html = select_wayland_html_mime(&mime_types)
                                         .and_then(|html_mime| {
-                                            read_wayland_offer_capped_timeout(
+                                            let html_bytes = read_wayland_offer_capped_timeout(
                                                 &mut offer,
                                                 html_mime,
                                                 (MAX_CLIP_HTML_BYTES * 2 + 1) as u64,
                                                 WAYLAND_HTML_READ_TIMEOUT,
-                                            )
-                                        })
-                                        .and_then(|html_bytes| {
+                                            )?;
                                             if html_bytes.len() > MAX_CLIP_HTML_BYTES * 2 {
                                                 return None;
                                             }
-                                            let decoded = decode_clipboard_html_bytes(&html_bytes)?;
+                                            let decoded = decode_clipboard_html_bytes_with_mime(
+                                                &html_bytes,
+                                                Some(html_mime),
+                                            )?;
                                             normalize_captured_html(&decoded)
                                         });
                                     Some(NewClip::from_text(text, source_app, ts).with_html(html))
@@ -1407,7 +1507,7 @@ mod tests {
             Some("<html><body><p>Small table</p></body></html>".to_string())
         );
 
-        // UTF-16LE with BOM (Firefox/Qt on Linux) decodes cleanly instead of NUL garbage.
+        // UTF-16LE with BOM (Firefox/Qt on Linux) and BOM-less UTF-16LE decode cleanly.
         let utf16_html = "<p>Café</p>";
         let mut utf16_bytes = vec![0xFFu8, 0xFEu8];
         for unit in utf16_html.encode_utf16() {
@@ -1416,6 +1516,27 @@ mod tests {
         assert_eq!(
             decode_clipboard_html_bytes(&utf16_bytes).as_deref(),
             Some("<p>Café</p>")
+        );
+        let bomless_utf16le: Vec<u8> = "<p>Hi</p>"
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        assert_eq!(
+            decode_clipboard_html_bytes_with_mime(&bomless_utf16le, Some("text/html;charset=utf-16le"))
+                .as_deref(),
+            Some("<p>Hi</p>")
+        );
+
+        // Nested sub-list inside orphan <li> still gets wrapped, and <header> is not stripped as <head>.
+        let nested_li = "<!--StartFragment--><li>Parent<ul><li>Child</li></ul></li><!--EndFragment-->";
+        assert_eq!(
+            normalize_captured_html(nested_li),
+            Some("<ul><li>Parent<ul><li>Child</li></ul></li></ul>".to_string())
+        );
+        let with_header = "<header>Keep me</header><p>Body</p>";
+        assert_eq!(
+            normalize_captured_html(with_header),
+            Some("<header>Keep me</header><p>Body</p>".to_string())
         );
 
         // Windows CF_HTML trailing NUL slack bytes do not break UTF-8 decoding.

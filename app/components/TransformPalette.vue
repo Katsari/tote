@@ -49,6 +49,7 @@ const previewModelLabel = ref('')
 const previewOutput = ref('')
 const previewError = ref<string | null>(null)
 const previewRunning = ref(false)
+const previewCancelled = ref(false)
 const previewTargetClip = ref<Clip | null>(null)
 const previewActionIcon = ref('i-coolicons-sparkles-round')
 
@@ -64,16 +65,19 @@ let lastRequest: {
   refineInstruction?: string
 } | null = null
 
-function cancelActiveAi() {
+function cancelActiveAi(markCancelled = false) {
   activeSeq += 1
   if (activeAbort) {
     activeAbort.abort()
     activeAbort = null
   }
   previewRunning.value = false
+  if (markCancelled) {
+    previewCancelled.value = true
+  }
 }
 
-onBeforeUnmount(cancelActiveAi)
+onBeforeUnmount(() => cancelActiveAi(false))
 
 async function launchAiPreview(
   actionId: AiActionId,
@@ -105,6 +109,7 @@ async function launchAiPreview(
   previewModelLabel.value = resolveModelForAction(actionId, store.appSettings.value)
   previewOutput.value = ''
   previewError.value = null
+  previewCancelled.value = false
   previewRunning.value = true
   previewOpen.value = true
 
@@ -445,6 +450,7 @@ const canRunTextAi = computed(() => {
     :title="previewTitle"
     :model-label="previewModelLabel"
     :running="previewRunning"
+    :cancelled="previewCancelled"
     :output="previewOutput"
     :error="previewError"
     :can-replace="Boolean(previewTargetClip)"
@@ -453,7 +459,7 @@ const canRunTextAi = computed(() => {
     :markdown-default="previewMarkdownDefault"
     :request-key="previewRequestKey"
     :refine-options="previewRefineOptions"
-    @cancel="cancelActiveAi"
+    @cancel="cancelActiveAi(true)"
     @replace="void handlePreviewReplace()"
     @copy="void handlePreviewCopy()"
     @save-as-clip="void handlePreviewSaveAsClip()"

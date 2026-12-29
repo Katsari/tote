@@ -111,7 +111,8 @@ defineShortcuts({
   meta_k: {
     usingInput: true,
     handler: () => {
-      if (store.aiPreviewOpen.value) return
+      if (store.aiPreviewOpen.value || store.activeTab.value !== 'clips') return
+      if (!store.paletteOpen.value && hasAnyOpenDialog()) return
       const clip = store.selectedClip.value
       if (clip && clip.kind !== 'image' && clip.kind !== 'file') {
         store.paletteOpen.value = !store.paletteOpen.value
@@ -121,6 +122,7 @@ defineShortcuts({
   meta_p: {
     usingInput: true,
     handler: () => {
+      if (store.aiPreviewOpen.value || hasAnyOpenDialog()) return
       if (store.activeTab.value === 'clips' && store.selectedClip.value) {
         void store.togglePin(store.selectedClip.value)
       }
@@ -129,6 +131,7 @@ defineShortcuts({
   'meta_m': {
     usingInput: true,
     handler: () => {
+      if (store.aiPreviewOpen.value || hasAnyOpenDialog()) return
       const clip = store.selectedClip.value
       if (store.activeTab.value === 'clips' && clip && clip.kind !== 'image' && clip.kind !== 'file') {
         void store.applyTransform(clip, 'html-to-markdown', 'copy')
@@ -138,6 +141,7 @@ defineShortcuts({
   'meta_b': {
     usingInput: true,
     handler: () => {
+      if (store.aiPreviewOpen.value || hasAnyOpenDialog()) return
       if (store.activeTab.value === 'clips' && store.selectedClip.value) {
         store.toggleBundleClip(store.selectedClip.value)
       }

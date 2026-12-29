@@ -45,9 +45,7 @@ let renaming = false
 let copiedTabTimer: ReturnType<typeof setTimeout> | null = null
 
 onMounted(() => {
-  if (store.scratchpads.value.length === 0) {
-    void store.loadScratchpads()
-  }
+  void store.loadScratchpads()
 })
 
 onBeforeUnmount(() => {
@@ -162,6 +160,7 @@ const languageMenuItems = computed<DropdownMenuItem[][]>(() => {
 
 let pendingSave: { id: string, content: string } | null = null
 let pendingSaveTimer: ReturnType<typeof setTimeout> | null = null
+const inFlightSaves = new Map<string, string>()
 
 async function flushPendingSave() {
   if (pendingSaveTimer) {
@@ -171,13 +170,20 @@ async function flushPendingSave() {
   const job = pendingSave
   if (!job) return
   pendingSave = null
+  inFlightSaves.set(job.id, job.content)
   try {
     await store.saveScratchpad(job.id, job.content)
+    if (inFlightSaves.get(job.id) === job.content) {
+      inFlightSaves.delete(job.id)
+    }
     if (activePadId.value === job.id && !pendingSave) {
       saveState.value = 'saved'
     }
   }
   catch (err) {
+    if (inFlightSaves.get(job.id) === job.content) {
+      inFlightSaves.delete(job.id)
+    }
     if (activePadId.value === job.id) {
       saveState.value = 'idle'
     }
@@ -213,8 +219,9 @@ watch(activePadId, (nextId, prevId) => {
   }
   const pad = store.scratchpads.value.find(p => p.id === nextId)
   if (!pad) return
-  editorContent.value = pad.content
-  saveState.value = 'idle'
+  const draft = (pendingSave?.id === nextId ? pendingSave.content : undefined) ?? inFlightSaves.get(nextId)
+  editorContent.value = draft ?? pad.content
+  saveState.value = draft !== undefined ? 'saving' : 'idle'
 })
 
 async function addTab() {
@@ -312,6 +319,14 @@ async function removeTab(padId?: string) {
       langMode: tabLanguageModes[pad.id],
     }
 
+    if (pendingSave?.id === pad.id) {
+      if (pendingSaveTimer) {
+        clearTimeout(pendingSaveTimer)
+        pendingSaveTimer = null
+      }
+      pendingSave = null
+    }
+    inFlightSaves.delete(pad.id)
     delete tabLanguageModes[pad.id]
     await store.deleteScratchpad(pad.id)
     if (wasActive) {
@@ -395,13 +410,32 @@ async function cleanupActiveTab() {
   if (!targetPadId || !originalText.trim() || store.aiRunning.value) return
   const cleaned = await store.runAiAction('cleanup-text', { text: originalText })
   if (!cleaned) return
-  if (activePadId.value === targetPadId && editorContent.value === originalText) {
+  if (activePadId.value === targetPadId) {
+    if (editorContent.value !== originalText) {
+      toast.add({ title: 'Tab changed during cleanup — skipped overwrite' })
+      return
+    }
     replaceEditorContent(cleaned, targetPadId)
+    toast.add({ title: 'Tab text cleaned up' })
+    return
   }
-  else {
-    await store.saveScratchpad(targetPadId, cleaned).catch(() => {})
+
+  const targetPad = store.scratchpads.value.find(p => p.id === targetPadId)
+  if (!targetPad || targetPad.content !== originalText) {
+    toast.add({ title: 'Tab changed during cleanup — skipped overwrite' })
+    return
   }
-  toast.add({ title: 'Tab text cleaned up' })
+  try {
+    await store.saveScratchpad(targetPadId, cleaned)
+    toast.add({ title: 'Tab text cleaned up' })
+  }
+  catch (err) {
+    toast.add({
+      title: 'Could not save cleaned tab',
+      description: formatUserError(err, 'Try saving again.'),
+      color: 'error',
+    })
+  }
 }
 </script>
 

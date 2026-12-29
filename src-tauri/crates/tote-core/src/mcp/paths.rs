@@ -111,15 +111,27 @@ pub(super) fn notify_desktop_copy_clip(db: &Db, clip_id: &str) -> bool {
     }
     #[cfg(not(unix))]
     {
-        db.set_setting(setting_keys::MCP_PENDING_COPY, clip_id).is_ok()
+        let now_ms = crate::db::now_ms();
+        let payload = format!("{clip_id}|{now_ms}");
+        let ok = db.set_setting(setting_keys::MCP_PENDING_COPY, &payload).is_ok();
+        let _ = db.set_setting(setting_keys::MCP_LAST_UPDATED_MS, &now_ms.to_string());
+        ok
     }
 }
 
 /// Best-effort signal to refresh a running Tote desktop instance after MCP activity.
-pub(super) fn notify_desktop_mcp_updated() {
+pub(super) fn notify_desktop_mcp_updated(db: &Db) {
     #[cfg(unix)]
     {
+        let _ = db;
         let _ = send_ipc_line("notify-mcp");
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = db.set_setting(
+            setting_keys::MCP_LAST_UPDATED_MS,
+            &crate::db::now_ms().to_string(),
+        );
     }
 }
 

@@ -51,9 +51,6 @@ impl McpClient {
         let Some(ref allowed) = self.allowed_collections else {
             return true;
         };
-        if allowed.is_empty() {
-            return true;
-        }
         allowed
             .iter()
             .any(|entry| collection_matches_prefix(collection, entry))

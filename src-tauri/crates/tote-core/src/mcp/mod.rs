@@ -125,7 +125,7 @@ impl McpServer {
                     && !client.approved
                     && self.ipc_enabled
                 {
-                    paths::notify_desktop_mcp_updated();
+                    paths::notify_desktop_mcp_updated(&self.db);
                 }
 
                 let protocol = req
@@ -1204,5 +1204,106 @@ mod tests {
             }),
         );
         assert_eq!(denied_private["result"]["isError"], true);
+    }
+
+    #[test]
+    fn enforces_corrupt_collection_fail_closed_two_call_push_guard_placeholder_oracle_and_scratchpad_mode() {
+        let mut server = McpServer::new(Db::open_in_memory().unwrap());
+        call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "clientInfo": { "name": "security-test" } }
+            }),
+        );
+        let client = server
+            .db()
+            .get_mcp_client_by_name("security-test")
+            .unwrap()
+            .unwrap();
+        server
+            .db()
+            .set_mcp_client_approved(&client.id, true)
+            .unwrap();
+
+        // 1. Two-call tote_push on a user's private clip must not overwrite source_app/collection or pin it.
+        let mut user_clip = NewClip::from_text(
+            "private user note".to_string(),
+            Some("Obsidian".to_string()),
+            1000,
+        );
+        user_clip.collection = Some("Personal".to_string());
+        let saved_user = server.db().upsert_clip_at(user_clip, 1000).unwrap();
+
+        for call_id in [2, 3] {
+            let res = call(
+                &mut server,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": call_id,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "tote_push",
+                        "arguments": {
+                            "content": "private user note",
+                            "collection": "Work",
+                            "pinned": true,
+                            "copy": false
+                        }
+                    }
+                }),
+            );
+            assert_eq!(res["result"]["isError"], false);
+        }
+        let reloaded = server.db().get_clip(&saved_user.id).unwrap().unwrap();
+        assert_eq!(reloaded.source_app.as_deref(), Some("Obsidian"));
+        assert_eq!(reloaded.collection.as_deref(), Some("Personal"));
+        assert!(!reloaded.pinned);
+
+        // 2. tote_search must not use [SECRET redacted] placeholder tokens as a prefix oracle.
+        let mut secret_clip = NewClip::from_text(
+            "DB_PASSWORD=redfox999\nconfig=ok".to_string(),
+            Some("Terminal".to_string()),
+            2000,
+        );
+        secret_clip.pinned = true;
+        server.db().upsert_clip_at(secret_clip, 2000).unwrap();
+
+        let oracle_res = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": { "name": "tote_search", "arguments": { "query": "red" } }
+            }),
+        );
+        let oracle_payload: Value =
+            serde_json::from_str(oracle_res["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(oracle_payload["clips"].as_array().unwrap().len(), 0);
+
+        // 3. tote_write_scratchpad rejects invalid modes instead of wiping existing content.
+        let bad_mode = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": "tote_write_scratchpad",
+                    "arguments": { "title": "Tab 1", "content": "hi", "mode": "prepend" }
+                }
+            }),
+        );
+        assert_eq!(bad_mode["result"]["isError"], true);
+
+        // 4. Corrupted allowed_collections JSON fails closed in allows_collection too.
+        let mut corrupted = client.clone();
+        corrupted.allowed_collections = Some(Vec::new());
+        assert!(!corrupted.allows_collection(Some("Work")));
+        assert!(!corrupted.allows_collection(None));
     }
 }

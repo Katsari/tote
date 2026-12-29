@@ -58,3 +58,4 @@ filter_commits = true
 topo_order = false
 sort_commits = "newest"
 tag_pattern = "v[0-9].*"
+use_branch_tags = true

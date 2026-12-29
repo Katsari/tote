@@ -50,6 +50,7 @@ pub mod setting_keys {
     pub const OPEN_AT_CURSOR: &str = "open_at_cursor";
     pub const MCP_ALLOW_READ_LATEST: &str = "mcp_allow_read_latest";
     pub const MCP_PENDING_COPY: &str = "mcp_pending_copy";
+    pub const MCP_LAST_UPDATED_MS: &str = "mcp_last_updated_ms";
     pub const ACTIVE_BUNDLE: &str = "active_bundle";
     pub const COLLECTION_ORDER: &str = "collection_order";
     pub const COLLECTIONS_SEEDED: &str = "collections_seeded";

@@ -440,4 +440,21 @@ describe('extreme-input edge cases', () => {
     expect(redacted.output).toBe('مرحبا [API_KEY redacted] 🚀')
     expect(redacted.count).toBe(1)
   })
+
+  it('redacts indented secrets, preserves nested-div HTML tables, handles uppercase tags, and separates table cells in plain text', async () => {
+    const indented = redactSecrets('  DB_PASSWORD=supersecret99\n\texport API_KEY="my-indented-secret-99"')
+    expect(indented.output).toBe('  DB_PASSWORD=[SECRET redacted]\n\texport API_KEY="[SECRET redacted]"')
+    expect(indented.count).toBe(2)
+
+    const nestedDivTable = '<table><tr><th>Col</th></tr><tr><td><div>Inner</div><ul><li>Item</li></ul></td></tr></table>'
+    const md = await htmlToMarkdown('Col\nInner', nestedDivTable)
+    expect(md).not.toContain('joplin-table-wrapper')
+    expect(md).toContain('<div>Inner</div>')
+    expect(md).not.toMatch(/<\/table>\s*<\/div>/)
+
+    expect(containsHtmlMarkup('<P class="lead">Hello')).toBe(true)
+    expect(toPlainText('<table><tr><th>Name</th><th>Role</th></tr><tr><td>Alice</td><td>Admin</td></tr></table>')).toBe(
+      'Name Role\nAlice Admin',
+    )
+  })
 })

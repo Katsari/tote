@@ -61,6 +61,12 @@ const WRITE_TOOL: ToolAnnotations = ToolAnnotations {
     idempotent: false,
 };
 
+const DESTRUCTIVE_WRITE_TOOL: ToolAnnotations = ToolAnnotations {
+    read_only: false,
+    destructive: true,
+    idempotent: false,
+};
+
 fn empty_schema() -> Value {
     json!({ "type": "object", "properties": {}, "additionalProperties": false })
 }
@@ -212,7 +218,7 @@ const TOOLS: &[ToolSpec] = &[
         name: "tote_write_scratchpad",
         description: "Create, replace, or append to a named scratchpad tab in Tote.",
         scope: ToolScope::WriteScratchpad,
-        annotations: WRITE_TOOL,
+        annotations: DESTRUCTIVE_WRITE_TOOL,
         input_schema: || {
             json!({
                 "type": "object",
@@ -582,6 +588,13 @@ fn tokenize_search_terms(raw: &str) -> Vec<String> {
     terms
 }
 
+fn strip_redaction_placeholders(text: &str) -> std::borrow::Cow<'_, str> {
+    static PLACEHOLDER_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\[[A-Z_]+ redacted\]").expect("valid placeholder regex")
+    });
+    PLACEHOLDER_RE.replace_all(text, " ")
+}
+
 fn redacted_dto_match_count(dto: &RedactedClipDto, terms: &[String]) -> usize {
     if terms.is_empty() {
         return 0;
@@ -594,7 +607,8 @@ fn redacted_dto_match_count(dto: &RedactedClipDto, terms: &[String]) -> usize {
     ];
     let mut tokens = Vec::new();
     for field in haystacks {
-        tokens.extend(tokenize_search_terms(field));
+        let stripped = strip_redaction_placeholders(field);
+        tokens.extend(tokenize_search_terms(&stripped));
     }
     terms
         .iter()
@@ -656,10 +670,9 @@ fn tool_search(server: &McpServer, client: &McpClient, args: &Value) -> Value {
                 ok.then_some((hits, clip.updated_at, dto))
             })
             .collect();
-        if match_any {
-            // Re-rank relaxed matches strictly by redacted term hits + recency so redacted secrets cannot skew BM25 order.
-            matched.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-        }
+        // Re-rank matches strictly by redacted term hits + recency on both passes so
+        // unredacted secret tokens in FTS5 cannot skew BM25 ordering.
+        matched.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
         let dtos: Vec<RedactedClipDto> = matched
             .into_iter()
             .take(limit as usize)
@@ -813,9 +826,33 @@ fn is_clip_unexpired(clip: &Clip, now: i64) -> bool {
     clip.pinned || clip.expires_at.is_none_or(|exp| exp > now)
 }
 
+fn is_safe_local_absolute_path(path: &Path) -> bool {
+    if !path.is_absolute() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
 fn read_bounded_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>, &'static str> {
     use std::io::Read;
 
+    // Stat before open so FIFOs / named pipes fail fast without blocking File::open.
+    let pre_meta = std::fs::metadata(path).map_err(|_| "image file missing")?;
+    if !pre_meta.is_file() {
+        return Err("not a regular file");
+    }
     let file = std::fs::File::open(path).map_err(|_| "image file missing")?;
     let meta = file.metadata().map_err(|_| "image file missing")?;
     if !meta.is_file() {
@@ -841,6 +878,12 @@ fn build_image_tool_result(
             "Image clip has no stored file path.".to_string(),
         ));
     };
+    let Some(dir) = images_dir else {
+        return Err((
+            "images dir unavailable",
+            "Tote images directory is not configured for this MCP instance.".to_string(),
+        ));
+    };
 
     let canonical_file = std::fs::canonicalize(raw_path).map_err(|_| {
         (
@@ -848,19 +891,17 @@ fn build_image_tool_result(
             "Stored image file is missing on disk.".to_string(),
         )
     })?;
-    if let Some(dir) = images_dir {
-        let canonical_dir = std::fs::canonicalize(dir).map_err(|_| {
-            (
-                "images dir missing",
-                "Tote images directory is unavailable.".to_string(),
-            )
-        })?;
-        if !canonical_file.starts_with(&canonical_dir) {
-            return Err((
-                "image path outside images_dir",
-                "Image path is outside Tote's images directory.".to_string(),
-            ));
-        }
+    let canonical_dir = std::fs::canonicalize(dir).map_err(|_| {
+        (
+            "images dir missing",
+            "Tote images directory is unavailable.".to_string(),
+        )
+    })?;
+    if !canonical_file.starts_with(&canonical_dir) {
+        return Err((
+            "image path outside images_dir",
+            "Image path is outside Tote's images directory.".to_string(),
+        ));
     }
 
     let bytes = read_bounded_file(&canonical_file, MAX_READ_IMAGE_BYTES).map_err(|reason| {
@@ -1142,6 +1183,15 @@ fn tool_write_scratchpad(server: &McpServer, _client: &McpClient, args: &Value) 
         .get("mode")
         .and_then(Value::as_str)
         .unwrap_or("replace");
+    if mode != "replace" && mode != "append" {
+        return fail_tool(
+            server,
+            "tote_write_scratchpad",
+            "failure",
+            "invalid mode",
+            "mode must be 'replace' or 'append'",
+        );
+    }
 
     let result = match server.db().get_scratchpad_by_title(title) {
         Ok(Some(existing)) => {
@@ -1165,7 +1215,7 @@ fn tool_write_scratchpad(server: &McpServer, _client: &McpClient, args: &Value) 
     match result {
         Ok(pad) => {
             if server.ipc_enabled() {
-                paths::notify_desktop_mcp_updated();
+                paths::notify_desktop_mcp_updated(server.db());
             }
             server.audit("tote_write_scratchpad", "success", 1, Some(mode));
             tool_json(
@@ -1230,7 +1280,14 @@ fn tool_push(server: &McpServer, client: &McpClient, args: &Value) -> Value {
     // re-exposed under "Shared with agents" (user opt-in outbox).
     new_clip.mcp_shared = false;
     new_clip.pinned = requested_pinned && !existing_is_non_agent;
-    new_clip.collection = collection;
+    if existing_is_non_agent {
+        // Preserve existing user clip ownership and collection on hash collision so
+        // repeated pushes cannot hijack the clip or bypass the pin-escalation guard.
+        new_clip.source_app = None;
+        new_clip.collection = None;
+    } else {
+        new_clip.collection = collection;
+    }
 
     match server.db().upsert_clip_at(new_clip, ts) {
         Ok(clip) => {
@@ -1238,7 +1295,7 @@ fn tool_push(server: &McpServer, client: &McpClient, args: &Value) -> Value {
                 if copy {
                     paths::notify_desktop_copy_clip(server.db(), &clip.id)
                 } else {
-                    paths::notify_desktop_mcp_updated();
+                    paths::notify_desktop_mcp_updated(server.db());
                     false
                 }
             } else {
@@ -1322,13 +1379,13 @@ fn tool_push_image(server: &McpServer, client: &McpClient, args: &Value) -> Valu
     };
 
     let src = Path::new(raw_path);
-    if !src.is_absolute() {
+    if !is_safe_local_absolute_path(src) {
         return fail_tool(
             server,
             "tote_push_image",
             "failure",
-            "relative path rejected",
-            "path must be an absolute path to an image file",
+            "invalid image path",
+            "path must be an absolute local filesystem path to an image file",
         );
     }
     let Ok(canonical_src) = std::fs::canonicalize(src) else {
@@ -1340,6 +1397,15 @@ fn tool_push_image(server: &McpServer, client: &McpClient, args: &Value) -> Valu
             "Image file could not be read.",
         );
     };
+    if !is_safe_local_absolute_path(&canonical_src) {
+        return fail_tool(
+            server,
+            "tote_push_image",
+            "denied",
+            "non-local image path",
+            "Image path must resolve to a local filesystem path.",
+        );
+    }
     if let Ok(canonical_images_dir) = std::fs::canonicalize(images_dir)
         && canonical_src.starts_with(&canonical_images_dir)
     {
@@ -1442,10 +1508,18 @@ fn tool_push_image(server: &McpServer, client: &McpClient, args: &Value) -> Valu
         byte_size: bytes.len() as i64,
         ocr_text,
         html_content: None,
-        source_app: Some(MCP_AGENT_SOURCE_APP.to_string()),
+        source_app: if existing_is_non_agent {
+            None
+        } else {
+            Some(MCP_AGENT_SOURCE_APP.to_string())
+        },
         content_hash,
         pinned,
-        collection,
+        collection: if existing_is_non_agent {
+            None
+        } else {
+            collection
+        },
         mcp_shared: false,
         expires_at: None,
     };
@@ -1459,7 +1533,7 @@ fn tool_push_image(server: &McpServer, client: &McpClient, args: &Value) -> Valu
                 if copy {
                     paths::notify_desktop_copy_clip(server.db(), &clip.id)
                 } else {
-                    paths::notify_desktop_mcp_updated();
+                    paths::notify_desktop_mcp_updated(server.db());
                     false
                 }
             } else {

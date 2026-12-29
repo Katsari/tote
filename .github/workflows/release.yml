@@ -16,26 +16,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+
       - name: Verify version consistency on tag
         if: github.ref_type == 'tag'
-        run: |
-          set -euo pipefail
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          PKG_VERSION="$(node -p "require('./package.json').version")"
-          TAURI_VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
-          CARGO_VERSION="$(awk -F'"' '/^\[workspace\.package\]/{in_ws=1;next} /^\[/{in_ws=0} in_ws && /^version *=/{print $2; exit}' src-tauri/Cargo.toml)"
-
-          for pair in \
-            "package.json:${PKG_VERSION}" \
-            "src-tauri/tauri.conf.json:${TAURI_VERSION}" \
-            "src-tauri/Cargo.toml:${CARGO_VERSION}"; do
-            file="${pair%%:*}"
-            ver="${pair#*:}"
-            if [[ "${ver}" != "${TAG_VERSION}" ]]; then
-              echo "Version mismatch in ${file}: found ${ver}, expected ${TAG_VERSION}" >&2
-              exit 1
-            fi
-          done
+        run: node scripts/bump-version.mjs --check "${GITHUB_REF_NAME}"
 
       - name: Install system dependencies
         run: |
@@ -51,15 +43,6 @@ jobs:
             libxdo-dev \
             mold \
             pkg-config
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v5
-
-      - name: Setup Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@1.95.0
@@ -118,7 +101,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@1.95.0
@@ -280,7 +263,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@1.95.0
@@ -372,7 +355,7 @@ jobs:
         uses: orhun/git-cliff-action@v4
         with:
           config: cliff.toml
-          args: --latest --strip header
+          args: --current --use-branch-tags --strip header
           github_token: ${{ secrets.GITHUB_TOKEN }}
         env:
           OUTPUT: RELEASE_NOTES.md

@@ -78,15 +78,17 @@ pub(super) fn read_resource(
     }
 
     if uri == URI_PINNED_CLIPS {
+        let query = crate::db::McpClipQuery {
+            allowed_collections: client.allowed_collections.as_deref(),
+            collection: None,
+            kind: None,
+            limit: 50,
+        };
         let clips = server
             .db()
-            .list_mcp_allowed_clips(50)
+            .list_mcp_allowed_clips_filtered(&query)
             .map_err(|err| err.to_string())?;
-        let dtos: Vec<RedactedClipDto> = clips
-            .iter()
-            .filter(|c| client.allows_collection(c.collection.as_deref()))
-            .map(RedactedClipDto::from)
-            .collect();
+        let dtos: Vec<RedactedClipDto> = clips.iter().map(RedactedClipDto::from).collect();
         let text = serde_json::to_string_pretty(&json!({ "clips": dtos }))
             .unwrap_or_else(|_| "{\"clips\":[]}".to_string());
         server.audit("resources/read", "success", dtos.len() as i64, Some(uri));
@@ -182,19 +184,17 @@ pub(super) fn get_prompt(
                 .get("collection")
                 .and_then(Value::as_str)
                 .and_then(normalize_collection_path);
+            let query = crate::db::McpClipQuery {
+                allowed_collections: client.allowed_collections.as_deref(),
+                collection: requested_col.as_deref(),
+                kind: None,
+                limit: 25,
+            };
             let clips = server
                 .db()
-                .list_mcp_allowed_clips(25)
+                .list_mcp_allowed_clips_filtered(&query)
                 .map_err(|err| err.to_string())?;
-            let filtered: Vec<RedactedClipDto> = clips
-                .iter()
-                .filter(|c| client.allows_collection(c.collection.as_deref()))
-                .filter(|c| match requested_col.as_deref() {
-                    Some(req) => crate::db::collection_matches_prefix(c.collection.as_deref(), req),
-                    None => true,
-                })
-                .map(RedactedClipDto::from)
-                .collect();
+            let filtered: Vec<RedactedClipDto> = clips.iter().map(RedactedClipDto::from).collect();
             let serialized =
                 serde_json::to_string_pretty(&filtered).unwrap_or_else(|_| "[]".into());
             server.audit("prompts/get", "success", filtered.len() as i64, Some(name));

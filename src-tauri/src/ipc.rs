@@ -162,7 +162,7 @@ mod unix {
     where
         F: Fn(IpcCommand) -> bool + Send + Sync + 'static,
     {
-        if path.exists() {
+        if std::fs::symlink_metadata(path).is_ok() {
             match UnixStream::connect(path) {
                 Ok(_) => {
                     return Err(io::Error::new(
@@ -170,10 +170,14 @@ mod unix {
                         "another Tote instance is already listening",
                     ));
                 }
-                Err(err) if err.kind() == ErrorKind::ConnectionRefused => {
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        ErrorKind::ConnectionRefused | ErrorKind::NotFound
+                    ) =>
+                {
                     let _ = std::fs::remove_file(path);
                 }
-                Err(err) if err.kind() == ErrorKind::NotFound => {}
                 Err(err) => return Err(err),
             }
         }
@@ -208,7 +212,7 @@ mod unix {
 
         let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
         let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-        let mut reader = BufReader::new(stream.try_clone().unwrap_or_else(|_| stream));
+        let mut reader = BufReader::new(stream);
         let mut line = String::new();
         let Ok(bytes) = reader.by_ref().take(1024).read_line(&mut line) else {
             return;
@@ -317,29 +321,67 @@ mod fallback {
         false
     }
 
-    /// Polls SQLite for MCP-pushed clipboard copy requests on platforms without
-    /// a Unix IPC socket (Windows).
+    const PENDING_COPY_TTL_MS: i64 = 10_000;
+
+    fn parse_pending_copy(raw: &str, now_ms: i64) -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let (clip_id, ts_str) = trimmed.split_once('|')?;
+        let clip_id = clip_id.trim();
+        let ts_ms = ts_str.trim().parse::<i64>().ok()?;
+        if clip_id.is_empty() || now_ms.saturating_sub(ts_ms) > PENDING_COPY_TTL_MS {
+            return None;
+        }
+        Some(clip_id.to_string())
+    }
+
+    /// Polls SQLite for MCP-pushed clipboard copy requests and UI refresh signals
+    /// on platforms without a Unix IPC socket (Windows).
     pub fn spawn_ipc_listener(app: AppHandle, _window_state: Arc<WindowState>) {
         let _ = std::thread::Builder::new()
             .name("tote-mcp-copy-poller".to_string())
             .spawn(move || {
+                let mut initialized = false;
+                let mut last_seen_mcp_update: Option<String> = None;
                 loop {
                     std::thread::sleep(Duration::from_millis(350));
                     let Some(state) = app.try_state::<crate::commands::AppState>() else {
                         continue;
                     };
+                    let mut should_emit = false;
                     let pending_id = state.db.lock().ok().and_then(|db| {
-                        let id = db
+                        let updated_marker = db
+                            .get_setting(setting_keys::MCP_LAST_UPDATED_MS)
+                            .ok()
+                            .flatten();
+                        if !initialized {
+                            last_seen_mcp_update = updated_marker;
+                            initialized = true;
+                        } else if updated_marker != last_seen_mcp_update {
+                            should_emit = true;
+                            last_seen_mcp_update = updated_marker;
+                        }
+
+                        let raw = db
                             .get_setting(setting_keys::MCP_PENDING_COPY)
                             .ok()
-                            .flatten()
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty())?;
-                        let _ = db.set_setting(setting_keys::MCP_PENDING_COPY, "");
-                        Some(id)
+                            .flatten()?;
+                        // Atomically claim the exact value read so a concurrent push isn't lost.
+                        if !db
+                            .take_setting_if_eq(setting_keys::MCP_PENDING_COPY, &raw)
+                            .unwrap_or(false)
+                        {
+                            return None;
+                        }
+                        parse_pending_copy(&raw, tote_core::db::now_ms())
                     });
                     if let Some(clip_id) = pending_id {
                         super::copy_clip_to_clipboard(&app, &clip_id);
+                        should_emit = true;
+                    }
+                    if should_emit {
                         let _ = app.emit(super::MCP_UPDATED_EVENT, ());
                     }
                 }

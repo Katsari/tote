@@ -65,6 +65,14 @@ impl Db {
         Ok(affected > 0)
     }
 
+    pub fn take_setting_if_eq(&self, key: &str, expected: &str) -> ToteResult<bool> {
+        let affected = self.conn.execute(
+            "DELETE FROM settings WHERE key = ?1 AND value = ?2",
+            params![key, expected],
+        )?;
+        Ok(affected > 0)
+    }
+
     pub fn get_collection_order(&self) -> ToteResult<Vec<String>> {
         let Some(raw) = self.get_setting(setting_keys::COLLECTION_ORDER)? else {
             return Ok(Vec::new());

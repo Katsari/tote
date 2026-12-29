@@ -41,7 +41,7 @@
   },
   {
     "category": "SECRET",
-    "pattern": "^((?:export[ \\t]+)?(?:[A-Z][A-Z0-9_]*_)?(?:PASSWORD|PASSWD|PASSPHRASE|SECRET(?:_ACCESS)?_KEY|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|SIGNING_KEY|ENCRYPTION_KEY|MASTER_KEY|TOKEN)[ \\t]*=[ \\t]*[\"']?)([^\"'\\s#]{8,})([\"']?)",
+    "pattern": "^([ \\t]*(?:export[ \\t]+)?(?:[A-Z][A-Z0-9_]*_)?(?:PASSWORD|PASSWD|PASSPHRASE|SECRET(?:_ACCESS)?_KEY|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|SIGNING_KEY|ENCRYPTION_KEY|MASTER_KEY|TOKEN)[ \\t]*=[ \\t]*[\"']?)([^\"'\\s#]{8,})([\"']?)",
     "flags": "gm",
     "replacement": "$1[SECRET redacted]$3",
     "skipIfGroup": {

@@ -56,7 +56,7 @@ const items = computed<ContextMenuItem[][]>(() => {
     },
   ]
 
-  if (clip.kind !== 'image') {
+  if (clip.kind !== 'image' && clip.kind !== 'file') {
     previewAndTransformGroup.push(
       {
         label: 'Transform...',

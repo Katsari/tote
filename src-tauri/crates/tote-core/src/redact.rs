@@ -190,6 +190,8 @@ mod tests {
             "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
             "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
             "export CLOUDFLARE_API_TOKEN=\"cf-real-token-value-99\"",
+            "  DB_PASSWORD=supersecret99",
+            "\texport API_KEY=\"sk-real-indented-key-99\"",
             "DB_PASSWORD=supersecret99",
         ];
         for s in secrets {

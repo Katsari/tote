@@ -44,7 +44,11 @@ const activeTab = computed<ToteTab>({
   },
 })
 
-const transformDisabled = computed(() => !store.selectedClip.value || store.selectedClip.value.kind === 'image')
+const transformDisabled = computed(() =>
+  !store.selectedClip.value
+  || store.selectedClip.value.kind === 'image'
+  || store.selectedClip.value.kind === 'file',
+)
 
 const navTabsUi = {
   list: 'bg-[var(--tote-surface-subtle)] p-0.5 rounded-md',

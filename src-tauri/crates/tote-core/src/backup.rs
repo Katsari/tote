@@ -104,8 +104,10 @@ pub fn export_encrypted_backup(
     let scratchpads = db.list_scratchpads()?;
     let rules = db.list_collection_rules()?;
     let mut settings = db.list_all_settings()?;
-    // Never write raw BYOK API keys into portable backup files.
+    // Never write raw BYOK API keys or transient IPC state into portable backup files.
     settings.remove(setting_keys::AI_API_KEY);
+    settings.remove(setting_keys::MCP_PENDING_COPY);
+    settings.remove(setting_keys::MCP_LAST_UPDATED_MS);
 
     let mut images = Vec::new();
     let mut seen_files = HashSet::new();
@@ -306,7 +308,10 @@ pub fn import_encrypted_backup(
     }
 
     for (key, value) in &payload.settings {
-        if key != setting_keys::AI_API_KEY {
+        if key != setting_keys::AI_API_KEY
+            && key != setting_keys::MCP_PENDING_COPY
+            && key != setting_keys::MCP_LAST_UPDATED_MS
+        {
             let _ = db.set_setting(key, value);
         }
     }

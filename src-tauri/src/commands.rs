@@ -460,6 +460,9 @@ fn resolve_mcp_binary_path() -> String {
         let candidate = dir.join(&bin_name);
         if candidate.exists() {
             let display = candidate.display().to_string();
+            if let Some(unc) = display.strip_prefix(r"\\?\UNC\") {
+                return format!(r"\\{unc}");
+            }
             return display
                 .strip_prefix(r"\\?\")
                 .unwrap_or(&display)
