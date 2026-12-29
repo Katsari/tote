@@ -547,15 +547,6 @@ export function toPlainText(input: string): string {
 // Ordered by everyday clipboard usefulness (most frequent first).
 export const TRANSFORMS: TransformEntry[] = [
   {
-    id: 'redact-secrets',
-    label: 'Redact secrets',
-    description: 'Mask API keys, tokens, and passwords',
-    icon: 'i-coolicons-shield-check-round',
-    keywords: ['redact', 'secret', 'mask', 'token', 'api', 'key', 'password', 'jwt'],
-    shortcut: ['meta', 'R'],
-    run: input => redactSecrets(input).output,
-  },
-  {
     id: 'html-to-markdown',
     label: 'To Markdown',
     description: 'Webpages, HTML, or tables to Markdown',
@@ -563,6 +554,14 @@ export const TRANSFORMS: TransformEntry[] = [
     keywords: ['turndown', 'html', 'table', 'tsv', 'webpage', 'md', 'markdown'],
     shortcut: ['meta', 'M'],
     run: (input, opts) => htmlToMarkdown(input, opts?.htmlContent),
+  },
+  {
+    id: 'plain-text',
+    label: 'Strip Markdown & HTML',
+    description: 'Remove formatting and tags',
+    icon: 'i-coolicons-eraser-round',
+    keywords: ['plain', 'clean', 'unformat', 'text', 'markdown', 'html', 'ansi'],
+    run: toPlainText,
   },
   {
     id: 'fix-wrapped-lines',
@@ -581,20 +580,20 @@ export const TRANSFORMS: TransformEntry[] = [
     run: prettyJson,
   },
   {
+    id: 'redact-secrets',
+    label: 'Redact secrets',
+    description: 'Mask API keys, tokens, and passwords',
+    icon: 'i-coolicons-shield-check-round',
+    keywords: ['redact', 'secret', 'mask', 'token', 'api', 'key', 'password', 'jwt'],
+    run: input => redactSecrets(input).output,
+  },
+  {
     id: 'strip-tracking',
     label: 'Clean tracking links',
     description: 'Remove utm and referral params',
     icon: 'i-coolicons-link-break-round',
     keywords: ['utm', 'clean', 'url', 'link', 'query'],
     run: stripTrackingParams,
-  },
-  {
-    id: 'plain-text',
-    label: 'Strip Markdown & HTML',
-    description: 'Remove formatting and tags',
-    icon: 'i-coolicons-eraser-round',
-    keywords: ['plain', 'clean', 'unformat', 'text', 'markdown', 'html', 'ansi'],
-    run: toPlainText,
   },
   {
     id: 'wrap-code-fence',

@@ -178,6 +178,55 @@ pub(super) fn seed_collections(conn: &Connection) -> ToteResult<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct McpClipQuery<'a> {
+    pub allowed_collections: Option<&'a [String]>,
+    pub collection: Option<&'a str>,
+    pub kind: Option<ClipKind>,
+    pub limit: i64,
+}
+
+fn append_mcp_scope_clauses(sql: &mut String, values: &mut Vec<Value>, query: &McpClipQuery<'_>) {
+    if let Some(kind) = query.kind {
+        values.push(Value::Text(kind.as_str().to_string()));
+        sql.push_str(&format!(" AND c.kind = ?{}", values.len()));
+    }
+    if let Some(collection) = query.collection
+        && let Some(normalized) = normalize_collection_path(collection)
+    {
+        let prefix = format!("{}/%", escape_like_prefix(&normalized));
+        values.push(Value::Text(normalized));
+        let exact_idx = values.len();
+        values.push(Value::Text(prefix));
+        let prefix_idx = values.len();
+        sql.push_str(&format!(
+            " AND (c.collection = ?{exact_idx} COLLATE NOCASE OR c.collection LIKE ?{prefix_idx} ESCAPE '\\' COLLATE NOCASE)"
+        ));
+    }
+    if let Some(allowed) = query.allowed_collections {
+        let normalized_list: Vec<String> = allowed
+            .iter()
+            .filter_map(|c| normalize_collection_path(c))
+            .collect();
+        if normalized_list.is_empty() {
+            sql.push_str(" AND 0 = 1");
+        } else {
+            let mut branches = Vec::with_capacity(normalized_list.len());
+            for col in normalized_list {
+                let prefix = format!("{}/%", escape_like_prefix(&col));
+                values.push(Value::Text(col));
+                let exact_idx = values.len();
+                values.push(Value::Text(prefix));
+                let prefix_idx = values.len();
+                branches.push(format!(
+                    "(c.collection = ?{exact_idx} COLLATE NOCASE OR c.collection LIKE ?{prefix_idx} ESCAPE '\\' COLLATE NOCASE)"
+                ));
+            }
+            sql.push_str(&format!(" AND ({})", branches.join(" OR ")));
+        }
+    }
+}
+
 impl Db {
     fn ensure_collection_row(&self, path: &str, ts: i64) -> ToteResult<()> {
         if let Some(clean) = normalize_collection_path(path) {
@@ -771,16 +820,41 @@ impl Db {
     }
 
     pub fn list_mcp_allowed_clips_at(&self, limit: i64, now: i64) -> ToteResult<Vec<Clip>> {
-        let clamped = limit.clamp(1, 200);
-        let mut stmt = self.conn.prepare(&format!(
+        self.list_mcp_allowed_clips_filtered_at(
+            &McpClipQuery {
+                limit,
+                ..Default::default()
+            },
+            now,
+        )
+    }
+
+    pub fn list_mcp_allowed_clips_filtered(&self, q: &McpClipQuery<'_>) -> ToteResult<Vec<Clip>> {
+        self.list_mcp_allowed_clips_filtered_at(q, now_ms())
+    }
+
+    pub fn list_mcp_allowed_clips_filtered_at(
+        &self,
+        q: &McpClipQuery<'_>,
+        now: i64,
+    ) -> ToteResult<Vec<Clip>> {
+        let clamped = q.limit.clamp(1, 200);
+        let mut sql = format!(
             "SELECT {CLIP_MCP_COLUMNS_PREFIXED}
              FROM clips c
              WHERE (c.pinned = 1 OR c.mcp_shared = 1)
-               AND (c.expires_at IS NULL OR c.expires_at > ?1 OR c.pinned = 1)
-             ORDER BY c.updated_at DESC
-             LIMIT ?2"
-        ))?;
-        let rows = stmt.query_map(params![now, clamped], row_to_clip)?;
+               AND (c.expires_at IS NULL OR c.expires_at > ?1 OR c.pinned = 1)"
+        );
+        let mut values: Vec<Value> = vec![Value::Integer(now)];
+        append_mcp_scope_clauses(&mut sql, &mut values, q);
+        values.push(Value::Integer(clamped));
+        sql.push_str(&format!(
+            " ORDER BY c.updated_at DESC LIMIT ?{}",
+            values.len()
+        ));
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(values), row_to_clip)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
@@ -794,22 +868,56 @@ impl Db {
         limit: i64,
         now: i64,
     ) -> ToteResult<Vec<Clip>> {
-        let fts_query = build_fts_query(query);
+        self.search_mcp_allowed_clips_filtered_at(
+            query,
+            false,
+            &McpClipQuery {
+                limit,
+                ..Default::default()
+            },
+            now,
+        )
+    }
+
+    pub fn search_mcp_allowed_clips_filtered(
+        &self,
+        query: &str,
+        match_any: bool,
+        q: &McpClipQuery<'_>,
+    ) -> ToteResult<Vec<Clip>> {
+        self.search_mcp_allowed_clips_filtered_at(query, match_any, q, now_ms())
+    }
+
+    pub fn search_mcp_allowed_clips_filtered_at(
+        &self,
+        query: &str,
+        match_any: bool,
+        q: &McpClipQuery<'_>,
+        now: i64,
+    ) -> ToteResult<Vec<Clip>> {
+        let fts_query = build_fts_query_with_op(query, if match_any { " OR " } else { " AND " });
         if fts_query.is_empty() {
-            return self.list_mcp_allowed_clips_at(limit, now);
+            return self.list_mcp_allowed_clips_filtered_at(q, now);
         }
-        let clamped = limit.clamp(1, 200);
-        let mut stmt = self.conn.prepare(&format!(
+        let clamped = q.limit.clamp(1, 200);
+        let mut sql = format!(
             "SELECT {CLIP_MCP_COLUMNS_PREFIXED}
              FROM clips_fts f
              JOIN clips c ON c.rowid = f.rowid
              WHERE clips_fts MATCH ?1
                AND (c.pinned = 1 OR c.mcp_shared = 1)
-               AND (c.expires_at IS NULL OR c.expires_at > ?2 OR c.pinned = 1)
-             ORDER BY bm25(clips_fts), c.updated_at DESC
-             LIMIT ?3"
-        ))?;
-        let rows = stmt.query_map(params![fts_query, now, clamped], row_to_clip)?;
+               AND (c.expires_at IS NULL OR c.expires_at > ?2 OR c.pinned = 1)"
+        );
+        let mut values: Vec<Value> = vec![Value::Text(fts_query), Value::Integer(now)];
+        append_mcp_scope_clauses(&mut sql, &mut values, q);
+        values.push(Value::Integer(clamped));
+        sql.push_str(&format!(
+            " ORDER BY bm25(clips_fts), c.updated_at DESC LIMIT ?{}",
+            values.len()
+        ));
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(values), row_to_clip)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
@@ -1117,13 +1225,18 @@ fn append_pagination(
 }
 
 /// Converts arbitrary user input into a safe FTS5 prefix-match query so
-/// punctuation (URLs, hyphens, quotes, SQL operators) never causes syntax errors.
+/// punctuation (URLs, hyphens, underscores, quotes, SQL operators) matches
+/// SQLite's `unicode61` tokenizer without syntax errors.
 fn build_fts_query(raw: &str) -> String {
+    build_fts_query_with_op(raw, " AND ")
+}
+
+fn build_fts_query_with_op(raw: &str, op: &str) -> String {
     let mut terms = Vec::new();
     let mut current = String::new();
 
     for ch in raw.chars() {
-        if ch.is_alphanumeric() || ch == '_' {
+        if ch.is_alphanumeric() {
             current.push(ch);
         } else if !current.is_empty() {
             terms.push(format!("\"{}\"*", current.replace('"', "\"\"")));
@@ -1134,7 +1247,7 @@ fn build_fts_query(raw: &str) -> String {
         terms.push(format!("\"{}\"*", current.replace('"', "\"\"")));
     }
 
-    terms.join(" AND ")
+    terms.join(op)
 }
 
 fn row_to_clip(row: &Row<'_>) -> rusqlite::Result<Clip> {

@@ -27,7 +27,7 @@ export const AI_CLIP_TRANSFORMS: readonly AiClipTransformDefinition[] = [
   {
     id: 'clear-writing',
     label: 'Rewrite clearly',
-    description: 'Plain, direct prose without filler or AI tells',
+    description: 'Plain, direct prose without filler or buzzwords',
     icon: 'i-coolicons-pencil-round',
   },
   {

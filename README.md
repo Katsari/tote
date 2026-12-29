@@ -110,7 +110,7 @@ Tote removes secrets before text leaves over MCP. Each client has its own permis
 <details>
 <summary><strong>Available MCP tools, resources, and prompts</strong></summary>
 
-- **Tools:** `tote_get_pinned`, `tote_search`, `tote_get_image`, `tote_list_collections`, `tote_list_scratchpads`, `tote_read_scratchpad`, `tote_write_scratchpad`, `tote_bundle`, `tote_push`, `tote_push_image`, and `tote_read_latest` (off by default).
+- **Tools:** `tote_get_pinned`, `tote_search`, `tote_get_clip`, `tote_get_image`, `tote_list_collections`, `tote_list_scratchpads`, `tote_read_scratchpad`, `tote_write_scratchpad`, `tote_bundle`, `tote_push`, `tote_push_image`, and `tote_read_latest` (off by default).
 - **Resources:** `tote://bundle/active`, `tote://clips/pinned`, and `tote://scratchpad/<title>`.
 - **Prompts:** `tote-debug-bundle` and `tote-review-pinned`.
 
@@ -139,7 +139,7 @@ Tote removes secrets before text leaves over MCP. Each client has its own permis
 | Preview selected clip | `Ctrl+Space` or double-click |
 | Edit clip or annotate image | `Ctrl+E` |
 | Transform menu | `Ctrl+K` |
-| Redact secrets and copy | `Ctrl+R` |
+| Convert clip to Markdown | `Ctrl+M` |
 | Pin or unpin clip | `Ctrl+P` |
 | Add or remove clip in Context Bundle | `Ctrl+B` |
 | Delete clip (with Undo) | `Del` or `Ctrl+Backspace` |

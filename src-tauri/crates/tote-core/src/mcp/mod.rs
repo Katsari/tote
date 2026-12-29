@@ -155,7 +155,7 @@ impl McpServer {
                                 "name": "tote-mcp",
                                 "version": env!("CARGO_PKG_VERSION")
                             },
-                            "instructions": "Tote local clipboard shelf and scratchpad MCP server. Use tote_read_latest to inspect the user's latest copied text, error, or screenshot (when enabled); tote_get_pinned, tote_search, tote_get_image, and tote_bundle to read approved clips and Context Bundles; and tote_push to copy clean commands, SQL, code, or text straight to the user's system clipboard and Tote shelf. Credentials and API keys are automatically redacted."
+                            "instructions": "Tote local clipboard shelf and scratchpad MCP server. Use tote_read_latest to inspect the user's latest copied text, error, or screenshot (when enabled); tote_get_pinned, tote_search, tote_get_clip, tote_get_image, and tote_bundle to read approved clips and Context Bundles; and tote_push to copy clean commands, SQL, code, or text straight to the user's system clipboard and Tote shelf. Credentials and API keys are automatically redacted."
                         }),
                     )
                 })
@@ -421,6 +421,7 @@ mod tests {
                 "tote_get_pinned",
                 "tote_read_latest",
                 "tote_search",
+                "tote_get_clip",
                 "tote_get_image",
                 "tote_list_collections",
                 "tote_list_scratchpads",
@@ -1009,5 +1010,199 @@ mod tests {
         assert_eq!(scoped_latest["result"]["content"][0]["text"], "null");
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn search_supports_snake_case_or_fallback_truncation_pushdown_and_get_clip() {
+        let mut server = setup_approved_server();
+        let t = now_ms();
+
+        // 1. Snake_case clip + secret to verify underscore tokenization and secret-oracle protection.
+        let mut snake = NewClip::from_text(
+            "SELECT user_id, deploy_status FROM accounts -- sk-proj-supersecret1234567890abcdef".into(),
+            Some("Ghostty".into()),
+            t,
+        );
+        snake.pinned = true;
+        snake.collection = Some("Work/SQL".into());
+        let snake = server.db().upsert_clip_at(snake, t).unwrap();
+
+        // 2. Large shared clip to verify truncation + tote_get_clip full fetch.
+        let long_body = format!("migration_report {}", "alpha ".repeat(120));
+        let mut long_clip = NewClip::from_text(long_body.clone(), Some("Editor".into()), t + 1);
+        long_clip.collection = Some("Work/Docs".into());
+        let long_clip = server.db().upsert_clip_at(long_clip, t + 1).unwrap();
+        server.db().toggle_mcp_shared(&long_clip.id).unwrap();
+
+        // 3. Private (unpinned, unshared) clip that must stay invisible to tote_search and tote_get_clip.
+        let private_clip = server
+            .db()
+            .upsert_clip_at(
+                NewClip::from_text("private migration_report secret".into(), None, t + 2),
+                t + 2,
+            )
+            .unwrap();
+
+        // 4. Fill 15 newer pinned clips in another collection to prove SQL filter pushdown works
+        //    even when requesting a small limit for an older collection.
+        for i in 0..15 {
+            let mut filler = NewClip::from_text(
+                format!("deploy_status note #{i} unrelated"),
+                Some("Notes".into()),
+                t + 10 + i,
+            );
+            filler.pinned = true;
+            filler.collection = Some("Other".into());
+            server.db().upsert_clip_at(filler, t + 10 + i).unwrap();
+        }
+
+        // Underscore tokenization: searching "id" or "user_id" finds `user_id`.
+        let snake_res = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": { "name": "tote_search", "arguments": { "query": "id" } }
+            }),
+        );
+        let snake_payload: Value =
+            serde_json::from_str(snake_res["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(snake_payload["matchMode"], "all");
+        assert!(
+            snake_payload["clips"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["id"] == snake.id)
+        );
+
+        // Multi-word AND -> OR fallback when one term does not exist anywhere.
+        let fallback_res = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": { "name": "tote_search", "arguments": { "query": "user_id nonexistentterm" } }
+            }),
+        );
+        let fallback_payload: Value =
+            serde_json::from_str(fallback_res["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(fallback_payload["matchMode"], "any");
+        assert_eq!(fallback_payload["clips"][0]["id"], snake.id);
+
+        // Searching solely for a redacted secret token must still return 0 hits.
+        let secret_res = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 12,
+                "method": "tools/call",
+                "params": { "name": "tote_search", "arguments": { "query": "supersecret1234567890abcdef" } }
+            }),
+        );
+        let secret_payload: Value =
+            serde_json::from_str(secret_res["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert!(secret_payload["clips"].as_array().unwrap().is_empty());
+
+        // SQL filter pushdown: older Work/SQL clip is still returned with limit=1 despite 15 newer Other clips.
+        let pushed_search = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 13,
+                "method": "tools/call",
+                "params": {
+                    "name": "tote_search",
+                    "arguments": { "query": "deploy_status", "collection": "Work", "limit": 1 }
+                }
+            }),
+        );
+        let pushed_payload: Value =
+            serde_json::from_str(pushed_search["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(pushed_payload["clips"].as_array().unwrap().len(), 1);
+        assert_eq!(pushed_payload["clips"][0]["id"], snake.id);
+
+        let pushed_pinned = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 14,
+                "method": "tools/call",
+                "params": {
+                    "name": "tote_get_pinned",
+                    "arguments": { "collection": "Work", "limit": 2 }
+                }
+            }),
+        );
+        let pinned_payload: Value =
+            serde_json::from_str(pushed_pinned["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(pinned_payload["clips"].as_array().unwrap().len(), 2);
+
+        // Body truncation in tote_search + full fetch via tote_get_clip.
+        let trunc_res = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 15,
+                "method": "tools/call",
+                "params": {
+                    "name": "tote_search",
+                    "arguments": { "query": "migration_report", "max_chars": 200 }
+                }
+            }),
+        );
+        let trunc_payload: Value =
+            serde_json::from_str(trunc_res["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(trunc_payload["clips"].as_array().unwrap().len(), 1);
+        assert_eq!(trunc_payload["clips"][0]["id"], long_clip.id);
+        assert_eq!(trunc_payload["clips"][0]["truncated"], true);
+        assert_eq!(
+            trunc_payload["clips"][0]["totalChars"].as_u64().unwrap() as usize,
+            long_body.chars().count()
+        );
+        assert_eq!(
+            trunc_payload["clips"][0]["content"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .count(),
+            200
+        );
+
+        let full_res = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 16,
+                "method": "tools/call",
+                "params": { "name": "tote_get_clip", "arguments": { "id": long_clip.id } }
+            }),
+        );
+        assert_eq!(full_res["result"]["isError"], false);
+        let full_payload: Value =
+            serde_json::from_str(full_res["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(full_payload["content"].as_str().unwrap(), long_body);
+        assert!(full_payload.get("truncated").is_none());
+
+        // tote_get_clip denies private clips.
+        let denied_private = call(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 17,
+                "method": "tools/call",
+                "params": { "name": "tote_get_clip", "arguments": { "id": private_clip.id } }
+            }),
+        );
+        assert_eq!(denied_private["result"]["isError"], true);
     }
 }

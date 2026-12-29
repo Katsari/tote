@@ -67,7 +67,6 @@ const items = computed<ContextMenuItem[][]>(() => {
       {
         label: 'Redact and copy',
         icon: 'i-coolicons-shield-check-round',
-        kbds: ['ctrl', 'R'],
         onSelect: () => emit('redactAndCopy', clip),
       },
     )

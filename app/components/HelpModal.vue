@@ -43,7 +43,7 @@ const shortcutGroups = computed<ShortcutGroup[]>(() => [
     title: 'Transforms and bundles',
     items: [
       { label: 'Transform menu', keys: ['Ctrl', 'K'] },
-      { label: 'Redact and copy', keys: ['Ctrl', 'R'] },
+      { label: 'Convert to Markdown', keys: ['Ctrl', 'M'] },
       { label: 'Pin clip', keys: ['Ctrl', 'P'] },
       { label: 'Add to bundle', keys: ['Ctrl', 'B'], note: '2+ clips to create' },
     ],
@@ -140,7 +140,7 @@ const shortcutGroups = computed<ShortcutGroup[]>(() => [
             <ul class="flex flex-col gap-1.5 leading-relaxed text-[var(--tote-text-muted)]">
               <li class="text-pretty">
                 <strong class="font-medium text-[var(--tote-text)]">Transform before pasting:</strong>
-                Press <UKbd value="Ctrl" size="sm" /> <UKbd value="K" size="sm" /> to open transforms (unwrap lines, format JSON, summarize, and more), or <UKbd value="Ctrl" size="sm" /> <UKbd value="R" size="sm" /> to hide secrets and copy in one step.
+                Press <UKbd value="Ctrl" size="sm" /> <UKbd value="K" size="sm" /> to open transforms (unwrap lines, format JSON, redact secrets, summarize, and more), or <UKbd value="Ctrl" size="sm" /> <UKbd value="M" size="sm" /> to convert copied HTML or tables to Markdown.
               </li>
               <li class="text-pretty">
                 <strong class="font-medium text-[var(--tote-text)]">Send context to an agent:</strong>

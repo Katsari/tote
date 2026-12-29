@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::classifier::{ClipKind, hash_bytes};
 use crate::config::{MCP_AGENT_SOURCE_APP, setting_keys};
 use crate::db::{
-    Clip, McpClient, NewClip, collection_matches_prefix, normalize_collection_path, now_ms,
+    Clip, McpClient, McpClipQuery, NewClip, normalize_collection_path, now_ms,
     restrict_private_file,
 };
 use crate::redact::redact_text;
@@ -21,6 +21,10 @@ use super::{McpServer, paths};
 const MAX_PUSH_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_READ_IMAGE_BYTES: u64 = 12 * 1024 * 1024;
 const MAX_RECENT_LATEST_LIMIT: i64 = 10;
+const DEFAULT_SEARCH_LIMIT: i64 = 10;
+const DEFAULT_SEARCH_MAX_CHARS: usize = 4_000;
+const MIN_SEARCH_MAX_CHARS: usize = 200;
+const MAX_SEARCH_MAX_CHARS: usize = 20_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ToolScope {
@@ -115,7 +119,7 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "tote_search",
-        description: "Full-text search (FTS5) over pinned or MCP-shared clips only. Supports optional collection and kind filters.",
+        description: "Full-text search (FTS5) over pinned or MCP-shared clips only. Runs strict AND first and falls back to BM25-ranked OR on multi-word queries with zero exact matches. Long clip bodies are truncated to max_chars (call tote_get_clip for full text).",
         scope: ToolScope::Read,
         annotations: READ_ONLY,
         input_schema: || {
@@ -124,11 +128,39 @@ const TOOLS: &[ToolSpec] = &[
                 "type": "string",
                 "description": "Search terms matching clip content, OCR text, source app, or collection."
             });
-            props["limit"] =
-                json!({ "type": "integer", "minimum": 1, "maximum": 100, "default": 20 });
+            props["limit"] = json!({
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": DEFAULT_SEARCH_LIMIT
+            });
+            props["max_chars"] = json!({
+                "type": "integer",
+                "minimum": MIN_SEARCH_MAX_CHARS,
+                "maximum": MAX_SEARCH_MAX_CHARS,
+                "default": DEFAULT_SEARCH_MAX_CHARS,
+                "description": "Max characters of content returned per clip before truncating (use tote_get_clip for full text)."
+            });
             json!({ "type": "object", "properties": props, "required": ["query"], "additionalProperties": false })
         },
         handler: tool_search,
+    },
+    ToolSpec {
+        name: "tote_get_clip",
+        description: "Return the full redacted content of a single allowed clip by ID (pinned, MCP-shared, or recent when 'Allow latest clip' is enabled). Useful after a truncated tote_search result.",
+        scope: ToolScope::Read,
+        annotations: READ_ONLY,
+        input_schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Clip ID returned by tote_search, tote_get_pinned, or tote_read_latest." }
+                },
+                "required": ["id"],
+                "additionalProperties": false
+            })
+        },
+        handler: tool_get_clip,
     },
     ToolSpec {
         name: "tote_get_image",
@@ -348,7 +380,27 @@ pub(super) struct RedactedClipDto {
     pinned: bool,
     #[serde(rename = "shared", skip_serializing_if = "is_false")]
     mcp_shared: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_chars: Option<usize>,
     updated: String,
+}
+
+impl RedactedClipDto {
+    fn truncate_content(&mut self, max_chars: usize) {
+        let Some(ref text) = self.content else {
+            return;
+        };
+        let total = text.chars().count();
+        if total <= max_chars {
+            return;
+        }
+        let clipped: String = text.chars().take(max_chars).collect();
+        self.content = Some(clipped);
+        self.truncated = true;
+        self.total_chars = Some(total);
+    }
 }
 
 impl From<&Clip> for RedactedClipDto {
@@ -374,6 +426,8 @@ impl From<&Clip> for RedactedClipDto {
             collection: clip.collection.clone(),
             pinned: clip.pinned,
             mcp_shared: clip.mcp_shared,
+            truncated: false,
+            total_chars: None,
             updated: format_iso_utc(clip.updated_at),
         }
     }
@@ -399,37 +453,17 @@ struct ScratchpadSummaryDto {
     updated: String,
 }
 
-fn filter_clips_for_query(
-    clips: Vec<Clip>,
-    client: &McpClient,
-    args: &Value,
-    limit: usize,
-) -> Vec<RedactedClipDto> {
-    let requested_col = args
-        .get("collection")
-        .and_then(Value::as_str)
-        .and_then(normalize_collection_path);
-    let requested_kind = args
-        .get("kind")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_ascii_lowercase);
-
-    clips
-        .iter()
-        .filter(|clip| client.allows_collection(clip.collection.as_deref()))
-        .filter(|clip| match requested_col.as_deref() {
-            Some(req) => collection_matches_prefix(clip.collection.as_deref(), req),
-            None => true,
-        })
-        .filter(|clip| match requested_kind.as_deref() {
-            Some(kind) => clip.kind.as_str() == kind,
-            None => true,
-        })
-        .take(limit)
-        .map(RedactedClipDto::from)
-        .collect()
+fn parse_requested_kind(args: &Value) -> Option<ClipKind> {
+    let raw = args.get("kind").and_then(Value::as_str)?.trim();
+    match raw.to_ascii_lowercase().as_str() {
+        "text" => Some(ClipKind::Text),
+        "code" => Some(ClipKind::Code),
+        "image" => Some(ClipKind::Image),
+        "link" => Some(ClipKind::Link),
+        "color" => Some(ClipKind::Color),
+        "file" => Some(ClipKind::File),
+        _ => None,
+    }
 }
 
 fn tool_get_pinned(server: &McpServer, client: &McpClient, args: &Value) -> Value {
@@ -438,11 +472,20 @@ fn tool_get_pinned(server: &McpServer, client: &McpClient, args: &Value) -> Valu
         .and_then(Value::as_i64)
         .unwrap_or(25)
         .clamp(1, 100);
-    // Fetch a wider window before post-filtering by collection/kind so small limits stay full.
-    let fetch_limit = (limit * 4).clamp(50, 200);
-    match server.db().list_mcp_allowed_clips(fetch_limit) {
+    let requested_col = args
+        .get("collection")
+        .and_then(Value::as_str)
+        .and_then(normalize_collection_path);
+    let requested_kind = parse_requested_kind(args);
+    let query = McpClipQuery {
+        allowed_collections: client.allowed_collections.as_deref(),
+        collection: requested_col.as_deref(),
+        kind: requested_kind,
+        limit,
+    };
+    match server.db().list_mcp_allowed_clips_filtered(&query) {
         Ok(clips) => {
-            let dtos = filter_clips_for_query(clips, client, args, limit as usize);
+            let dtos: Vec<RedactedClipDto> = clips.iter().map(RedactedClipDto::from).collect();
             server.audit("tote_get_pinned", "success", dtos.len() as i64, None);
             tool_json(&json!({ "clips": dtos }))
         }
@@ -519,11 +562,13 @@ fn tool_read_latest(server: &McpServer, client: &McpClient, args: &Value) -> Val
     }
 }
 
+/// Tokenizes text identically to SQLite FTS5's `unicode61` tokenizer (splitting on
+/// punctuation and underscores) so post-redaction filtering never drops snake_case hits.
 fn tokenize_search_terms(raw: &str) -> Vec<String> {
     let mut terms = Vec::new();
     let mut current = String::new();
     for ch in raw.chars() {
-        if ch.is_alphanumeric() || ch == '_' {
+        if ch.is_alphanumeric() {
             for lc in ch.to_lowercase() {
                 current.push(lc);
             }
@@ -537,9 +582,9 @@ fn tokenize_search_terms(raw: &str) -> Vec<String> {
     terms
 }
 
-fn redacted_dto_matches_query(dto: &RedactedClipDto, terms: &[String]) -> bool {
+fn redacted_dto_match_count(dto: &RedactedClipDto, terms: &[String]) -> usize {
     if terms.is_empty() {
-        return true;
+        return 0;
     }
     let haystacks = [
         dto.content.as_deref().unwrap_or(""),
@@ -553,7 +598,8 @@ fn redacted_dto_matches_query(dto: &RedactedClipDto, terms: &[String]) -> bool {
     }
     terms
         .iter()
-        .all(|term| tokens.iter().any(|tok| tok.starts_with(term.as_str())))
+        .filter(|term| tokens.iter().any(|tok| tok.starts_with(term.as_str())))
+        .count()
 }
 
 fn tool_search(server: &McpServer, client: &McpClient, args: &Value) -> Value {
@@ -569,28 +615,148 @@ fn tool_search(server: &McpServer, client: &McpClient, args: &Value) -> Value {
     let limit = args
         .get("limit")
         .and_then(Value::as_i64)
-        .unwrap_or(20)
+        .unwrap_or(DEFAULT_SEARCH_LIMIT)
         .clamp(1, 100);
-    let fetch_limit = (limit * 4).clamp(50, 200);
+    let max_chars = args
+        .get("max_chars")
+        .and_then(Value::as_u64)
+        .map(|v| (v as usize).clamp(MIN_SEARCH_MAX_CHARS, MAX_SEARCH_MAX_CHARS))
+        .unwrap_or(DEFAULT_SEARCH_MAX_CHARS);
+    let requested_col = args
+        .get("collection")
+        .and_then(Value::as_str)
+        .and_then(normalize_collection_path);
+    let requested_kind = parse_requested_kind(args);
+    let fetch_limit = (limit * 2).clamp(20, 200);
+    let sql_query = McpClipQuery {
+        allowed_collections: client.allowed_collections.as_deref(),
+        collection: requested_col.as_deref(),
+        kind: requested_kind,
+        limit: fetch_limit,
+    };
     let query_terms = tokenize_search_terms(query);
 
-    match server.db().search_mcp_allowed_clips(query, fetch_limit) {
-        Ok(clips) => {
-            // Post-filter after redaction so FTS5 cannot be used as a prefix oracle for secrets.
-            let dtos: Vec<RedactedClipDto> =
-                filter_clips_for_query(clips, client, args, fetch_limit as usize)
-                    .into_iter()
-                    .filter(|dto| redacted_dto_matches_query(dto, &query_terms))
-                    .take(limit as usize)
-                    .collect();
+    let run_pass = |match_any: bool| -> crate::error::ToteResult<Vec<RedactedClipDto>> {
+        let clips = server
+            .db()
+            .search_mcp_allowed_clips_filtered(query, match_any, &sql_query)?;
+        // Post-filter on full redacted text before truncating so FTS5 cannot act as a secret oracle.
+        let mut matched: Vec<(usize, i64, RedactedClipDto)> = clips
+            .iter()
+            .filter_map(|clip| {
+                let dto = RedactedClipDto::from(clip);
+                let hits = redacted_dto_match_count(&dto, &query_terms);
+                let ok = if query_terms.is_empty() {
+                    true
+                } else if match_any {
+                    hits > 0
+                } else {
+                    hits == query_terms.len()
+                };
+                ok.then_some((hits, clip.updated_at, dto))
+            })
+            .collect();
+        if match_any {
+            // Re-rank relaxed matches strictly by redacted term hits + recency so redacted secrets cannot skew BM25 order.
+            matched.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        }
+        let dtos: Vec<RedactedClipDto> = matched
+            .into_iter()
+            .take(limit as usize)
+            .map(|(_, _, mut dto)| {
+                dto.truncate_content(max_chars);
+                dto
+            })
+            .collect();
+        Ok(dtos)
+    };
+
+    match run_pass(false) {
+        Ok(mut dtos) => {
+            let mut match_mode = "all";
+            if dtos.is_empty()
+                && query_terms.len() >= 2
+                && let Ok(relaxed) = run_pass(true)
+                && !relaxed.is_empty()
+            {
+                dtos = relaxed;
+                match_mode = "any";
+            }
             server.audit("tote_search", "success", dtos.len() as i64, None);
-            tool_json(&json!({ "clips": dtos }))
+            tool_json(&json!({ "clips": dtos, "matchMode": match_mode }))
         }
         Err(err) => {
             let msg = err.to_string();
             fail_tool(server, "tote_search", "failure", &msg, &msg)
         }
     }
+}
+
+fn tool_get_clip(server: &McpServer, client: &McpClient, args: &Value) -> Value {
+    let Some(id) = args
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return fail_tool(
+            server,
+            "tote_get_clip",
+            "failure",
+            "missing id",
+            "Missing required argument: id",
+        );
+    };
+
+    let clip = match server.db().get_mcp_allowed_clip(id) {
+        Ok(Some(c)) => Some(c),
+        Ok(None) => {
+            if server
+                .db()
+                .get_bool_setting(setting_keys::MCP_ALLOW_READ_LATEST)
+            {
+                server
+                    .db()
+                    .list_recent_clips(40)
+                    .ok()
+                    .and_then(|recent| {
+                        recent
+                            .into_iter()
+                            .filter(|c| client.allows_collection(c.collection.as_deref()))
+                            .take(MAX_RECENT_LATEST_LIMIT as usize)
+                            .find(|c| c.id == id)
+                    })
+            } else {
+                None
+            }
+        }
+        Err(err) => {
+            let msg = err.to_string();
+            return fail_tool(server, "tote_get_clip", "failure", &msg, &msg);
+        }
+    };
+
+    let Some(clip) = clip else {
+        return fail_tool(
+            server,
+            "tote_get_clip",
+            "denied",
+            "clip not shared or missing",
+            "Clip not found or not shared with MCP clients.",
+        );
+    };
+    if !client.allows_collection(clip.collection.as_deref()) {
+        return fail_tool(
+            server,
+            "tote_get_clip",
+            "denied",
+            "collection restricted",
+            "This client is not allowed to read clips from that collection.",
+        );
+    }
+
+    server.audit("tote_get_clip", "success", 1, None);
+    tool_json(&json!(RedactedClipDto::from(&clip)))
 }
 
 fn mime_type_for_image_bytes(bytes: &[u8]) -> Option<&'static str> {

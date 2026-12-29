@@ -286,6 +286,21 @@ describe('deterministic offline transforms', () => {
     const strictInputOnly = new Set(['json-pretty', 'base64-decode', 'url-decode'])
     const sample = '# Heading\n\nRun `./cmd <arg> [opt]` with https://example.com/?a=1&utm_source=test'
 
+    expect(TRANSFORMS.map(t => t.id)).toEqual([
+      'html-to-markdown',
+      'plain-text',
+      'fix-wrapped-lines',
+      'json-pretty',
+      'redact-secrets',
+      'strip-tracking',
+      'wrap-code-fence',
+      'sort-dedupe-lines',
+      'url-decode',
+      'base64-decode',
+    ])
+    expect(TRANSFORMS.find(t => t.id === 'redact-secrets')?.shortcut).toBeUndefined()
+    expect(TRANSFORMS.find(t => t.id === 'html-to-markdown')?.shortcut).toEqual(['meta', 'M'])
+
     for (const spec of TRANSFORMS) {
       if (strictInputOnly.has(spec.id)) continue
       const out = await runTransform(spec.id, sample, { language: 'MD' })

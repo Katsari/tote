@@ -13,7 +13,8 @@ use crate::error::ToteResult;
 
 pub use audit::{McpAuditEntry, McpClient, McpClientPermissions};
 pub use clips::{
-    Clip, ClipFilter, ClipListItem, NewClip, collection_matches_prefix, normalize_collection_path,
+    Clip, ClipFilter, ClipListItem, McpClipQuery, NewClip, collection_matches_prefix,
+    normalize_collection_path,
 };
 pub use rules::{CollectionRule, CollectionRuleInput};
 pub use scratchpad::Scratchpad;

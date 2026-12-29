@@ -126,15 +126,6 @@ defineShortcuts({
       }
     },
   },
-  meta_r: {
-    usingInput: true,
-    handler: () => {
-      const clip = store.selectedClip.value
-      if (store.activeTab.value === 'clips' && clip && clip.kind !== 'image' && clip.kind !== 'file') {
-        void store.applyTransform(clip, 'redact-secrets', 'copy')
-      }
-    },
-  },
   'meta_m': {
     usingInput: true,
     handler: () => {
