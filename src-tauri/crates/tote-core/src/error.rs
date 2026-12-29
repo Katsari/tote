@@ -14,6 +14,10 @@ pub enum ToteError {
     Window(String),
     #[error("invalid input: {0}")]
     InvalidInput(String),
+    #[error("unsupported: {0}")]
+    Unsupported(String),
+    #[error("updater error: {0}")]
+    Updater(String),
     #[error("internal state lock poisoned")]
     LockPoisoned,
 }

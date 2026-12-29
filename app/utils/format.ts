@@ -140,7 +140,7 @@ const RAW_ERROR_PREFIXES = [
   /^Error invoking ['"]?[^'":]+['"]?:\s*/i,
   /^TauriError:\s*/i,
   /^(?:TypeError|RangeError|SyntaxError|Error):\s*/i,
-  /^(?:database|io|clipboard|window|invalid input)\s*(?:error)?:\s*/i,
+  /^(?:database|io|clipboard|window|invalid input|unsupported|updater)\s*(?:error)?:\s*/i,
 ]
 
 /**

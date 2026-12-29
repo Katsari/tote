@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { TabsItem } from '@nuxt/ui'
-import type { AiProvider, AiReasoningEffort, AppSettings, ClipSortOrder, CollectionRule, SettingsSection, UpdateCheckResult } from '~/types/tote'
+import type { AiProvider, AiReasoningEffort, AppSettings, ClipSortOrder, CollectionRule, SettingsSection, UpdateCheckResult, UpdateProgressEvent } from '~/types/tote'
 import { isTauri, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
 import {
   activeModifiersFromKeyboardEvent,
+  formatBytes,
   formatShortcutKeyCap,
   formatShortcutLabel,
   formatUserError,
@@ -25,7 +26,7 @@ import {
   resolveProviderBaseUrl,
   resolveProviderChange,
 } from '~/utils/aiConfig'
-import { checkForUpdates } from '~/utils/updates'
+import { checkForUpdates, GITHUB_RELEASES_URL, markUpdateChecked } from '~/utils/updates'
 
 const OMARCHY_LUA_SNIPPET = [
   '-- ~/.config/hypr/bindings.lua',
@@ -51,6 +52,7 @@ const activeWaylandSnippet = computed(() =>
 )
 const isWayland = computed(() => store.health.value?.displayServer === 'wayland')
 const isWindows = computed(() => store.health.value?.displayServer === 'windows')
+const canInstallInApp = computed(() => isWindows.value && Boolean(store.health.value?.updaterAvailable))
 const displayServer = computed(() => store.health.value?.displayServer ?? null)
 
 const store = useToteStore()
@@ -95,7 +97,11 @@ function clearTimers() {
   }
 }
 
-onBeforeUnmount(clearTimers)
+onBeforeUnmount(() => {
+  clearTimers()
+  unlistenUpdateProgress?.()
+  unlistenUpdateProgress = null
+})
 
 const recordedShortcutKeys = computed(() =>
   splitShortcutKeys(draft.value.globalShortcut).map(key => formatShortcutKeyCap(key, displayServer.value)),
@@ -445,8 +451,31 @@ const backupPath = ref('')
 const backupBusy = ref(false)
 
 const checkingUpdates = ref(false)
-const updateResult = ref<UpdateCheckResult | null>(null)
+const updateResult = computed<UpdateCheckResult | null>({
+  get: () => store.latestUpdate.value,
+  set: (value) => {
+    store.latestUpdate.value = value
+  },
+})
 const updateError = ref<string | null>(null)
+const installingUpdate = ref(false)
+const updateProgress = ref<UpdateProgressEvent | null>(null)
+const updateInstalledVersion = ref<string | null>(null)
+let unlistenUpdateProgress: (() => void) | null = null
+
+const installUpdateLabel = computed(() => {
+  if (!installingUpdate.value) {
+    return updateResult.value ? `Update to v${updateResult.value.latestVersion}` : 'Update'
+  }
+  const progress = updateProgress.value
+  if (progress?.stage === 'installing') return 'Installing...'
+  if (progress?.stage === 'downloading') {
+    if (progress.percent != null) return `Downloading... ${progress.percent}%`
+    if (progress.downloaded > 0) return `Downloading... ${formatBytes(progress.downloaded)}`
+    return 'Downloading...'
+  }
+  return 'Preparing update...'
+})
 
 function handleProviderChange(provider: AiProvider) {
   const next = resolveProviderChange(draft.value, provider)
@@ -575,17 +604,62 @@ async function runImportBackup() {
 }
 
 async function runUpdateCheck() {
-  if (checkingUpdates.value) return
+  if (checkingUpdates.value || installingUpdate.value) return
   checkingUpdates.value = true
   updateError.value = null
+  updateInstalledVersion.value = null
   try {
     updateResult.value = await checkForUpdates(currentVersion.value)
+    markUpdateChecked()
+    toast.remove('tote-update-available')
   }
   catch (err) {
     updateError.value = formatUserError(err, 'Try again later.')
   }
   finally {
     checkingUpdates.value = false
+  }
+}
+
+async function runInstallUpdate() {
+  if (installingUpdate.value || !canInstallInApp.value) return
+  installingUpdate.value = true
+  updateError.value = null
+  updateInstalledVersion.value = null
+  updateProgress.value = {
+    stage: 'checking',
+    downloaded: 0,
+    total: null,
+    percent: null,
+    version: updateResult.value?.latestVersion ?? null,
+  }
+  try {
+    unlistenUpdateProgress?.()
+    unlistenUpdateProgress = await bridge.onUpdateProgress((event) => {
+      updateProgress.value = event
+    })
+    const res = await bridge.installAppUpdate()
+    if (res.status === 'up-to-date') {
+      updateResult.value = {
+        currentVersion: currentVersion.value,
+        latestVersion: currentVersion.value,
+        updateAvailable: false,
+        releaseUrl: updateResult.value?.releaseUrl ?? GITHUB_RELEASES_URL,
+        publishedAt: updateResult.value?.publishedAt ?? null,
+      }
+    }
+    else {
+      updateInstalledVersion.value = res.version ?? updateResult.value?.latestVersion ?? null
+    }
+  }
+  catch (err) {
+    updateError.value = formatUserError(err, 'You can still download the .msi installer from GitHub Releases.')
+  }
+  finally {
+    unlistenUpdateProgress?.()
+    unlistenUpdateProgress = null
+    installingUpdate.value = false
+    updateProgress.value = null
   }
 }
 
@@ -1269,24 +1343,125 @@ async function openLogsFolder() {
               <div class="flex flex-col gap-2.5">
                 <div>
                   <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Updates</h3>
-                  <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Current version: v{{ currentVersion }}</p>
+                  <p class="mt-0.5 text-[11px] tabular-nums text-[var(--tote-text-muted)]">Current version: v{{ currentVersion }}</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
-                  <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-reload-round" :loading="checkingUpdates" @click="void runUpdateCheck()">
+                  <UButton
+                    type="button"
+                    size="xs"
+                    color="neutral"
+                    variant="soft"
+                    icon="i-coolicons-reload-round"
+                    :loading="checkingUpdates"
+                    :disabled="installingUpdate"
+                    @click="void runUpdateCheck()"
+                  >
                     Check for updates
                   </UButton>
-                  <span v-if="updateError" class="text-[11px] text-[var(--tote-danger)]">{{ updateError }}</span>
-                  <span v-else-if="updateResult && !updateResult.updateAvailable" class="text-[11px] text-[var(--tote-text-muted)]">You have the latest version (v{{ updateResult.latestVersion }}).</span>
-                  <UButton v-else-if="updateResult?.updateAvailable" type="button" size="xs" color="primary" variant="soft" icon="i-coolicons-arrow-up-right-round" @click="void bridge.openExternalUrl(updateResult.releaseUrl)">
-                    {{ isWindows ? `Download v${updateResult.latestVersion}` : `View v${updateResult.latestVersion}` }}
+                  <template v-if="updateResult?.updateAvailable && canInstallInApp">
+                    <UButton
+                      type="button"
+                      size="xs"
+                      color="primary"
+                      variant="soft"
+                      icon="i-coolicons-download-round"
+                      :loading="installingUpdate"
+                      class="tabular-nums"
+                      @click="void runInstallUpdate()"
+                    >
+                      {{ installUpdateLabel }}
+                    </UButton>
+                    <UButton
+                      type="button"
+                      size="xs"
+                      color="neutral"
+                      variant="ghost"
+                      icon="i-coolicons-arrow-up-right-round"
+                      :disabled="installingUpdate"
+                      @click="void bridge.openExternalUrl(updateResult.releaseUrl)"
+                    >
+                      {{ updateError ? 'Download .msi' : 'Release notes' }}
+                    </UButton>
+                  </template>
+                  <UButton
+                    v-else-if="updateResult?.updateAvailable && isWindows"
+                    type="button"
+                    size="xs"
+                    color="primary"
+                    variant="soft"
+                    icon="i-coolicons-arrow-up-right-round"
+                    @click="void bridge.openExternalUrl(updateResult.releaseUrl)"
+                  >
+                    Download v{{ updateResult.latestVersion }}
                   </UButton>
+                  <UButton
+                    v-else-if="updateResult?.updateAvailable"
+                    type="button"
+                    size="xs"
+                    color="neutral"
+                    variant="ghost"
+                    icon="i-coolicons-arrow-up-right-round"
+                    @click="void bridge.openExternalUrl(updateResult.releaseUrl)"
+                  >
+                    Release notes
+                  </UButton>
+                  <span
+                    v-else-if="updateResult && !updateResult.updateAvailable"
+                    class="text-[11px] tabular-nums text-[var(--tote-text-muted)]"
+                  >
+                    You have the latest version (v{{ updateResult.latestVersion }}).
+                  </span>
                 </div>
                 <p
-                  v-if="updateResult?.updateAvailable"
-                  class="text-[11px] text-[var(--tote-text-muted)]"
+                  v-if="updateError"
+                  role="alert"
+                  class="text-[11px] text-[var(--tote-danger)] [overflow-wrap:anywhere]"
                 >
-                  {{ isWindows ? 'Run the new .msi installer to update.' : 'Update with your system package manager, or re-run the install command.' }}
+                  {{ updateError }}
                 </p>
+                <p
+                  v-else-if="updateInstalledVersion"
+                  role="status"
+                  class="text-[11px] tabular-nums text-[var(--tote-text-muted)]"
+                >
+                  Update v{{ updateInstalledVersion }} downloaded. Follow the installer prompt to finish.
+                </p>
+                <p
+                  v-else-if="installingUpdate && updateProgress?.stage === 'downloading' && updateProgress.total"
+                  role="status"
+                  aria-live="polite"
+                  class="font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]"
+                >
+                  {{ formatBytes(updateProgress.downloaded) }} / {{ formatBytes(updateProgress.total) }}
+                </p>
+                <p
+                  v-else-if="updateResult?.updateAvailable"
+                  class="text-[11px] tabular-nums text-[var(--tote-text-muted)]"
+                >
+                  {{
+                    canInstallInApp
+                      ? `Downloads and installs v${updateResult.latestVersion}, then restarts Tote.`
+                      : isWindows
+                        ? 'Run the new .msi installer to update.'
+                        : `v${updateResult.latestVersion} available. Update with your system package manager, or re-run the install command.`
+                  }}
+                </p>
+                <label class="-mx-2 mt-1 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
+                  <div class="min-w-0">
+                    <p class="font-medium text-[var(--tote-text)]">
+                      Check for updates automatically
+                    </p>
+                    <p class="text-[11px] text-[var(--tote-text-muted)]">
+                      Notify once a day when a new release is available.
+                    </p>
+                  </div>
+                  <USwitch
+                    :model-value="store.autoUpdateCheck.value"
+                    size="sm"
+                    class="shrink-0"
+                    @update:model-value="store.setAutoUpdateCheck($event)"
+                  />
+                </label>
               </div>
 
               <div class="flex flex-col gap-2.5 border-t border-[var(--tote-border)] pt-4">

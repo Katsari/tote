@@ -8,6 +8,7 @@ pub mod ocr;
 pub mod paste;
 #[cfg(target_os = "linux")]
 pub mod tray_linux;
+pub mod updater;
 pub mod url_preview;
 pub mod window;
 
@@ -65,6 +66,12 @@ pub fn run() {
         .plugin(tauri_plugin_drag::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
+            #[cfg(target_os = "windows")]
+            if updater::is_updater_configured(app.config()) {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
+
             let data_dir = app.path().app_data_dir()?;
             let db_path = data_dir.join(DB_FILENAME);
             let images_dir = data_dir.join(IMAGES_DIRNAME);
@@ -271,6 +278,7 @@ pub fn run() {
             commands::log_client_event,
             commands::get_diagnostic_log,
             commands::open_logs_folder,
+            commands::install_app_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tote");

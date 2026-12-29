@@ -211,7 +211,29 @@ jobs:
         run: cargo build --manifest-path src-tauri/Cargo.toml -p tote-core --release --bin tote-mcp
 
       - name: Build Tauri Windows installer (MSI)
-        run: pnpm tauri build --bundles msi --config src-tauri/tauri.windows-release.conf.json
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrEmpty($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)) {
+            Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+          }
+          $buildArgs = @("tauri", "build", "--bundles", "msi", "--config", "src-tauri/tauri.windows-release.conf.json")
+          if (-not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            $updaterConfig = Join-Path $env:RUNNER_TEMP "tauri-updater.conf.json"
+            '{"bundle":{"createUpdaterArtifacts":true}}' | Set-Content -Path $updaterConfig -Encoding utf8
+            $buildArgs += @("--config", $updaterConfig)
+            Write-Host "Tauri updater signing enabled for Windows MSI."
+          } else {
+            Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
+            Write-Host "TAURI_SIGNING_PRIVATE_KEY not set; building unsigned Windows MSI without updater artifacts."
+          }
+          pnpm @buildArgs
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
 
       - name: Package Windows artifacts and checksums
         shell: pwsh
@@ -233,13 +255,40 @@ jobs:
 
           Compress-Archive -Path "$stage/*" -DestinationPath "$out/tote-$version-windows-x86_64.zip" -Force
           $msi = Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
-          Copy-Item $msi.FullName "$out/Tote_${version}_x64.msi"
+          if (-not $msi) {
+            throw "No MSI installer found in src-tauri/target/release/bundle/msi"
+          }
+          $msiAssetName = "Tote_${version}_x64.msi"
+          Copy-Item $msi.FullName "$out/$msiAssetName"
 
           $hashes = Get-ChildItem -Path $out -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($_.Name)"
           }
           $hashes | Set-Content -Path "$out/SHA256SUMS-windows.txt" -Encoding ascii
+
+          $sigPath = "$($msi.FullName).sig"
+          if (Test-Path -LiteralPath $sigPath) {
+            $signature = (Get-Content -LiteralPath $sigPath -Raw).Trim()
+            if ([string]::IsNullOrWhiteSpace($signature)) {
+              throw "Updater signature file is empty: $sigPath"
+            }
+            $manifest = [ordered]@{
+              version   = $version
+              notes     = "See https://github.com/Katsari/tote/releases/tag/v$version"
+              pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+              platforms = [ordered]@{
+                "windows-x86_64" = [ordered]@{
+                  signature = $signature
+                  url       = "https://github.com/Katsari/tote/releases/download/v$version/$msiAssetName"
+                }
+              }
+            }
+            $manifest | ConvertTo-Json -Depth 4 | Set-Content -Path "$out/latest.json" -Encoding utf8
+            Write-Host "Generated updater manifest $out/latest.json for v$version."
+          } else {
+            Write-Host "No .msi.sig file found; skipping latest.json generation."
+          }
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v7

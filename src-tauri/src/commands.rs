@@ -23,6 +23,7 @@ use crate::error::{ToteError, ToteResult};
 use crate::mcp::default_db_path;
 use crate::ocr::{OcrStatus, get_ocr_status as probe_ocr_status, run_ocr};
 use crate::paste::{PasteBackend, PasteOptions, PasteResult, current_session_type};
+use crate::updater::{InstallUpdateResult, is_updater_available};
 use crate::url_preview::{UrlPreview, fetch_url_preview as load_url_preview};
 use crate::window::{
     WindowState, hide_main_window, prepare_windows_focus_handoff, rebind_global_shortcut,
@@ -77,10 +78,11 @@ pub struct HealthStatus {
     pub watcher_active: bool,
     pub clip_count: i64,
     pub target_app: Option<String>,
+    pub updater_available: bool,
 }
 
 #[tauri::command]
-pub fn get_health(state: State<'_, AppState>) -> ToteResult<HealthStatus> {
+pub fn get_health(app: AppHandle, state: State<'_, AppState>) -> ToteResult<HealthStatus> {
     let clip_count = state.lock_db()?.clip_count()?;
     Ok(HealthStatus {
         app: "tote",
@@ -94,6 +96,7 @@ pub fn get_health(state: State<'_, AppState>) -> ToteResult<HealthStatus> {
         watcher_active: state.watcher_active,
         clip_count,
         target_app: state.window_state.target_app_name(),
+        updater_available: is_updater_available(app.config()),
     })
 }
 
@@ -1330,4 +1333,9 @@ pub fn open_logs_folder() -> ToteResult<String> {
     cmd.spawn()
         .map_err(|err| ToteError::InvalidInput(format!("Could not open logs folder: {err}")))?;
     Ok(logs_dir.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn install_app_update(app: AppHandle) -> ToteResult<InstallUpdateResult> {
+    crate::updater::install_app_update(app).await
 }

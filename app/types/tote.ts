@@ -166,6 +166,21 @@ export interface UpdateCheckResult {
   publishedAt: string | null
 }
 
+export type UpdateInstallStage = 'checking' | 'downloading' | 'installing' | 'up-to-date'
+
+export interface UpdateProgressEvent {
+  stage: UpdateInstallStage
+  downloaded: number
+  total: number | null
+  percent: number | null
+  version: string | null
+}
+
+export interface InstallUpdateResult {
+  status: 'installed' | 'up-to-date'
+  version: string | null
+}
+
 export type OcrAvailabilityStatus = 'ready' | 'model_not_installed' | 'onnx_runtime_pending'
 
 export interface OcrStatus {
@@ -212,6 +227,7 @@ export interface HealthStatus {
   watcherActive: boolean
   clipCount: number
   targetApp?: string | null
+  updaterAvailable: boolean
 }
 
 export type ToteTab = 'clips' | 'scratchpad' | 'mcp'

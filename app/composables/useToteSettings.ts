@@ -12,12 +12,23 @@ import type {
   McpClientPermissions,
   McpSettings,
   SettingsSection,
+  UpdateCheckResult,
 } from '~/types/tote'
 import type { AiActionInput, RunAiActionOptions } from '~/utils/aiActions'
 import { DEFAULT_APP_SETTINGS, isAiConfigured } from '~/utils/aiConfig'
 import { recordMcpAudit } from '~/utils/audit'
 import { formatUserError } from '~/utils/format'
 import { logClientError } from '~/utils/logger'
+import {
+  checkForUpdates,
+  dismissUpdateVersion,
+  getAutoUpdateCheckEnabled,
+  markUpdateChecked,
+  setAutoUpdateCheckEnabled,
+  shouldNotifyUpdate,
+  shouldRunAutoUpdateCheck,
+  UPDATE_CHECK_DELAY_MS,
+} from '~/utils/updates'
 import type { ToteBridge } from '~/composables/useToteBridge'
 
 export interface UseToteSettingsDeps {
@@ -64,6 +75,8 @@ export function useToteSettings({
   const settingsOpen = ref(false)
   const settingsSection = ref<SettingsSection>('general')
   const helpOpen = ref(false)
+  const latestUpdate = ref<UpdateCheckResult | null>(null)
+  const autoUpdateCheck = ref<boolean>(getAutoUpdateCheckEnabled())
 
   function openSettings(section: SettingsSection = 'general') {
     settingsSection.value = section
@@ -75,6 +88,85 @@ export function useToteSettings({
   let togglingDocked = false
   let seenAgentClipIds: Set<string> | null = null
   let verifiedAuditHeadId: string | null | undefined
+  let autoUpdateTimer: ReturnType<typeof setTimeout> | null = null
+  let checkingAutoUpdate = false
+  let disposed = false
+
+  function clearAutoUpdateTimer() {
+    if (autoUpdateTimer) {
+      clearTimeout(autoUpdateTimer)
+      autoUpdateTimer = null
+    }
+  }
+
+  function setAutoUpdateCheck(enabled: boolean) {
+    autoUpdateCheck.value = enabled
+    setAutoUpdateCheckEnabled(enabled)
+    if (!enabled) {
+      clearAutoUpdateTimer()
+    }
+  }
+
+  function showUpdateAvailableToast(result: UpdateCheckResult) {
+    const version = result.latestVersion
+    toast.add({
+      id: 'tote-update-available',
+      title: `Tote v${version} is available`,
+      duration: 0,
+      close: true,
+      progress: false,
+      onEscapeKeyDown: (event: KeyboardEvent) => {
+        event.preventDefault()
+      },
+      'onUpdate:open': (open: boolean) => {
+        if (!open) dismissUpdateVersion(version)
+      },
+      actions: [
+        {
+          label: 'Update',
+          color: 'primary',
+          variant: 'soft',
+          onClick: () => {
+            dismissUpdateVersion(version)
+            openSettings('about')
+          },
+        },
+      ],
+    })
+  }
+
+  function scheduleAutoUpdateCheck(currentVersion: string, delayMs = UPDATE_CHECK_DELAY_MS) {
+    if (disposed || !currentVersion) return
+    if (health.value?.displayServer === 'browser') return
+    if (autoUpdateTimer || checkingAutoUpdate) return
+    if (!autoUpdateCheck.value || !shouldRunAutoUpdateCheck()) return
+
+    autoUpdateTimer = setTimeout(async () => {
+      autoUpdateTimer = null
+      if (disposed || checkingAutoUpdate || !autoUpdateCheck.value || !shouldRunAutoUpdateCheck()) return
+      checkingAutoUpdate = true
+      try {
+        const result = await checkForUpdates(currentVersion)
+        if (disposed) return
+        markUpdateChecked()
+        latestUpdate.value = result
+        if (shouldNotifyUpdate(result)) {
+          showUpdateAvailableToast(result)
+        }
+      }
+      catch {
+        // Silent background check; try again on a later open or launch.
+      }
+      finally {
+        checkingAutoUpdate = false
+      }
+    }, delayMs)
+  }
+
+  function dispose() {
+    disposed = true
+    clearAutoUpdateTimer()
+  }
 
   const aiConfigured = computed(() => isAiConfigured(appSettings.value))
   const historyLimit = computed(() => appSettings.value.historyLimit)
@@ -400,6 +492,10 @@ export function useToteSettings({
     settingsSection,
     openSettings,
     helpOpen,
+    latestUpdate,
+    autoUpdateCheck,
+    setAutoUpdateCheck,
+    scheduleAutoUpdateCheck,
     settingsError,
     aiConfigured,
     aiRunning,
@@ -418,5 +514,6 @@ export function useToteSettings({
     toggleDocked,
     hideWindow,
     runAiAction,
+    dispose,
   }
 }

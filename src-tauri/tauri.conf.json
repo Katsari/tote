@@ -69,5 +69,16 @@
         "upgradeCode": "c7b4e921-5a3d-4f82-9e14-3d8a6c2f5b90"
       }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [
+        "https://github.com/Katsari/tote/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

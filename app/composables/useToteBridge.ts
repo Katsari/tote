@@ -6,6 +6,7 @@ import type {
   CollectionRule,
   CollectionRuleInput,
   HealthStatus,
+  InstallUpdateResult,
   McpAuditEntry,
   McpClient,
   McpClientPermissions,
@@ -14,6 +15,7 @@ import type {
   PasteOptions,
   PasteResult,
   Scratchpad,
+  UpdateProgressEvent,
   UrlPreview,
 } from '~/types/tote'
 import { DEFAULT_APP_SETTINGS } from '~/utils/aiConfig'
@@ -190,6 +192,7 @@ export function useToteBridge() {
       watcherActive: false,
       clipCount: clips.length,
       targetApp: null,
+      updaterAvailable: false,
     }
   }
 
@@ -868,6 +871,17 @@ export function useToteBridge() {
     return invoke<string>('open_logs_folder')
   }
 
+  async function installAppUpdate(): Promise<InstallUpdateResult> {
+    if (isTauri()) return tauriInvoke<InstallUpdateResult>('install_app_update')
+    throw new Error('In-app updates are only available in the Windows desktop app.')
+  }
+
+  async function onUpdateProgress(handler: (event: UpdateProgressEvent) => void): Promise<() => void> {
+    if (!isTauri()) return () => {}
+    const { listen } = await loadTauriEvent()
+    return listen<UpdateProgressEvent>('tote://update-progress', event => handler(event.payload))
+  }
+
   return {
     getHealth,
     listClips,
@@ -922,10 +936,12 @@ export function useToteBridge() {
     detectLanguage,
     getDiagnosticLog,
     openLogsFolder,
+    installAppUpdate,
     onClipAdded,
     onWindowShown,
     onWindowModeChanged,
     onMcpUpdated,
+    onUpdateProgress,
   }
 }
 

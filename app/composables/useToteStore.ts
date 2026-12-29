@@ -9,6 +9,7 @@ import { useToteSettings } from '~/composables/useToteSettings'
 export const useToteStore = createSharedComposable(() => {
   const bridge = useToteBridge()
   const toast = useToast()
+  const runtimeConfig = useRuntimeConfig()
 
   const activeTab = ref<ToteTab>('clips')
   const docked = ref(false)
@@ -141,6 +142,8 @@ export const useToteStore = createSharedComposable(() => {
       docked.value = h.docked
       targetApp.value = h.targetApp ?? null
     }
+    const appVersion = h?.version || runtimeConfig.public.appVersion
+    settingsStore.scheduleAutoUpdateCheck(appVersion)
     if (settings) {
       settingsStore.appSettings.value = settings
       clipsStore.reorderClips()
@@ -188,6 +191,7 @@ export const useToteStore = createSharedComposable(() => {
         revealTick.value += 1
         void clipsStore.refreshClips({ resetSelection: shouldResetToTop })
         void settingsStore.refreshMcpClients()
+        settingsStore.scheduleAutoUpdateCheck(health.value?.version || runtimeConfig.public.appVersion, 3_000)
       }),
       bridge.onWindowModeChanged((isDocked) => {
         docked.value = isDocked
@@ -216,6 +220,7 @@ export const useToteStore = createSharedComposable(() => {
     initSeq += 1
     clearAnnounceTimers()
     clipsStore.dispose()
+    settingsStore.dispose()
     for (const off of unlisteners) off()
     unlisteners = []
     initialized = false
@@ -266,6 +271,7 @@ export const useToteStore = createSharedComposable(() => {
 
   const { dispose: _disposeClips, ...clipsApi } = clipsStore
   const { removeBundleClip: _removeBundleClip, ...scratchpadApi } = scratchpadStore
+  const { dispose: _disposeSettings, ...settingsApi } = settingsStore
 
   return {
     activeTab,
@@ -311,7 +317,7 @@ export const useToteStore = createSharedComposable(() => {
     announce,
     ...clipsApi,
     ...scratchpadApi,
-    ...settingsStore,
+    ...settingsApi,
     init,
     dispose,
   }
