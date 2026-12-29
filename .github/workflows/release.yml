@@ -350,7 +350,18 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Generate release notes
+      - name: Extract release notes from CHANGELOG.md
+        id: changelog
+        run: |
+          if node scripts/extract-release-notes.mjs "${GITHUB_REF_NAME}" > RELEASE_NOTES.md; then
+            echo "found=true" >> "${GITHUB_OUTPUT}"
+          else
+            rm -f RELEASE_NOTES.md
+            echo "found=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Generate fallback release notes with git-cliff
+        if: steps.changelog.outputs.found != 'true'
         id: git-cliff
         uses: orhun/git-cliff-action@v4
         with:
@@ -383,7 +394,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           draft: false
-          body_path: ${{ steps.git-cliff.outputs.changelog }}
+          body_path: ${{ steps.changelog.outputs.found == 'true' && 'RELEASE_NOTES.md' || steps.git-cliff.outputs.changelog }}
           files: dist-all/*
 
   publish-pages:

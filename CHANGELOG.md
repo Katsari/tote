@@ -9,22 +9,26 @@ and Tote follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.2.0] - 2026-12-29
 
-### Added
+Tote `v0.2.0` adds clipboard HTML and table conversion for **To Markdown**, trims offline transforms and AI actions down to the most useful set, improves MCP search and clipboard handoff, and fixes Hyprland focus and Scratchpad save bugs.
 
-- **Rich HTML and table conversion (`Ctrl+M`):** Capture OS clipboard HTML on Linux (Wayland/X11) and Windows so **To Markdown** converts copied webpages, rich text, and spreadsheet tables into clean GitHub-Flavored Markdown.
-- **New `Rewrite clearly` AI action and upgraded preview modal:** Polish prose in place or review streamed AI output with rendered Markdown preview, one-click refine presets, **Open in Scratchpad**, and `Ctrl+Enter` apply.
-- **Full-clip MCP reads and guided setup:** Add the `tote_get_clip` tool for reading full clips after search, plus one-click client config copy in the MCP tab.
+### Transforms & AI
 
-### Changed
+- **HTML and tables to Markdown (`Ctrl+M`):** Copy rich text, HTML, or spreadsheet cells and convert headings, links, and tables into clean Markdown (reads clipboard HTML on Linux and Windows).
+- **10 core offline transforms:** Cut the transform list from 18 to the 10 most useful tools, ordered by daily use. Removed the `Ctrl+R` shortcut (`Redact secrets` stays in the preview toolbar, right-click menu, and `Ctrl+K`).
+- **New `Rewrite clearly` AI action:** Rewrites text into plain, direct prose while keeping code, links, and names intact. Built-in AI actions are now **Clean up text**, **Rewrite clearly**, **Summarize**, **Translate**, **Polish bundle**, and custom prompts.
+- **Better AI Preview window:** Added a rendered Markdown view (with a Raw toggle), quick **Refine** buttons, **Open in Scratchpad**, `Ctrl+Enter` to apply or copy, and clean cancellation mid-stream.
 
-- **Focused transforms and AI actions:** Streamline offline transforms to the 10 most useful tools ordered by daily use, remove the `Ctrl+R` shortcut, and keep 4 curated AI actions alongside **Polish bundle** and custom prompts.
-- **Smarter MCP search and clipboard handoff:** Improve `tote_search` with `snake_case` tokenization, relaxed matching, body truncation, and SQL filter pushdown; `tote_push` now copies agent snippets straight to your system clipboard by default.
+### MCP & Privacy
 
-### Fixed
+- **New `tote_get_clip` tool and smarter `tote_search`:** Agents can now search `snake_case` names, fall back to partial matches when needed, read short previews by default, and fetch full clips by ID.
+- **Instant clipboard handoff and 1-click setup:** `tote_push` copies agent snippets straight to your clipboard by default so you can press `Ctrl+V` right away, and the MCP tab now copies client configs in one click.
+- **Stronger secret redaction and access checks:** Catch more cloud/AI API keys and indented `.env` secrets, and tighten MCP checks on shared collections, pushed clips, and local image paths.
 
-- **Keep-open persistence and Hyprland focus:** Remember Keep-Open mode (`Ctrl+D`) across restarts and stop blur-to-hide from dismissing Tote under Hyprland `follow_mouse = 1`.
-- **MCP security and secret redaction:** Expand secret detection (including indented `.env` values), close collection-scope and hash-collision bypasses, block non-local image paths, and prevent search placeholder oracles.
-- **Scratchpad and shortcut reliability:** Prevent concurrent edits and MCP scratchpad updates from being overwritten, keep global shortcuts from firing behind open dialogs, and fix Linux Wayland HTML reads and Windows clipboard handoff polling.
+### Fixes
+
+- **Keep-Open mode and Hyprland focus:** Remember **Keep-Open** (`Ctrl+D`) across restarts, and stop hover-focus (`follow_mouse = 1` on Hyprland and Omarchy) from closing Tote when your cursor leaves the window.
+- **Scratchpad saves:** Fixed edge cases where editing during AI cleanup, closing a tab, or receiving an MCP scratchpad write could overwrite your notes.
+- **Shortcuts and clipboard stability:** Stopped clip shortcuts from firing behind open dialogs, disabled text transforms on file clips, and fixed stalled HTML reads on Wayland and extra clipboard locks on Windows.
 
 ## [0.1.1] - 2026-12-24
 
