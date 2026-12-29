@@ -7,6 +7,26 @@ and Tote follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-29
+
+Tote `v0.2.1` adds signed one-click updates on Windows, daily update notifications on Windows and Linux, cleaner Context Bundles, and fixes for Omarchy/Hyprland window sizing, tray icons, and UI copy.
+
+### Updates
+
+- **Windows in-app updater:** Signed `.msi` updates can now be downloaded and installed directly from **Settings → About** with live download progress (for updates after `v0.2.1`).
+- **Daily update notification:** Tote checks GitHub Releases once a day and shows a dismissible toast (`Tote vX.Y.Z is available`) with an **Update** button that jumps straight to **Settings → About**. Can be turned off anytime in **Settings → About**.
+- **Clearer update instructions:** Added platform-specific update hints for Windows and Linux, with a unified **Release notes** button.
+
+### Context Bundles & UI
+
+- **Cleaner Context Bundles:** Removed generic `# Context` and `## Text N (app)` headings, grouped adjacent links, colors, and files into bullet lists only when two or more appear together, and updated the **Polish bundle** AI action to match.
+- **UI copy and MCP polish:** Collapsed MCP setup instructions once at least one client is connected, renamed **Allow latest clip** to **Allow latest clips**, and tightened descriptions across Settings, Transforms, and dialogs.
+
+### Fixes
+
+- **Omarchy & Hyprland window size and tray:** Remember your resized window dimensions across close/reopen, show the Tote tray icon reliably on autostart, clear stale paste targets on an empty desktop, and show readable app names for Chromium/Vivaldi web apps.
+- **Windows tray icon:** Switched to the full-color icon so Tote stays clearly visible on both light and dark Windows taskbars.
+
 ## [0.2.0] - 2026-12-29
 
 Tote `v0.2.0` adds clipboard HTML and table conversion for **To Markdown**, trims offline transforms and AI actions down to the most useful set, improves MCP search and clipboard handoff, and fixes Hyprland focus and Scratchpad save bugs.
