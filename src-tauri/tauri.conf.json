@@ -72,7 +72,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIyRUYxMzlGOEM5QjU3MTIKUldRU1Y1dU1ueFB2SWd0UGNKYTNvc2NjMjV2UGNKUHlaQ1ZrRnBteFVOa0d5ODVHSzBzdUdlRTAK",
       "endpoints": [
         "https://github.com/Katsari/tote/releases/latest/download/latest.json"
       ],
