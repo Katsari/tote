@@ -1298,7 +1298,11 @@ mod tests {
             updated_at: 0,
         };
         let resolved = plain_text_payload(&img_clip, &images_dir).unwrap();
-        assert_eq!(resolved, img.canonicalize().unwrap().to_string_lossy());
+        assert_eq!(
+            resolved,
+            strip_windows_verbatim_prefix(&img.canonicalize().unwrap())
+        );
+        assert!(!resolved.starts_with(r"\\?\"));
 
         let text_clip = Clip {
             id: "txt-1".into(),

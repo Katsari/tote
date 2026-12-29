@@ -343,7 +343,8 @@ mod tests {
             expire_after_minutes: Some(60),
         })
         .unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        // Sleep past Windows' ~15.6ms clock tick so rule ordering by created_at is deterministic.
+        std::thread::sleep(std::time::Duration::from_millis(25));
         db.upsert_collection_rule(&CollectionRuleInput {
             id: None,
             name: "GitHub shorter expiry".into(),
