@@ -13,6 +13,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tracing::{info, warn};
 
 pub use crate::config::DEFAULT_SHORTCUT;
+use crate::config::setting_keys;
 use crate::db::now_ms;
 use crate::error::{ToteError, ToteResult};
 
@@ -49,6 +50,7 @@ pub struct WindowState {
     open_at_cursor: AtomicBool,
     pinned_first: AtomicBool,
     dragging: AtomicBool,
+    hover_focus_active: AtomicBool,
     last_shown_ms: AtomicU64,
     previous_window: Mutex<PreviousWindow>,
     saved_editor_bounds: Mutex<Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>>,
@@ -65,6 +67,10 @@ impl std::fmt::Debug for WindowState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut s = f.debug_struct("WindowState");
         s.field("docked", &self.docked.load(Ordering::SeqCst))
+            .field(
+                "hover_focus_active",
+                &self.hover_focus_active.load(Ordering::SeqCst),
+            )
             .field("last_shown_ms", &self.last_shown_ms.load(Ordering::SeqCst));
         #[cfg(not(target_os = "linux"))]
         s.field(
@@ -97,6 +103,7 @@ impl Default for WindowState {
             open_at_cursor: AtomicBool::new(true),
             pinned_first: AtomicBool::new(true),
             dragging: AtomicBool::new(false),
+            hover_focus_active: AtomicBool::new(false),
             last_shown_ms: AtomicU64::new(current_ms()),
             previous_window: Mutex::new(PreviousWindow::default()),
             saved_editor_bounds: Mutex::new(None),
@@ -146,6 +153,31 @@ impl WindowState {
 
     pub fn set_dragging(&self, dragging: bool) {
         self.dragging.store(dragging, Ordering::SeqCst);
+    }
+
+    pub fn is_hover_focus_active(&self) -> bool {
+        self.hover_focus_active.load(Ordering::SeqCst)
+    }
+
+    pub fn set_hover_focus_active(&self, active: bool) {
+        self.hover_focus_active.store(active, Ordering::SeqCst);
+    }
+
+    /// Returns true when losing window focus should auto-hide Tote.
+    /// Skipped while docked, dragging out, inside the post-show focus grace
+    /// window, or under Hyprland `input:follow_mouse = 1` where cursor exit
+    /// immediately transfers focus to another window.
+    pub fn should_hide_on_focus_loss(&self) -> bool {
+        !self.is_docked()
+            && !self.is_hover_focus_active()
+            && !self.within_focus_grace()
+            && !self.is_dragging()
+    }
+
+    pub fn refresh_hover_focus_sync(&self) -> bool {
+        let active = detect_hover_focus_active();
+        self.set_hover_focus_active(active);
+        active
     }
 
     pub fn set_previous_window(&self, prev: PreviousWindow) {
@@ -684,6 +716,46 @@ fn position_window_at_cursor(app: &AppHandle, window: &tauri::WebviewWindow, sta
     let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
 }
 
+/// Parses the integer value from `hyprctl -j getoption input:follow_mouse`
+/// (e.g. `{"option":"input:follow_mouse","int":1,"set":true}`).
+pub fn parse_hyprland_follow_mouse(raw: &str) -> Option<i64> {
+    let json: serde_json::Value = serde_json::from_str(raw).ok()?;
+    json.get("int").and_then(|v| v.as_i64())
+}
+
+/// Returns true when Hyprland's `input:follow_mouse` mode transfers keyboard
+/// focus on cursor movement (`1`). Modes `0`, `2`, and `3` do not blur on hover.
+/// Falls back to `true` if `hyprctl` output is unavailable inside a Hyprland
+/// session because Hyprland's built-in default is `1`.
+pub fn is_hyprland_hover_focus_value(value: Option<i64>) -> bool {
+    value.map(|v| v == 1).unwrap_or(true)
+}
+
+#[cfg(target_os = "linux")]
+fn is_hyprland_session() -> bool {
+    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|v| !v.is_empty())
+}
+
+fn detect_hover_focus_active() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        if !is_hyprland_session() {
+            return false;
+        }
+        let parsed = std::process::Command::new("hyprctl")
+            .args(["-j", "getoption", "input:follow_mouse"])
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .and_then(|out| parse_hyprland_follow_mouse(&String::from_utf8_lossy(&out.stdout)));
+        return is_hyprland_hover_focus_value(parsed);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 pub fn show_main_window(app: &AppHandle, state: &WindowState) -> ToteResult<()> {
     let window = app
         .get_webview_window(MAIN_WINDOW_LABEL)
@@ -865,6 +937,20 @@ pub fn toggle_main_window(app: &AppHandle, state: &WindowState) -> ToteResult<()
     }
 }
 
+pub fn parse_window_mode_docked(raw: Option<&str>) -> bool {
+    raw.map(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "docked" | "true" | "1"
+        )
+    })
+    .unwrap_or(false)
+}
+
+pub fn format_window_mode(docked: bool) -> &'static str {
+    if docked { "docked" } else { "floating" }
+}
+
 pub fn set_docked(app: &AppHandle, state: &WindowState, docked: bool) -> ToteResult<bool> {
     set_docked_with_tray_sync(app, state, docked, true)
 }
@@ -875,6 +961,7 @@ pub(crate) fn set_docked_with_tray_sync(
     docked: bool,
     sync_tray: bool,
 ) -> ToteResult<bool> {
+    let mode = format_window_mode(docked);
     state.set_docked(docked);
     if sync_tray {
         state.sync_dock_menu_item(docked);
@@ -882,14 +969,21 @@ pub(crate) fn set_docked_with_tray_sync(
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let _ = window.set_always_on_top(!docked);
     }
-    let payload = WindowModePayload {
-        mode: if docked { "docked" } else { "floating" },
-    };
+    if let Some(app_state) = app.try_state::<crate::commands::AppState>() {
+        match app_state.db.lock() {
+            Ok(db) => {
+                if let Err(err) = db.set_setting(setting_keys::WINDOW_MODE, mode) {
+                    warn!(%err, mode, "failed to persist window mode");
+                }
+            }
+            Err(err) => {
+                warn!(%err, mode, "failed to lock database to persist window mode");
+            }
+        }
+    }
+    let payload = WindowModePayload { mode };
     let _ = app.emit(WINDOW_MODE_EVENT, payload);
-    info!(
-        mode = if docked { "docked" } else { "floating" },
-        "window mode updated"
-    );
+    info!(mode, "window mode updated");
     Ok(docked)
 }
 
@@ -936,9 +1030,7 @@ pub fn setup_window_events(app: &AppHandle, state: Arc<WindowState>) {
     install_linux_webkit_recovery(&window);
     let handle = app.clone();
     window.on_window_event(move |event| match event {
-        WindowEvent::Focused(false)
-            if !state.is_docked() && !state.within_focus_grace() && !state.is_dragging() =>
-        {
+        WindowEvent::Focused(false) if state.should_hide_on_focus_loss() => {
             let _ = hide_main_window(&handle);
         }
         WindowEvent::CloseRequested { api, .. } => {
@@ -1258,6 +1350,61 @@ mod tests {
         assert_eq!(state.previous_x11_window(), Some("12345".to_string()));
         assert_eq!(state.previous_windows_hwnd(), Some(0x1020));
         assert_eq!(state.target_app_name(), Some("Chrome".to_string()));
+    }
+
+    #[test]
+    fn parses_and_formats_persisted_window_mode() {
+        assert!(!parse_window_mode_docked(None));
+        assert!(!parse_window_mode_docked(Some("")));
+        assert!(!parse_window_mode_docked(Some("floating")));
+        assert!(!parse_window_mode_docked(Some("false")));
+        assert!(parse_window_mode_docked(Some("docked")));
+        assert!(parse_window_mode_docked(Some(" DOCKED ")));
+        assert!(parse_window_mode_docked(Some("true")));
+        assert!(parse_window_mode_docked(Some("1")));
+        assert_eq!(format_window_mode(true), "docked");
+        assert_eq!(format_window_mode(false), "floating");
+    }
+
+    #[test]
+    fn parses_hyprland_follow_mouse_and_applies_blur_hide_policy() {
+        assert_eq!(
+            parse_hyprland_follow_mouse(
+                r#"{"option": "input:follow_mouse", "int": 1, "set": true}"#
+            ),
+            Some(1)
+        );
+        assert_eq!(
+            parse_hyprland_follow_mouse(
+                r#"{"option": "input:follow_mouse", "int": 2, "set": true}"#
+            ),
+            Some(2)
+        );
+        assert_eq!(parse_hyprland_follow_mouse("{}"), None);
+        assert_eq!(parse_hyprland_follow_mouse("not json"), None);
+
+        assert!(is_hyprland_hover_focus_value(Some(1)));
+        assert!(is_hyprland_hover_focus_value(None));
+        assert!(!is_hyprland_hover_focus_value(Some(0)));
+        assert!(!is_hyprland_hover_focus_value(Some(2)));
+        assert!(!is_hyprland_hover_focus_value(Some(3)));
+
+        let state = WindowState::default();
+        state.last_shown_ms.store(0, Ordering::SeqCst);
+        assert!(state.should_hide_on_focus_loss());
+
+        state.set_hover_focus_active(true);
+        assert!(!state.should_hide_on_focus_loss());
+
+        state.set_hover_focus_active(false);
+        assert!(state.should_hide_on_focus_loss());
+
+        state.set_docked(true);
+        assert!(!state.should_hide_on_focus_loss());
+
+        state.set_docked(false);
+        state.set_dragging(true);
+        assert!(!state.should_hide_on_focus_loss());
     }
 
     #[test]

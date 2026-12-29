@@ -108,12 +108,28 @@ pub fn run() {
                 .flatten()
                 .map(|v| !v.trim().eq_ignore_ascii_case("recent"))
                 .unwrap_or(true);
+            let saved_window_mode = db_inner
+                .get_setting(setting_keys::WINDOW_MODE)
+                .ok()
+                .flatten();
+            let initial_docked = window::parse_window_mode_docked(saved_window_mode.as_deref());
 
             let db = Arc::new(Mutex::new(db_inner));
             let suppressor = Arc::new(ClipboardSuppressor::default());
             let window_state = Arc::new(WindowState::default());
+            window_state.set_docked(initial_docked);
             window_state.set_open_at_cursor(open_at_cursor);
             window_state.set_pinned_first(pinned_first);
+            if window_state.refresh_hover_focus_sync() {
+                tracing::info!(
+                    "Hyprland input:follow_mouse = 1 detected; skipping auto-hide on focus loss"
+                );
+            }
+            if initial_docked
+                && let Some(main_window) = app.get_webview_window(window::MAIN_WINDOW_LABEL)
+            {
+                let _ = main_window.set_always_on_top(false);
+            }
             let paste_backend = Arc::new(SystemPasteBackend::new(suppressor.clone()));
 
             setup_window_events(app.handle(), window_state.clone());
