@@ -7,6 +7,25 @@ and Tote follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-29
+
+### Added
+
+- **Rich HTML and table conversion (`Ctrl+M`):** Capture OS clipboard HTML on Linux (Wayland/X11) and Windows so **To Markdown** converts copied webpages, rich text, and spreadsheet tables into clean GitHub-Flavored Markdown.
+- **New `Rewrite clearly` AI action and upgraded preview modal:** Polish prose in place or review streamed AI output with rendered Markdown preview, one-click refine presets, **Open in Scratchpad**, and `Ctrl+Enter` apply.
+- **Full-clip MCP reads and guided setup:** Add the `tote_get_clip` tool for reading full clips after search, plus one-click client config copy in the MCP tab.
+
+### Changed
+
+- **Focused transforms and AI actions:** Streamline offline transforms to the 10 most useful tools ordered by daily use, remove the `Ctrl+R` shortcut, and keep 4 curated AI actions alongside **Polish bundle** and custom prompts.
+- **Smarter MCP search and clipboard handoff:** Improve `tote_search` with `snake_case` tokenization, relaxed matching, body truncation, and SQL filter pushdown; `tote_push` now copies agent snippets straight to your system clipboard by default.
+
+### Fixed
+
+- **Keep-open persistence and Hyprland focus:** Remember Keep-Open mode (`Ctrl+D`) across restarts and stop blur-to-hide from dismissing Tote under Hyprland `follow_mouse = 1`.
+- **MCP security and secret redaction:** Expand secret detection (including indented `.env` values), close collection-scope and hash-collision bypasses, block non-local image paths, and prevent search placeholder oracles.
+- **Scratchpad and shortcut reliability:** Prevent concurrent edits and MCP scratchpad updates from being overwritten, keep global shortcuts from firing behind open dialogs, and fix Linux Wayland HTML reads and Windows clipboard handoff polling.
+
 ## [0.1.1] - 2026-12-24
 
 ### Added
