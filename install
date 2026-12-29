@@ -362,7 +362,7 @@ configure_hyprland() {
         lua_extra="${lua_extra}o.bind(\"SUPER + ALT + V\", \"Tote\", \"tote --toggle\")
 "
       fi
-      lua_extra="${lua_extra}o.window(\"tote\", { float = true, center = true, size = { 860, 540 } })"
+      lua_extra="${lua_extra}o.window(\"tote\", { float = true, center = true })"
       append_block "$hyprland_lua" "$LUA_MARKER_START" "$LUA_MARKER_END" "$lua_extra"
     fi
     hypr_configured=1
@@ -371,7 +371,7 @@ configure_hyprland() {
     if [ -n "$hypr_cfg" ]; then
       hypr_body='exec-once = tote --hidden
 bindd = SUPER ALT, V, Tote, exec, tote --toggle
-windowrule = float on, move onscreen cursor -120 -142, size 860 540, match:class ^(tote|Tote)$'
+windowrule = float on, move onscreen cursor -120 -142, match:class ^(tote|Tote)$'
       append_block "$hypr_cfg" "$MARKER_START" "$MARKER_END" "$hypr_body"
       hypr_configured=1
     fi
