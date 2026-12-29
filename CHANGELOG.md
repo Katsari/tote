@@ -7,6 +7,27 @@ and Tote follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-29
+
+Tote `v0.2.2` fixes Settings persistence after upgrades, makes MCP sharing strictly opt-in for pinned clips and Context Bundles, prevents duplicate delete toasts, and fixes image, shortcut, backup, and cross-platform bugs.
+
+### MCP and Privacy
+
+- **Strict opt-in sharing:** Pinned clips and new Context Bundles stay private until you turn on **Share with agents** (bundles offer a one-click **Share with agents** action in the creation toast). Sharing a Context Bundle shares all screenshots and files referenced inside it with approved, unrestricted agents, across multiple shared bundles.
+- **Stronger bundle image checks:** Hardened Context Bundle image parsing against spoofed image IDs inside fenced code blocks or plain text, enforced collection scopes on bundle image grants, and prevented duplicate case-variant MCP client entries.
+- **Cleaner MCP tab:** Removed the duplicate **Allow latest clips** toggle and redundant audit status badges from the MCP tab, serialized per-client permission updates, and synced settings across tabs.
+
+### Settings and UI
+
+- **Reliable Settings persistence:** Fixed a startup crash in the Settings modal that hid saved Auto-rules and reset AI keys after updates, flushed unsaved fields when closing Settings, and prevented stale refreshes from overwriting newer edits.
+- **Deduplicated toasts with batch Undo:** Deleting multiple clips quickly now updates a single toast (`N clips deleted`) instead of stacking duplicates, and clicking **Undo** restores the whole batch.
+- **Shortcuts, editing, and Undo fixes:** Hydrated clip content before deleting or editing so Undo and inline editing never lose text, fixed `Esc` dismissing popups and self-managed modals, stopped global shortcuts from firing behind dialogs, and synced the Shortcuts modal and README.
+
+### Cross-Platform and Backups
+
+- **Linux X11 and Windows fixes:** Reused a single X11 clipboard context to stop connection leaks, added an `xdotool` fallback for active-window detection on Pop!_OS and Ubuntu, replaced `cmd /C` URL launching on Windows with `rundll32.exe url.dll,FileProtocolHandler`, and stripped Windows `\\?\` path prefixes when pasting paths.
+- **Safer encrypted backups:** Remapped Windows and Linux image paths cleanly across platforms, avoided ID collisions on locally edited clips, preserved duplicate-titled scratchpads, and synced live window settings after restore.
+
 ## [0.2.1] - 2026-12-29
 
 Tote `v0.2.1` adds signed one-click updates on Windows, daily update notifications on Windows and Linux, cleaner Context Bundles, and fixes for Omarchy/Hyprland window sizing, tray icons, and UI copy.
