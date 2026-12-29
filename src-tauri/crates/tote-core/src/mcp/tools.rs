@@ -543,9 +543,14 @@ fn tool_read_latest(server: &McpServer, client: &McpClient, args: &Value) -> Val
                             return result;
                         }
                         Err((_reason, note)) => {
-                            server.audit("tote_read_latest", "success", 1, Some("image metadata fallback"));
-                            let mut payload =
-                                serde_json::to_value(RedactedClipDto::from(&clip)).unwrap_or_else(|_| json!({}));
+                            server.audit(
+                                "tote_read_latest",
+                                "success",
+                                1,
+                                Some("image metadata fallback"),
+                            );
+                            let mut payload = serde_json::to_value(RedactedClipDto::from(&clip))
+                                .unwrap_or_else(|_| json!({}));
                             if let Some(obj) = payload.as_object_mut() {
                                 obj.insert("imageNote".to_string(), json!(note));
                             }
@@ -728,17 +733,13 @@ fn tool_get_clip(server: &McpServer, client: &McpClient, args: &Value) -> Value 
                 .db()
                 .get_bool_setting(setting_keys::MCP_ALLOW_READ_LATEST)
             {
-                server
-                    .db()
-                    .list_recent_clips(40)
-                    .ok()
-                    .and_then(|recent| {
-                        recent
-                            .into_iter()
-                            .filter(|c| client.allows_collection(c.collection.as_deref()))
-                            .take(MAX_RECENT_LATEST_LIMIT as usize)
-                            .find(|c| c.id == id)
-                    })
+                server.db().list_recent_clips(40).ok().and_then(|recent| {
+                    recent
+                        .into_iter()
+                        .filter(|c| client.allows_collection(c.collection.as_deref()))
+                        .take(MAX_RECENT_LATEST_LIMIT as usize)
+                        .find(|c| c.id == id)
+                })
             } else {
                 None
             }

@@ -967,7 +967,9 @@ mod tests {
             }),
         );
         assert_eq!(recent_list["result"]["isError"], false);
-        let list_text = recent_list["result"]["content"][0]["text"].as_str().unwrap();
+        let list_text = recent_list["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap();
         assert!(list_text.contains("127.0.0.1:5432"));
         assert!(list_text.contains("[API_KEY redacted]"));
         assert!(list_text.contains(&shot_clip.id));
@@ -1019,7 +1021,8 @@ mod tests {
 
         // 1. Snake_case clip + secret to verify underscore tokenization and secret-oracle protection.
         let mut snake = NewClip::from_text(
-            "SELECT user_id, deploy_status FROM accounts -- sk-proj-supersecret1234567890abcdef".into(),
+            "SELECT user_id, deploy_status FROM accounts -- sk-proj-supersecret1234567890abcdef"
+                .into(),
             Some("Ghostty".into()),
             t,
         );
@@ -1088,9 +1091,12 @@ mod tests {
                 "params": { "name": "tote_search", "arguments": { "query": "user_id nonexistentterm" } }
             }),
         );
-        let fallback_payload: Value =
-            serde_json::from_str(fallback_res["result"]["content"][0]["text"].as_str().unwrap())
-                .unwrap();
+        let fallback_payload: Value = serde_json::from_str(
+            fallback_res["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(fallback_payload["matchMode"], "any");
         assert_eq!(fallback_payload["clips"][0]["id"], snake.id);
 
@@ -1122,9 +1128,12 @@ mod tests {
                 }
             }),
         );
-        let pushed_payload: Value =
-            serde_json::from_str(pushed_search["result"]["content"][0]["text"].as_str().unwrap())
-                .unwrap();
+        let pushed_payload: Value = serde_json::from_str(
+            pushed_search["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(pushed_payload["clips"].as_array().unwrap().len(), 1);
         assert_eq!(pushed_payload["clips"][0]["id"], snake.id);
 
@@ -1140,9 +1149,12 @@ mod tests {
                 }
             }),
         );
-        let pinned_payload: Value =
-            serde_json::from_str(pushed_pinned["result"]["content"][0]["text"].as_str().unwrap())
-                .unwrap();
+        let pinned_payload: Value = serde_json::from_str(
+            pushed_pinned["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(pinned_payload["clips"].as_array().unwrap().len(), 2);
 
         // Body truncation in tote_search + full fetch via tote_get_clip.
@@ -1207,7 +1219,8 @@ mod tests {
     }
 
     #[test]
-    fn enforces_corrupt_collection_fail_closed_two_call_push_guard_placeholder_oracle_and_scratchpad_mode() {
+    fn enforces_corrupt_collection_fail_closed_two_call_push_guard_placeholder_oracle_and_scratchpad_mode()
+     {
         let mut server = McpServer::new(Db::open_in_memory().unwrap());
         call(
             &mut server,

@@ -19,7 +19,8 @@ const CLIP_COLUMNS_PREFIXED: &str = "c.id, c.kind, c.content, c.preview, c.langu
     c.collection, c.mcp_shared, c.expires_at, c.created_at, c.updated_at";
 
 /// Projection for MCP queries: omits `html_content` (up to 256 KB/row) which MCP DTOs never return.
-const CLIP_MCP_COLUMNS_PREFIXED: &str = "c.id, c.kind, c.content, c.preview, c.language, c.image_path,
+const CLIP_MCP_COLUMNS_PREFIXED: &str =
+    "c.id, c.kind, c.content, c.preview, c.language, c.image_path,
     c.width, c.height, c.byte_size, c.ocr_text, NULL, c.source_app, c.content_hash, c.pinned,
     c.collection, c.mcp_shared, c.expires_at, c.created_at, c.updated_at";
 
@@ -962,7 +963,10 @@ impl Db {
         Ok(clip)
     }
 
-    pub fn get_clip_source_by_hash(&self, content_hash: &str) -> ToteResult<Option<Option<String>>> {
+    pub fn get_clip_source_by_hash(
+        &self,
+        content_hash: &str,
+    ) -> ToteResult<Option<Option<String>>> {
         let row = self
             .conn
             .query_row(
@@ -1943,7 +1947,9 @@ mod tests {
             Some("<p>Hello <strong>world</strong></p>")
         );
 
-        let summaries = db.list_clip_summaries_at(&ClipFilter::default(), 1000).unwrap();
+        let summaries = db
+            .list_clip_summaries_at(&ClipFilter::default(), 1000)
+            .unwrap();
         assert_eq!(summaries.len(), 1);
         assert_eq!(summaries[0].clip.html_content, None);
 

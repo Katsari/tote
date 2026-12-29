@@ -428,7 +428,10 @@ mod tests {
         assert_eq!(IpcCommand::parse("toggle\n"), Some(IpcCommand::Toggle));
         assert_eq!(IpcCommand::parse("show"), Some(IpcCommand::Show));
         assert_eq!(IpcCommand::parse(" hide \r\n"), Some(IpcCommand::Hide));
-        assert_eq!(IpcCommand::parse("notify-mcp\n"), Some(IpcCommand::NotifyMcp));
+        assert_eq!(
+            IpcCommand::parse("notify-mcp\n"),
+            Some(IpcCommand::NotifyMcp)
+        );
         assert_eq!(
             IpcCommand::parse("copy-clip clip-123\n"),
             Some(IpcCommand::CopyClip("clip-123".to_string()))
@@ -501,6 +504,14 @@ mod tests {
             let _stale = UnixListener::bind(&path).expect("bind stale socket");
         }
         assert!(path.exists());
+        // In parallel `cargo test`, another test's `Command::new` fork() can briefly
+        // hold the O_CLOEXEC fd open until exec() completes.
+        for _ in 0..20 {
+            if UnixStream::connect(&path).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
 
         start_listener_at(&path, |_| true).expect("listener should replace stale socket");
         send_command_to(&path, &IpcCommand::Toggle).expect("toggle should succeed");

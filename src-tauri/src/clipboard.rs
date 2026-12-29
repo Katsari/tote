@@ -1032,9 +1032,7 @@ fn read_wayland_offer_capped_timeout(
             }
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
-                    return None;
-                };
+                let rem = deadline.checked_duration_since(std::time::Instant::now())?;
                 let timeout_ms = rem.as_millis().clamp(1, i32::MAX as u128) as i32;
                 let mut pfd = libc::pollfd {
                     fd,
@@ -1161,8 +1159,8 @@ fn spawn_wayland_watcher(
                                     if text.trim().is_empty() {
                                         return None;
                                     }
-                                    let html = select_wayland_html_mime(&mime_types)
-                                        .and_then(|html_mime| {
+                                    let html = select_wayland_html_mime(&mime_types).and_then(
+                                        |html_mime| {
                                             let html_bytes = read_wayland_offer_capped_timeout(
                                                 &mut offer,
                                                 html_mime,
@@ -1177,7 +1175,8 @@ fn spawn_wayland_watcher(
                                                 Some(html_mime),
                                             )?;
                                             normalize_captured_html(&decoded)
-                                        });
+                                        },
+                                    );
                                     Some(NewClip::from_text(text, source_app, ts).with_html(html))
                                 }),
                             WaylandMimeChoice::Sensitive | WaylandMimeChoice::Unsupported => None,
@@ -1522,13 +1521,17 @@ mod tests {
             .flat_map(|u| u.to_le_bytes())
             .collect();
         assert_eq!(
-            decode_clipboard_html_bytes_with_mime(&bomless_utf16le, Some("text/html;charset=utf-16le"))
-                .as_deref(),
+            decode_clipboard_html_bytes_with_mime(
+                &bomless_utf16le,
+                Some("text/html;charset=utf-16le")
+            )
+            .as_deref(),
             Some("<p>Hi</p>")
         );
 
         // Nested sub-list inside orphan <li> still gets wrapped, and <header> is not stripped as <head>.
-        let nested_li = "<!--StartFragment--><li>Parent<ul><li>Child</li></ul></li><!--EndFragment-->";
+        let nested_li =
+            "<!--StartFragment--><li>Parent<ul><li>Child</li></ul></li><!--EndFragment-->";
         assert_eq!(
             normalize_captured_html(nested_li),
             Some("<ul><li>Parent<ul><li>Child</li></ul></li></ul>".to_string())
@@ -1565,9 +1568,6 @@ mod tests {
             select_wayland_html_mime(&utf8),
             Some("text/html;charset=utf-8")
         );
-        assert_eq!(
-            select_wayland_html_mime(&["text/plain".to_string()]),
-            None
-        );
+        assert_eq!(select_wayland_html_mime(&["text/plain".to_string()]), None);
     }
 }

@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use crate::config::{BUNDLE_ID, DB_FILENAME};
 #[cfg(not(unix))]
 use crate::config::setting_keys;
+use crate::config::{BUNDLE_ID, DB_FILENAME};
 use crate::db::Db;
 
 fn resolve_db_in_base(base: &Path) -> PathBuf {
@@ -113,7 +113,9 @@ pub(super) fn notify_desktop_copy_clip(db: &Db, clip_id: &str) -> bool {
     {
         let now_ms = crate::db::now_ms();
         let payload = format!("{clip_id}|{now_ms}");
-        let ok = db.set_setting(setting_keys::MCP_PENDING_COPY, &payload).is_ok();
+        let ok = db
+            .set_setting(setting_keys::MCP_PENDING_COPY, &payload)
+            .is_ok();
         let _ = db.set_setting(setting_keys::MCP_LAST_UPDATED_MS, &now_ms.to_string());
         ok
     }

@@ -748,7 +748,7 @@ fn detect_hover_focus_active() -> bool {
             .ok()
             .filter(|out| out.status.success())
             .and_then(|out| parse_hyprland_follow_mouse(&String::from_utf8_lossy(&out.stdout)));
-        return is_hyprland_hover_focus_value(parsed);
+        is_hyprland_hover_focus_value(parsed)
     }
     #[cfg(not(target_os = "linux"))]
     {

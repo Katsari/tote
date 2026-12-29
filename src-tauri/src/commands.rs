@@ -47,7 +47,10 @@ impl AppState {
 
 /// Ensures an image path stays strictly inside Tote's managed `images_dir`
 /// after canonicalization, preventing path traversal or arbitrary local file reads.
-pub(crate) fn resolve_safe_image_path(images_dir: &std::path::Path, raw_path: &str) -> ToteResult<PathBuf> {
+pub(crate) fn resolve_safe_image_path(
+    images_dir: &std::path::Path,
+    raw_path: &str,
+) -> ToteResult<PathBuf> {
     std::fs::create_dir_all(images_dir)?;
     let canonical_dir = std::fs::canonicalize(images_dir)?;
     let canonical_file = std::fs::canonicalize(raw_path)
