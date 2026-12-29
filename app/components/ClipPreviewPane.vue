@@ -302,8 +302,14 @@ const ocrProgressMessage = computed(() => {
   if (!ocrRunningForClip.value) return ''
   return store.ocrStatus.value?.onnxModelsPresent
     ? 'Reading text on device...'
-    : 'Downloading PP-OCRv5...'
+    : 'Downloading text recognition model...'
 })
+
+const filePaths = computed(() =>
+  clip.value?.kind === 'file'
+    ? clip.value.content.split('\n').filter(Boolean)
+    : [],
+)
 
 watch(
   () => clip.value?.kind,
@@ -596,7 +602,7 @@ async function runTextCleanup() {
               :icon="copiedField === 'ocr' ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
               @click="void copyText(clip.ocrText, 'ocr')"
             >
-              {{ copiedField === 'ocr' ? 'Copied' : 'Copy OCR' }}
+              {{ copiedField === 'ocr' ? 'Copied' : 'Copy text' }}
             </UButton>
           </div>
           <pre
@@ -641,7 +647,7 @@ async function runTextCleanup() {
             icon="i-coolicons-copy-round"
             @click="void store.pasteClip(clip, { copyOnly: true })"
           >
-            Copy file
+            {{ filePaths.length > 1 ? 'Copy files' : 'Copy file' }}
           </UButton>
           <UButton
             size="sm"
@@ -650,17 +656,17 @@ async function runTextCleanup() {
             :icon="copiedField === 'path' ? 'i-coolicons-check-round' : 'i-coolicons-folder-share-corner-round'"
             @click="void copyText(clip.content, 'path')"
           >
-            {{ copiedField === 'path' ? 'Copied' : 'Copy path' }}
+            {{ copiedField === 'path' ? 'Copied' : (filePaths.length > 1 ? 'Copy paths' : 'Copy path') }}
           </UButton>
         </div>
 
         <div class="flex flex-col gap-1">
           <p class="text-xs font-medium text-[var(--tote-text-muted)]">
-            File location
+            {{ filePaths.length > 1 ? 'File locations' : 'File location' }}
           </p>
           <ul class="flex flex-col gap-1">
             <li
-              v-for="filePath in clip.content.split('\n').filter(Boolean)"
+              v-for="filePath in filePaths"
               :key="filePath"
               class="tote-meta-mono break-all rounded-md bg-[var(--tote-surface-subtle)] px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-[var(--tote-text)]"
             >
@@ -694,7 +700,7 @@ async function runTextCleanup() {
                 {{ colorFormats?.hex || effectiveColor }}
               </p>
               <p class="text-[11px] text-[var(--tote-text-muted)]">
-                Click swatch to copy &amp; cycle
+                Click swatch to copy and switch format
               </p>
             </div>
           </div>

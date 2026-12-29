@@ -152,7 +152,7 @@ const groups = computed<CommandPaletteGroup[]>(() => {
         <UCommandPalette
           v-model:search-term="searchTerm"
           :groups="groups"
-          placeholder="Work/Notes"
+          placeholder="Filter or type a new collection..."
           preserve-group-order
           :fuse="{ resultLimit: 50 }"
           :ui="{
@@ -173,7 +173,7 @@ const groups = computed<CommandPaletteGroup[]>(() => {
             :disabled="saving"
             @click="void assign(null)"
           >
-            Remove
+            Remove from collection
           </UButton>
           <span v-else class="text-[11px] text-[var(--tote-text-muted)]">
             Press Enter to assign

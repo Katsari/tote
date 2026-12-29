@@ -261,7 +261,7 @@ async function handlePointerUp(event: PointerEvent) {
   <UModal
     v-model:open="open"
     title="Manage collections"
-    description="Drag onto a folder to nest, between siblings to reorder, or rename, merge, and remove tags."
+    description="Drag onto a collection to nest, between siblings to reorder, or rename, merge, and remove collections."
     :ui="{ content: 'max-w-xl overflow-hidden p-0 bg-[var(--tote-surface)]' }"
   >
     <template #content>
@@ -272,7 +272,7 @@ async function handlePointerUp(event: PointerEvent) {
               Manage collections
             </h2>
             <p class="text-xs text-[var(--tote-text-muted)]">
-              Drag between rows to reorder, onto a folder to nest, or rename, merge, and remove tags.
+              Drag between rows to reorder, onto a collection to nest, or rename, merge, and remove collections.
             </p>
           </div>
           <UButton
@@ -390,7 +390,7 @@ async function handlePointerUp(event: PointerEvent) {
                         @click="startMerge(node.path)"
                       />
                     </UTooltip>
-                    <UTooltip text="Remove collection tag">
+                    <UTooltip text="Remove collection">
                       <UButton
                         size="xs"
                         square
@@ -456,7 +456,7 @@ async function handlePointerUp(event: PointerEvent) {
                   @keydown.esc.stop.prevent="clearRowModes()"
                 >
                   <span class="text-[var(--tote-text-muted)]">
-                    Clears this tag and sub-tags. Clips are kept.
+                    Removes this collection and any nested collections. Clips are kept.
                   </span>
                   <div class="flex items-center gap-1">
                     <UButton
@@ -466,7 +466,7 @@ async function handlePointerUp(event: PointerEvent) {
                       :loading="busy"
                       @click="void confirmDelete(node.path)"
                     >
-                      Remove tag
+                      Remove collection
                     </UButton>
                     <UButton size="xs" color="neutral" variant="ghost" @click="clearRowModes">
                       Cancel

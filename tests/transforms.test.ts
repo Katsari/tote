@@ -398,7 +398,7 @@ describe('TRANSFORMS registry', () => {
       'url-decode': 'URL decode',
     })
     const mdEntry = TRANSFORMS.find(t => t.id === 'html-to-markdown')
-    expect(mdEntry?.description).toBe('Webpages, HTML, or tables to Markdown')
+    expect(mdEntry?.description).toBe('Copied HTML or tables to Markdown')
   })
 })
 

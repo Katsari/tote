@@ -278,7 +278,7 @@ const previewPrimaryAction = computed<'copy' | 'replace'>(() =>
 )
 
 const previewReplaceLabel = computed(() =>
-  previewActionId.value === 'polish-bundle' ? 'Replace bundle' : 'Replace & copy',
+  previewActionId.value === 'polish-bundle' ? 'Replace bundle and copy' : 'Replace and copy',
 )
 
 const previewMarkdownDefault = computed(() =>
@@ -338,7 +338,7 @@ const groups = computed<CommandPaletteGroup[]>(() => {
     aiItems.unshift({
       id: 'ai-polish-bundle',
       label: 'Polish bundle',
-      suffix: 'Add descriptive headings and overview, keep evidence exact',
+      suffix: 'Organize clips cleanly and fix noise, keeping code and links exact',
       keywords: ['bundle', 'polish', 'context', 'ai'],
       needsSetup: !aiConfigured,
       icon: 'i-coolicons-layers-round',

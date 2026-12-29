@@ -142,7 +142,7 @@ describe('runAiAction', () => {
   it('rejects when AI is disabled and no mock model is injected', async () => {
     await expect(
       runAiAction('cleanup-text', { text: 'hello' }, DEFAULT_APP_SETTINGS),
-    ).rejects.toThrow(/Configure a BYOK AI provider/i)
+    ).rejects.toThrow(/Choose an AI provider in Settings/i)
   })
 
   it('redacts secrets before calling the model and never logs prompt or output', async () => {
@@ -187,7 +187,8 @@ describe('runAiAction', () => {
     expect(polishRes.output).toContain('Polished.')
     expect(polishRes.redactedCount).toBeGreaterThanOrEqual(1)
     const sentPrompt = JSON.stringify(polishMock.doGenerateCalls[0]?.prompt)
-    expect(sentPrompt).toContain('Replace generic headings')
+    expect(sentPrompt).toContain('skip headings for a few simple notes')
+    expect(sentPrompt).toContain('- Image ID:')
     expect(sentPrompt).toContain('Never invent missing details')
     expect(sentPrompt).not.toContain('sk-proj-abcdef1234567890abcdef123456')
   })

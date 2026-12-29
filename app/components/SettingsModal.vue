@@ -35,14 +35,14 @@ const OMARCHY_LUA_SNIPPET = [
   'o.launch_on_start("tote --hidden")',
   '',
   '-- ~/.config/hypr/hyprland.lua',
-  'o.window("tote", { float = true, center = true, size = { 860, 540 } })',
+  'o.window("tote", { float = true, center = true })',
 ].join('\n')
 
 const HYPRLAND_CONF_SNIPPET = [
   '# ~/.config/hypr/bindings.conf (or hyprland.conf)',
   'exec-once = tote --hidden',
   'bindd = SUPER ALT, V, Tote, exec, tote --toggle',
-  'windowrule = float on, move onscreen cursor -120 -142, size 860 540, match:class ^(tote|Tote)$',
+  'windowrule = float on, move onscreen cursor -120 -142, match:class ^(tote|Tote)$',
 ].join('\n')
 
 const waylandSnippetFormat = ref<'omarchy-lua' | 'hyprland-conf'>('omarchy-lua')
@@ -269,8 +269,19 @@ const clipSortOrderOptions: Array<{ label: string, value: ClipSortOrder }> = [
   { label: 'Most recent', value: 'recent' },
 ]
 
+const EFFORT_LABELS: Record<AiReasoningEffort, string> = {
+  'provider-default': 'Provider default',
+  'none': 'None',
+  'minimal': 'Minimal',
+  'low': 'Low',
+  'medium': 'Medium',
+  'high': 'High',
+  'xhigh': 'Extra high',
+  'max': 'Max',
+}
+
 const effortOptions: Array<{ label: string, value: AiReasoningEffort }> = AI_REASONING_EFFORTS.map(effort => ({
-  label: effort,
+  label: EFFORT_LABELS[effort],
   value: effort,
 }))
 
@@ -520,7 +531,7 @@ async function runExportBackup() {
     backupPath.value = res.path
     toast.add({
       title: 'Backup exported',
-      description: `${res.clipCount} clips saved to ${res.path}.`,
+      description: `${res.clipCount} ${res.clipCount === 1 ? 'clip' : 'clips'} saved to ${res.path}.`,
     })
   }
   catch (err) {
@@ -548,7 +559,7 @@ async function runImportBackup() {
     ])
     toast.add({
       title: 'Backup imported',
-      description: `${res.clipCount} clips and ${res.ruleCount} rules restored.`,
+      description: `${res.clipCount} ${res.clipCount === 1 ? 'clip' : 'clips'} and ${res.ruleCount} ${res.ruleCount === 1 ? 'rule' : 'rules'} restored.`,
     })
   }
   catch (err) {
@@ -941,7 +952,7 @@ async function openLogsFolder() {
                 </label>
 
                 <label class="flex flex-col gap-1.5">
-                  <span class="font-medium text-[var(--tote-text)]">All types order</span>
+                  <span class="font-medium text-[var(--tote-text)]">Clip list order</span>
                   <USelect
                     :model-value="draft.clipSortOrder"
                     :items="clipSortOrderOptions"
@@ -976,10 +987,10 @@ async function openLogsFolder() {
                 <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
                   <div class="min-w-0">
                     <p class="font-medium text-[var(--tote-text)]">
-                      Allow latest clip
+                      Allow latest clips
                     </p>
                     <p class="text-[11px] text-[var(--tote-text-muted)]">
-                      Lets approved agents read your most recent clip. When off, they can only read pinned or shared clips.
+                      Includes up to 10 recent clips when Allow latest clips is on. When off, agents can only read pinned, shared, or bundled clips.
                     </p>
                   </div>
                   <USwitch v-model="draft.mcpAllowReadLatest" size="sm" class="shrink-0" />
@@ -1049,7 +1060,7 @@ async function openLogsFolder() {
                   Optional AI
                 </h3>
                 <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">
-                  Bring your own API key or connect local Ollama. Secrets are redacted before sending.
+                  Bring your own API key or connect local Ollama.
                 </p>
               </div>
 
@@ -1125,7 +1136,7 @@ async function openLogsFolder() {
                 <div class="flex flex-col gap-1.5">
                   <div class="grid grid-cols-2 gap-2.5">
                     <label class="flex flex-col gap-1.5">
-                      <span class="font-medium text-[var(--tote-text)]">Quick tasks effort</span>
+                      <span class="font-medium text-[var(--tote-text)]">Quick reasoning effort</span>
                       <USelect
                         :model-value="normalizeReasoningEffort(draft.aiEffortQuick, DEFAULT_AI_EFFORT_QUICK)"
                         :items="effortOptions"
@@ -1138,7 +1149,7 @@ async function openLogsFolder() {
                     </label>
 
                     <label class="flex flex-col gap-1.5">
-                      <span class="font-medium text-[var(--tote-text)]">Complex tasks effort</span>
+                      <span class="font-medium text-[var(--tote-text)]">Complex reasoning effort</span>
                       <USelect
                         :model-value="normalizeReasoningEffort(draft.aiEffortComplex, DEFAULT_AI_EFFORT_COMPLEX)"
                         :items="effortOptions"
@@ -1241,6 +1252,7 @@ async function openLogsFolder() {
               <label class="flex flex-col gap-1">
                 <span class="font-medium text-[var(--tote-text)]">Backup file path</span>
                 <UInput v-model="backupPath" size="sm" placeholder="~/tote-backup-2026-12-22.tote-backup" autocomplete="off" class="w-full font-mono" />
+                <span class="text-[11px] text-[var(--tote-text-muted)]">Optional for export (saves to your home folder). Required for import.</span>
               </label>
               <div class="flex flex-wrap items-center gap-2">
                 <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-download-round" :loading="backupBusy" :disabled="backupPassphrase.length < 6" @click="void runExportBackup()">
@@ -1257,7 +1269,7 @@ async function openLogsFolder() {
               <div class="flex flex-col gap-2.5">
                 <div>
                   <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Updates</h3>
-                  <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Current version: v{{ currentVersion }}. Checks GitHub Releases only when you click.</p>
+                  <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Current version: v{{ currentVersion }}</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
                   <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-reload-round" :loading="checkingUpdates" @click="void runUpdateCheck()">

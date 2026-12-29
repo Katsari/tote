@@ -103,7 +103,7 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "tote_read_latest",
-        description: "Return the user's latest clipboard clip(s) (redacted). When limit is 1 (default) and the latest clip is an image/screenshot, returns a native MCP image block plus OCR metadata. Disabled unless 'Allow latest clip' is enabled in Tote.",
+        description: "Return the user's latest clipboard clip(s) (redacted). When limit is 1 (default) and the latest clip is an image/screenshot, returns a native MCP image block plus OCR metadata. Disabled unless 'Allow latest clips' is enabled in Tote.",
         scope: ToolScope::Read,
         annotations: READ_ONLY,
         input_schema: || {
@@ -153,7 +153,7 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "tote_get_clip",
-        description: "Return the full redacted content of a single allowed clip by ID (pinned, MCP-shared, or recent when 'Allow latest clip' is enabled). Useful after a truncated tote_search result.",
+        description: "Return the full redacted content of a single allowed clip by ID (pinned, MCP-shared, or recent when 'Allow latest clips' is enabled). Useful after a truncated tote_search result.",
         scope: ToolScope::Read,
         annotations: READ_ONLY,
         input_schema: || {
@@ -170,7 +170,7 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "tote_get_image",
-        description: "Return a pinned, MCP-shared, active Context Bundle, or recent (when 'Allow latest clip' is enabled) image clip as a native MCP image content block plus redacted OCR metadata.",
+        description: "Return a pinned, MCP-shared, active Context Bundle, or recent (when 'Allow latest clips' is enabled) image clip as a native MCP image content block plus redacted OCR metadata.",
         scope: ToolScope::Read,
         annotations: READ_ONLY,
         input_schema: || {
@@ -512,7 +512,7 @@ fn tool_read_latest(server: &McpServer, client: &McpClient, args: &Value) -> Val
             "tote_read_latest",
             "denied",
             "read_latest disabled",
-            "tote_read_latest is disabled by default. Enable 'Allow latest clip' in Tote -> MCP or Settings.",
+            "tote_read_latest is disabled by default. Enable 'Allow latest clips' in Tote -> MCP or Settings.",
         );
     }
 

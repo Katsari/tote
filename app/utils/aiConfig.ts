@@ -33,13 +33,13 @@ export const AI_CLIP_TRANSFORMS: readonly AiClipTransformDefinition[] = [
   {
     id: 'summarize-clip',
     label: 'Summarize',
-    description: 'Takeaway and tight bullets ready to paste',
+    description: 'One-line takeaway and key bullet points',
     icon: 'i-coolicons-list-unordered-round',
   },
   {
     id: 'translate-clip',
     label: 'Translate text',
-    description: 'Translate using your target language',
+    description: 'Translate to your Settings language (or English)',
     icon: 'i-coolicons-translate-round',
   },
 ] as const

@@ -114,11 +114,19 @@ pub fn run() {
                 .ok()
                 .flatten();
             let initial_docked = window::parse_window_mode_docked(saved_window_mode.as_deref());
+            let saved_window_size = window::parse_window_size(
+                db_inner
+                    .get_setting(setting_keys::WINDOW_SIZE)
+                    .ok()
+                    .flatten()
+                    .as_deref(),
+            );
 
             let db = Arc::new(Mutex::new(db_inner));
             let suppressor = Arc::new(ClipboardSuppressor::default());
             let window_state = Arc::new(WindowState::default());
             window_state.set_docked(initial_docked);
+            window_state.set_saved_window_size(saved_window_size);
             window_state.set_open_at_cursor(open_at_cursor);
             window_state.set_pinned_first(pinned_first);
             if window_state.refresh_hover_focus_sync() {
@@ -126,10 +134,13 @@ pub fn run() {
                     "Hyprland input:follow_mouse = 1 detected; skipping auto-hide on focus loss"
                 );
             }
-            if initial_docked
-                && let Some(main_window) = app.get_webview_window(window::MAIN_WINDOW_LABEL)
-            {
-                let _ = main_window.set_always_on_top(false);
+            if let Some(main_window) = app.get_webview_window(window::MAIN_WINDOW_LABEL) {
+                if initial_docked {
+                    let _ = main_window.set_always_on_top(false);
+                }
+                if let Some((w, h)) = saved_window_size {
+                    let _ = main_window.set_size(tauri::LogicalSize::new(w as f64, h as f64));
+                }
             }
             let paste_backend = Arc::new(SystemPasteBackend::new(suppressor.clone()));
 

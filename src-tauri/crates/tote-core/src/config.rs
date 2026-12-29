@@ -43,6 +43,7 @@ pub mod setting_keys {
     pub const HISTORY_LIMIT: &str = "history_limit";
     pub const GLOBAL_SHORTCUT: &str = "global_shortcut";
     pub const WINDOW_MODE: &str = "window_mode";
+    pub const WINDOW_SIZE: &str = "window_size";
     pub const CLICK_TO_COPY: &str = "click_to_copy";
     pub const CLIP_SORT_ORDER: &str = "clip_sort_order";
     pub const SHOW_SHORTCUT_BAR: &str = "show_shortcut_bar";

@@ -271,6 +271,16 @@ const isMcpFirstRun = computed(() =>
   && store.mcpAuditLog.value.length === 0,
 )
 
+const hasConnectedClients = computed(() => store.mcpClients.value.length > 0)
+const setupManualOverride = ref<boolean | null>(null)
+const setupExpanded = computed(() =>
+  setupManualOverride.value !== null ? setupManualOverride.value : !hasConnectedClients.value,
+)
+
+function toggleSetupExpanded() {
+  setupManualOverride.value = !setupExpanded.value
+}
+
 type SetupClientFormat = 'claude' | 'codex' | 'json'
 
 const setupFormat = ref<SetupClientFormat>('claude')
@@ -335,10 +345,10 @@ async function copyConfigSnippet() {
         {{ store.health.value?.displayServer === 'browser' ? 'Preview mode' : 'Local MCP (stdio)' }}
       </span>
       <div class="flex items-center gap-3">
-        <UTooltip text="When on, approved agents can read your latest clips and screenshots (up to 10 recent). When off, only pinned, shared, or bundled clips are visible.">
+        <UTooltip text="Includes up to 10 recent clips and screenshots when Allow latest clips is on. When off, only pinned, shared, or bundled clips are visible.">
           <label class="inline-flex cursor-pointer items-center gap-2 text-[var(--tote-text-muted)]">
-            <span class="underline decoration-dotted underline-offset-2">Allow latest clip</span>
-            <USwitch v-model="allowReadLatest" size="xs" aria-label="Allow agents to read your latest clip" />
+            <span class="underline decoration-dotted underline-offset-2">Allow latest clips</span>
+            <USwitch v-model="allowReadLatest" size="xs" aria-label="Allow agents to read your latest clips" />
           </label>
         </UTooltip>
         <UButton
@@ -621,7 +631,7 @@ async function copyConfigSnippet() {
           v-if="store.allMcpSharedClips.value.length === 0 && !activeBundleText"
           class="py-1 text-xs text-[var(--tote-text-muted)]"
         >
-          Nothing shared with agents yet. Pin a clip, mark it Share with agents, or compile a Context Bundle with Ctrl+B.
+          Nothing shared yet. Pin a clip, mark it Share with agents, or create a Context Bundle with Ctrl+B.
         </p>
 
         <div v-else-if="store.allMcpSharedClips.value.length > 0" class="flex flex-col gap-0.5">
@@ -724,7 +734,7 @@ async function copyConfigSnippet() {
                 </UTooltip>
                 <UTooltip
                   v-if="clip.mcpShared"
-                  :text="clip.pinned ? 'Remove Share with agents flag (still pinned)' : 'Stop sharing with agents'"
+                  :text="clip.pinned ? 'Remove share mark (stays shared while pinned)' : 'Stop sharing with agents'"
                 >
                   <UButton
                     size="xs"
@@ -897,16 +907,28 @@ async function copyConfigSnippet() {
       </section>
 
       <section :class="isMcpFirstRun ? 'order-first' : ''">
-        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 class="text-[13px] font-semibold text-[var(--tote-text)]">
-              Setup
-            </h2>
-            <p class="mt-0.5 text-xs text-[var(--tote-text-muted)]">
-              Connect Tote to Claude Code, Codex CLI, Cursor, or any MCP client, then approve it above.
-            </p>
-          </div>
-          <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2" :class="setupExpanded ? 'mb-2' : ''">
+          <button
+            type="button"
+            class="-mx-2 flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left transition-colors duration-150 hover:bg-[var(--tote-surface-hover)]"
+            :aria-expanded="setupExpanded"
+            @click="toggleSetupExpanded()"
+          >
+            <UIcon
+              name="i-coolicons-chevron-right-round"
+              class="size-3.5 shrink-0 text-[var(--tote-text-muted)] transition-transform duration-150"
+              :class="setupExpanded ? 'rotate-90 text-[var(--tote-text)]' : ''"
+            />
+            <div class="min-w-0">
+              <h2 class="text-[13px] font-semibold text-[var(--tote-text)]">
+                Setup
+              </h2>
+              <p v-if="!setupExpanded" class="mt-0.5 text-xs text-[var(--tote-text-muted)]">
+                Connect another MCP client
+              </p>
+            </div>
+          </button>
+          <div v-if="setupExpanded" class="flex items-center gap-2">
             <UTabs
               v-model="setupFormat"
               :items="setupFormatItems"
@@ -926,7 +948,14 @@ async function copyConfigSnippet() {
             </UButton>
           </div>
         </div>
-        <pre class="tote-meta-mono max-w-full overflow-x-auto rounded-md border border-[var(--tote-border)] bg-[var(--tote-surface)] px-3.5 py-3 font-mono text-[11px] leading-relaxed text-[var(--tote-text)]">{{ clientConfigSnippet }}</pre>
+        <Transition name="tote-expand">
+          <div v-if="setupExpanded" class="space-y-2">
+            <p class="text-xs text-[var(--tote-text-muted)]">
+              Connect Tote to Claude Code, Codex CLI, Cursor, or any MCP client, then approve it under Clients.
+            </p>
+            <pre class="tote-meta-mono max-w-full overflow-x-auto rounded-md border border-[var(--tote-border)] bg-[var(--tote-surface)] px-3.5 py-3 font-mono text-[11px] leading-relaxed text-[var(--tote-text)]">{{ clientConfigSnippet }}</pre>
+          </div>
+        </Transition>
       </section>
 
       <section>

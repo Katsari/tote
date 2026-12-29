@@ -114,7 +114,10 @@ pub fn spawn_linux_tray(app: &AppHandle, state: Arc<WindowState>) -> Option<Linu
         icon,
     };
 
-    match tray.spawn() {
+    // Use assume_sni_available(true) so autostarting before Waybar/StatusNotifierWatcher
+    // comes up (e.g. Omarchy/Hyprland login) or restarting Waybar keeps the tray alive
+    // instead of failing permanently on startup.
+    match tray.assume_sni_available(true).spawn() {
         Ok(handle) => Some(handle),
         Err(err) => {
             warn!(%err, "failed to register Linux StatusNotifierItem tray; continuing without tray");

@@ -156,7 +156,7 @@ export function useToteSettings({
     try {
       docked.value = await bridge.setWindowMode(!docked.value)
       toast.add({
-        title: docked.value ? 'Window pinned open' : 'Auto-hide on',
+        title: docked.value ? 'Keep open on' : 'Auto-hide on',
         description: docked.value ? 'Stays open when you click away.' : 'Hides when you click away.',
       })
     }
@@ -205,7 +205,7 @@ export function useToteSettings({
       mcpSettings.value = next
       appSettings.value.mcpAllowReadLatest = next.allowReadLatest
       toast.add({
-        title: allow ? 'Agents can now read your latest clip' : 'Agents can no longer read your latest clip',
+        title: allow ? 'Agents can now read your latest clips' : 'Agents can no longer read your latest clips',
       })
     }
     catch (err) {
@@ -351,7 +351,7 @@ export function useToteSettings({
     options: Pick<RunAiActionOptions, 'signal' | 'onChunk'> & { silentError?: boolean } = {},
   ): Promise<string | null> {
     if (!aiConfigured.value) {
-      toast.add({ title: 'AI is not configured', description: 'Add a provider and API key in Settings.' })
+      toast.add({ title: 'AI is not configured', description: 'Choose a provider in Settings (API key or local Ollama).' })
       return null
     }
     if (!options.signal && aiRunning.value) return null

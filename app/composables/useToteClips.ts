@@ -853,10 +853,21 @@ export function useToteClips({
     }
   }
 
+  const REDACTION_CATEGORY_LABELS: Record<string, string> = {
+    PRIVATE_KEY: 'private key',
+    BEARER_TOKEN: 'bearer token',
+    BASIC_AUTH: 'Basic auth',
+    JWT: 'JWT',
+    API_KEY: 'API key',
+    URL_PASSWORD: 'URL password',
+    SECRET: 'secret',
+    PAYMENT: 'payment info',
+  }
+
   function formatRedactionSummary(count: number, categories: string[]): string {
     if (count === 0) return 'No secrets found'
     const noun = count === 1 ? 'item' : 'items'
-    const uniqueCats = Array.from(new Set(categories))
+    const uniqueCats = Array.from(new Set(categories)).map(cat => REDACTION_CATEGORY_LABELS[cat] ?? cat)
     return uniqueCats.length > 0
       ? `Masked ${count} ${noun}: ${uniqueCats.join(', ')}`
       : `Masked ${count} ${noun}`
@@ -868,6 +879,10 @@ export function useToteClips({
     'html-to-markdown': 'Converted to Markdown and copied',
     'plain-text': 'Stripped formatting and copied',
     'sort-dedupe-lines': 'Sorted unique lines and copied',
+    'strip-tracking': 'Cleaned URL and copied',
+    'wrap-code-fence': 'Wrapped as code block and copied',
+    'url-decode': 'Decoded URL and copied',
+    'base64-decode': 'Decoded Base64 and copied',
   }
 
   async function applyTransform(clip: Clip, transformId: TransformId, mode: 'copy' | 'replace' = 'replace') {
@@ -931,7 +946,7 @@ export function useToteClips({
         await writeSystemClipboard(output)
         triggerClipPulse(targetClip.id)
         triggerClipCopied(targetClip.id)
-        toast.add({ title: 'Transformed and copied' })
+        toast.add({ title: TRANSFORM_LABELS[transformId] ?? 'Transformed and copied' })
       }
 
       logClientEvent(transformId === 'redact-secrets' ? 'clip.redact' : 'clip.transform', {

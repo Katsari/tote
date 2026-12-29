@@ -36,7 +36,7 @@ const shortcutGroups = computed<ShortcutGroup[]>(() => [
       { label: 'Quick paste top 9', keys: ['1', '9'], range: true, note: 'or Alt+1-9 while searching' },
       { label: 'Toggle preview', keys: ['Ctrl', 'Space'], note: 'or Right arrow, double-click' },
       { label: 'Edit clip', keys: ['Ctrl', 'E'], altKeys: ['E'] },
-      { label: 'Delete and undo', keys: ['Del'], altKeys: ['Ctrl', 'Backspace'] },
+      { label: 'Delete clip', keys: ['Del'], altKeys: ['Ctrl', 'Backspace'] },
     ],
   },
   {

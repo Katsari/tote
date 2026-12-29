@@ -53,7 +53,7 @@ function submit() {
   <UModal
     v-model:open="open"
     title="Fill snippet placeholders"
-    description="Enter values for each placeholder before pasting."
+    description="Enter values for each placeholder before copying."
     :ui="{ content: 'max-w-md overflow-hidden p-0 bg-[var(--tote-surface)]' }"
   >
     <template #content>
@@ -134,7 +134,7 @@ function submit() {
               color="primary"
               variant="solid"
             >
-              Paste filled text
+              Copy filled text
             </UButton>
           </div>
         </div>

@@ -78,7 +78,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
         <span class="min-w-0 max-w-[110px] truncate">{{ props.clip.sourceApp }}</span>
       </template>
       <span class="h-3 w-px shrink-0 bg-[var(--tote-border-strong)]" aria-hidden="true" />
-      <span class="tote-meta-mono font-mono tabular-nums">{{ formatRelativeAge(props.clip.updatedAt, props.nowMs) }} ago</span>
+      <span class="tote-meta-mono font-mono tabular-nums">{{ formatRelativeAge(props.clip.updatedAt, props.nowMs) }}</span>
     </div>
 
     <div class="flex min-w-0 flex-wrap items-center gap-1">
@@ -92,7 +92,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
       >
         {{ props.markdownPreview ? 'Raw' : 'Preview' }}
       </UButton>
-      <UTooltip v-if="isWrappedTerminalClip" text="Unwrap lines and copy">
+      <UTooltip v-if="isWrappedTerminalClip" text="Unwrap lines in clip and copy">
         <UButton
           size="xs"
           color="neutral"

@@ -585,7 +585,7 @@ export const TRANSFORMS: TransformEntry[] = [
   {
     id: 'html-to-markdown',
     label: 'To Markdown',
-    description: 'Webpages, HTML, or tables to Markdown',
+    description: 'Copied HTML or tables to Markdown',
     icon: 'i-coolicons-file-text-round',
     keywords: ['turndown', 'html', 'table', 'tsv', 'webpage', 'md', 'markdown'],
     shortcut: ['meta', 'M'],
@@ -626,7 +626,7 @@ export const TRANSFORMS: TransformEntry[] = [
   {
     id: 'strip-tracking',
     label: 'Clean tracking links',
-    description: 'Remove utm and referral params',
+    description: 'Remove UTM and tracking parameters',
     icon: 'i-coolicons-link-break-round',
     keywords: ['utm', 'clean', 'url', 'link', 'query'],
     run: stripTrackingParams,
@@ -634,7 +634,7 @@ export const TRANSFORMS: TransformEntry[] = [
   {
     id: 'wrap-code-fence',
     label: 'Wrap as code block',
-    description: 'Wrap in fenced code block',
+    description: 'Surround with Markdown ``` fences',
     icon: 'i-coolicons-code-round',
     keywords: ['markdown', 'fence', 'code'],
     run: (input, opts) => wrapInCodeFence(input, opts?.language),
@@ -642,7 +642,7 @@ export const TRANSFORMS: TransformEntry[] = [
   {
     id: 'sort-dedupe-lines',
     label: 'Sort & remove duplicates',
-    description: 'Sort naturally and drop blank or duplicate lines',
+    description: 'Sort A-Z (with numbers in order) and remove blank or duplicate lines',
     icon: 'i-coolicons-sort-a-z-round',
     keywords: ['unique', 'sort', 'lines', 'dedupe'],
     run: sortAndDedupeLines,
@@ -650,7 +650,7 @@ export const TRANSFORMS: TransformEntry[] = [
   {
     id: 'url-decode',
     label: 'URL decode',
-    description: 'Decode percent-encoded URLs',
+    description: 'Decode %20 and escaped URL characters',
     icon: 'i-coolicons-percent-round',
     keywords: ['uri', 'unescape', 'decode', 'url'],
     run: decodeUrl,

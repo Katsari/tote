@@ -7,38 +7,7 @@ export interface CompiledBundle {
   redactedCount: number
 }
 
-const LANGUAGE_LABELS: Record<string, string> = {
-  TS: 'TypeScript',
-  TSX: 'TypeScript',
-  JS: 'JavaScript',
-  JSX: 'JavaScript',
-  PY: 'Python',
-  RS: 'Rust',
-  RB: 'Ruby',
-  GO: 'Go',
-  SH: 'Shell',
-  BASH: 'Bash',
-  ZSH: 'Zsh',
-  SQL: 'SQL',
-  JSON: 'JSON',
-  YAML: 'YAML',
-  YML: 'YAML',
-  TOML: 'TOML',
-  HTML: 'HTML',
-  CSS: 'CSS',
-  SCSS: 'SCSS',
-  XML: 'XML',
-  MD: 'Markdown',
-  VUE: 'Vue',
-  JAVA: 'Java',
-  KT: 'Kotlin',
-  CS: 'C#',
-  CPP: 'C++',
-  PHP: 'PHP',
-}
-
 type GroupableKind = 'link' | 'color' | 'file'
-type RichBucket = 'text' | 'markdown' | 'code' | 'image'
 
 function isMarkdownClip(clip: Clip): boolean {
   return clip.kind === 'code' && (clip.language?.trim().toUpperCase() || '') === 'MD'
@@ -48,69 +17,31 @@ function isGroupableKind(kind: Clip['kind']): kind is GroupableKind {
   return kind === 'link' || kind === 'color' || kind === 'file'
 }
 
-function richBucketOf(clip: Clip): RichBucket {
-  if (clip.kind === 'image') return 'image'
-  if (isMarkdownClip(clip)) return 'markdown'
-  if (clip.kind === 'code') return 'code'
-  return 'text'
-}
-
-function formatLanguageLabel(raw?: string | null): string | null {
-  const upper = raw?.trim().toUpperCase()
-  if (!upper) return null
-  return LANGUAGE_LABELS[upper] ?? upper
-}
-
-function formatRichHeading(
-  base: string,
-  indexInBucket: number,
-  totalInBucket: number,
-  metaParts: Array<string | null | undefined>,
-): string {
-  const title = totalInBucket > 1 ? `${base} ${indexInBucket}` : base
-  const cleanMeta = metaParts.map(p => p?.trim()).filter((p): p is string => Boolean(p))
-  return cleanMeta.length > 0 ? `## ${title} (${cleanMeta.join(', ')})` : `## ${title}`
-}
-
-const GROUP_HEADINGS: Record<GroupableKind, string> = {
-  link: '## Links',
-  color: '## Colors',
-  file: '## Files',
+interface BundleBlock {
+  kind: 'note' | 'text' | 'code' | 'image' | 'group'
+  content: string
+  multiParagraph?: boolean
 }
 
 /**
- * Compiles selected clips and an optional note into clean Smart Markdown for AI
- * agents and human readers. Adjacent links, colors, and files group into bullet
- * lists in the exact order added; rich items get plain semantic headings.
+ * Compiles selected clips and an optional note into clean, boilerplate-free Markdown.
+ * Adjacent links, colors, and files group into bullet lists in the order added;
+ * code stays fenced, text clips stay plain (with `---` only between multi-paragraph
+ * text clips), and screenshots include their Image ID/path for MCP tools.
  */
 export function compileContextBundle(clips: Clip[], note?: string): CompiledBundle {
-  const sections: string[] = ['# Context']
+  const blocks: BundleBlock[] = []
   let redactedCount = 0
 
   const trimmedNote = note?.trim()
   if (trimmedNote) {
     const redactedNote = redactSecrets(trimmedNote)
     redactedCount += redactedNote.count
-    sections.push(`## Note\n\n${redactedNote.output}`)
-  }
-
-  const bucketTotals: Record<RichBucket, number> = {
-    text: 0,
-    markdown: 0,
-    code: 0,
-    image: 0,
-  }
-  for (const clip of clips) {
-    if (!isGroupableKind(clip.kind)) {
-      bucketTotals[richBucketOf(clip)] += 1
-    }
-  }
-
-  const bucketSeen: Record<RichBucket, number> = {
-    text: 0,
-    markdown: 0,
-    code: 0,
-    image: 0,
+    blocks.push({
+      kind: 'note',
+      content: redactedNote.output,
+      multiParagraph: redactedNote.output.includes('\n\n'),
+    })
   }
 
   let i = 0
@@ -119,16 +50,18 @@ export function compileContextBundle(clips: Clip[], note?: string): CompiledBund
 
     if (isGroupableKind(clip.kind)) {
       const groupKind = clip.kind
-      const bullets: string[] = []
+      const items: string[] = []
       while (i < clips.length && clips[i]!.kind === groupKind) {
         const item = clips[i]!
         const redacted = redactSecrets(item.content)
         redactedCount += redacted.count
         if (groupKind === 'link') {
-          bullets.push(`- ${redacted.output.trim()}`)
+          const clean = redacted.output.trim()
+          if (clean) items.push(clean)
         }
         else if (groupKind === 'color') {
-          bullets.push(`- \`${redacted.output.trim()}\``)
+          const clean = redacted.output.trim()
+          if (clean) items.push(`\`${clean}\``)
         }
         else {
           const paths = redacted.output
@@ -136,24 +69,22 @@ export function compileContextBundle(clips: Clip[], note?: string): CompiledBund
             .map(l => l.trim())
             .filter(Boolean)
           for (const p of paths) {
-            bullets.push(`- \`${p}\``)
+            items.push(`\`${p}\``)
           }
         }
         i += 1
       }
-      sections.push(`${GROUP_HEADINGS[groupKind]}\n\n${bullets.join('\n')}`)
+      if (items.length === 1) {
+        blocks.push({ kind: 'group', content: items[0]! })
+      }
+      else if (items.length > 1) {
+        blocks.push({ kind: 'group', content: items.map(v => `- ${v}`).join('\n') })
+      }
       continue
     }
 
-    const bucket = richBucketOf(clip)
-    bucketSeen[bucket] += 1
-    const seq = bucketSeen[bucket]
-    const total = bucketTotals[bucket]
-    const sourceApp = clip.sourceApp?.trim() || null
-
-    if (bucket === 'image') {
-      const header = formatRichHeading('Screenshot', seq, total, [sourceApp])
-      const lines: string[] = [`- Image ID: \`${clip.id}\``]
+    if (clip.kind === 'image') {
+      const lines: string[] = ['**Screenshot**', `- Image ID: \`${clip.id}\``]
       if (clip.imagePath && !clip.imagePath.startsWith('data:')) {
         lines.push(`- Image path: \`${clip.imagePath}\``)
       }
@@ -170,10 +101,10 @@ export function compileContextBundle(clips: Clip[], note?: string): CompiledBund
           lines.push(`- OCR text: ${redactedOcr.output}`)
         }
         else {
-          lines.push('', '### OCR text', '', redactedOcr.output)
+          lines.push('', redactedOcr.output)
         }
       }
-      sections.push(`${header}\n\n${lines.join('\n')}`)
+      blocks.push({ kind: 'image', content: lines.join('\n') })
       i += 1
       continue
     }
@@ -181,62 +112,161 @@ export function compileContextBundle(clips: Clip[], note?: string): CompiledBund
     const redacted = redactSecrets(clip.content)
     redactedCount += redacted.count
 
-    if (bucket === 'markdown') {
-      const header = formatRichHeading('Markdown', seq, total, [sourceApp])
-      sections.push(`${header}\n\n${wrapInCodeFence(redacted.output, 'markdown')}`)
+    if (isMarkdownClip(clip)) {
+      blocks.push({ kind: 'code', content: wrapInCodeFence(redacted.output, 'markdown') })
     }
-    else if (bucket === 'code') {
-      const langLabel = formatLanguageLabel(clip.language)
-      const header = formatRichHeading('Code', seq, total, [langLabel, sourceApp])
-      sections.push(`${header}\n\n${wrapInCodeFence(redacted.output, clip.language)}`)
+    else if (clip.kind === 'code') {
+      blocks.push({ kind: 'code', content: wrapInCodeFence(redacted.output, clip.language) })
     }
     else {
-      const header = formatRichHeading('Text', seq, total, [sourceApp])
-      sections.push(`${header}\n\n${redacted.output}`)
+      const cleanText = redacted.output.trim()
+      if (cleanText) {
+        blocks.push({
+          kind: 'text',
+          content: cleanText,
+          multiParagraph: cleanText.includes('\n\n'),
+        })
+      }
     }
 
     i += 1
   }
 
+  let markdown = ''
+  for (let idx = 0; idx < blocks.length; idx += 1) {
+    const cur = blocks[idx]!
+    if (idx > 0) {
+      const prev = blocks[idx - 1]!
+      const needsDivider
+        = (prev.kind === 'text' && cur.kind === 'text' && (prev.multiParagraph || cur.multiParagraph))
+          || (prev.kind === 'note' && cur.kind === 'text' && (prev.multiParagraph || cur.multiParagraph))
+      markdown += needsDivider ? '\n\n---\n\n' : '\n\n'
+    }
+    markdown += cur.content
+  }
+
   return {
-    markdown: `${sections.join('\n\n')}\n`,
+    markdown: markdown ? `${markdown}\n` : '',
     clipCount: clips.length,
     redactedCount,
   }
 }
 
-/** Counts logical items inside a compiled Smart Markdown or legacy Context Bundle. */
+/** Counts logical items inside a compiled Context Bundle (clean, Smart Markdown, or legacy). */
 export function countBundleItems(markdown: string): number {
   const legacyMatches = markdown.match(/^## Clip \d+/gm)
   if (legacyMatches && legacyMatches.length > 0) {
     return legacyMatches.length
   }
 
-  let count = 0
-  let inBulletGroup = false
-  let inFence = false
-  for (const rawLine of markdown.split(/\r?\n/)) {
-    const line = rawLine.trim()
-    if (line.startsWith('```') || line.startsWith('~~~')) {
-      inFence = !inFence
-      continue
-    }
-    if (inFence) continue
-    if (line.startsWith('## ')) {
-      if (line === '## Links' || line === '## Colors' || line === '## Files') {
-        inBulletGroup = true
+  // Previous Smart Markdown format (`# Context` + `## ...` headings).
+  if (/^# Context\r?\n/.test(markdown)) {
+    let count = 0
+    let inBulletGroup = false
+    let inFence = false
+    for (const rawLine of markdown.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (line.startsWith('```') || line.startsWith('~~~')) {
+        inFence = !inFence
+        continue
       }
-      else if (line === '## Note') {
-        inBulletGroup = false
+      if (inFence) continue
+      if (line.startsWith('## ')) {
+        if (line === '## Links' || line === '## Colors' || line === '## Files') {
+          inBulletGroup = true
+        }
+        else if (line === '## Note') {
+          inBulletGroup = false
+        }
+        else {
+          inBulletGroup = false
+          count += 1
+        }
+        continue
       }
-      else {
-        inBulletGroup = false
+      if (inBulletGroup && line.startsWith('- ')) {
         count += 1
       }
+    }
+    return count
+  }
+
+  // Clean adaptive format: fenced blocks, **Screenshot** blocks, bullet items, and text blocks.
+  let count = 0
+  let inFence = false
+  let fenceMarker = ''
+  let inScreenshot = false
+  let inParagraph = false
+  let hasDivider = false
+
+  const lines = markdown.split(/\r?\n/)
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (line === '---' && !inFence) {
+      hasDivider = true
+      break
+    }
+  }
+
+  // If `---` dividers separate multi-paragraph text blocks, count per non-empty section
+  // while still counting bullet items, code fences, and screenshots individually.
+  let inDividedText = false
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (inFence) {
+      if (line.startsWith(fenceMarker)) {
+        inFence = false
+        fenceMarker = ''
+      }
       continue
     }
-    if (inBulletGroup && line.startsWith('- ')) {
+    if (line.startsWith('```') || line.startsWith('~~~')) {
+      inFence = true
+      fenceMarker = line.slice(0, 3)
+      inScreenshot = false
+      inParagraph = false
+      inDividedText = false
       count += 1
+      continue
+    }
+    if (line === '---') {
+      inScreenshot = false
+      inParagraph = false
+      inDividedText = false
+      continue
+    }
+    if (line === '**Screenshot**') {
+      inScreenshot = true
+      inParagraph = false
+      inDividedText = false
+      count += 1
+      continue
+    }
+    if (line === '') {
+      inParagraph = false
+      if (!inScreenshot) continue
+      // A blank line inside a screenshot may precede multi-line OCR text; stop screenshot mode on next non-bullet.
+      continue
+    }
+    if (inScreenshot && (line.startsWith('- Image ') || line.startsWith('- Dimensions:') || line.startsWith('- OCR text:'))) {
+      continue
+    }
+    inScreenshot = false
+    if (line.startsWith('- ')) {
+      inParagraph = false
+      inDividedText = false
+      count += 1
+      continue
+    }
+    if (hasDivider) {
+      if (!inDividedText) {
+        count += 1
+        inDividedText = true
+      }
+    }
+    else if (!inParagraph) {
+      count += 1
+      inParagraph = true
     }
   }
   return count

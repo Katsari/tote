@@ -8,7 +8,7 @@ import {
   moveCollectionSibling,
   reorderCollectionSibling,
 } from '~/utils/collections'
-import { splitShortcutKeys } from '~/utils/format'
+import { formatShortcutKeyCap, splitShortcutKeys } from '~/utils/format'
 
 const ClipImageGrid = defineAsyncComponent(() => import('~/components/ClipImageGrid.vue'))
 const ClipPreviewPane = defineAsyncComponent(() => import('~/components/ClipPreviewPane.vue'))
@@ -492,8 +492,11 @@ const activeClipOptionId = computed(() =>
   store.selectedClip.value ? `tote-clip-${store.selectedClip.value.id}` : undefined,
 )
 
+const displayServer = computed(() => store.health.value?.displayServer ?? null)
+
 const shortcutKeys = computed(() =>
-  splitShortcutKeys(store.health.value?.globalShortcut || store.appSettings.value.globalShortcut),
+  splitShortcutKeys(store.health.value?.globalShortcut || store.appSettings.value.globalShortcut)
+    .map(key => formatShortcutKeyCap(key, displayServer.value)),
 )
 
 const targetApp = computed(() => store.targetApp.value?.trim() || null)
@@ -723,7 +726,7 @@ function handleListContextMenuCapture(event: MouseEvent) {
         aria-controls="tote-clip-list"
         :aria-activedescendant="activeClipOptionId"
         icon="i-coolicons-search-round"
-        placeholder="Search clips, OCR text, or collections..."
+        placeholder="Search clips, image text, or collections..."
         size="md"
         variant="none"
         :ui="{
@@ -1122,7 +1125,16 @@ function handleListContextMenuCapture(event: MouseEvent) {
             <p class="text-sm font-medium text-[var(--tote-text)]">
               Copy anything to save your first clip
             </p>
-            <p class="inline-flex max-w-[42ch] flex-wrap items-center justify-center gap-1 text-xs text-[var(--tote-text-muted)]">
+            <p
+              v-if="displayServer === 'wayland'"
+              class="max-w-[42ch] text-xs text-[var(--tote-text-muted)]"
+            >
+              Bind a shortcut to <span class="font-mono text-[var(--tote-text)]">tote --toggle</span> in your desktop config (see Settings).
+            </p>
+            <p
+              v-else
+              class="inline-flex max-w-[42ch] flex-wrap items-center justify-center gap-1 text-xs text-[var(--tote-text-muted)]"
+            >
               <span>Press</span>
               <span class="inline-flex items-center gap-0.5">
                 <UKbd v-for="k in shortcutKeys" :key="k" :value="k" size="sm" />
@@ -1285,7 +1297,7 @@ function handleListContextMenuCapture(event: MouseEvent) {
             <UKbd value="Ctrl" size="sm" /><UKbd value="enter" size="sm" /> Copy
           </span>
           <span class="inline-flex items-center gap-1 whitespace-nowrap">
-            <UKbd value="1-9" size="sm" /> Quick
+            <UKbd value="1-9" size="sm" /> Quick paste
           </span>
           <span class="hidden items-center gap-1 whitespace-nowrap sm:inline-flex">
             <UKbd value="Ctrl" size="sm" /><UKbd value="B" size="sm" /> Bundle

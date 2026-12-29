@@ -1148,7 +1148,7 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
     })
     emit('saved', updated)
     toast.add({
-      title: mode === 'copy-paste' ? 'Annotated image copied' : 'Annotated image saved',
+      title: mode === 'copy-paste' ? 'Annotated image saved and copied' : 'Annotated image saved',
     })
     requestClose()
   }
@@ -1190,7 +1190,7 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
               variant="ghost"
               @click="requestClose()"
             >
-              Done
+              Close
               <template #trailing>
                 <UKbd value="Esc" size="sm" />
               </template>
@@ -1505,7 +1505,7 @@ async function exportAndSave(mode: 'save' | 'copy-paste') {
               :disabled="saving || !imageObjUrl"
               @click="void exportAndSave('copy-paste')"
             >
-              Copy &amp; Paste
+              Save and paste
             </UButton>
           </div>
         </div>

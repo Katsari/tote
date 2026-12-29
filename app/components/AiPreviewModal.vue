@@ -181,7 +181,7 @@ onBeforeUnmount(() => {
             class="flex items-center gap-2 rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] px-3.5 py-6 text-xs text-[var(--tote-text-muted)]"
           >
             <UIcon name="i-coolicons-sparkles-round" class="size-4 animate-pulse" />
-            <span>Waiting for first tokens...</span>
+            <span>Waiting for response...</span>
           </div>
           <p v-else class="text-xs text-[var(--tote-text-muted)]">
             No output was returned. Try running the action again.
@@ -238,7 +238,7 @@ onBeforeUnmount(() => {
               :disabled="!canApply"
               @click="emit('openInScratchpad')"
             >
-              Scratchpad
+              Open in Scratchpad
             </UButton>
             <UButton
               size="xs"
@@ -248,7 +248,7 @@ onBeforeUnmount(() => {
               :disabled="!canApply"
               @click="emit('saveAsClip')"
             >
-              Save clip
+              Save as new clip
             </UButton>
             <UButton
               v-if="canReplace && effectivePrimary === 'copy'"

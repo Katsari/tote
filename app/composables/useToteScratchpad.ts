@@ -172,7 +172,7 @@ export function useToteScratchpad({ bridge, toast, getClipById, activeTab, onBun
       if (selected.length < 2) {
         toast.add({
           title: 'Pick at least 2 clips',
-          description: 'Press Ctrl+B on clips or click their bundle icon.',
+          description: 'Press Ctrl+B on clips or right-click and choose Add to bundle.',
         })
         return null
       }
@@ -204,7 +204,7 @@ export function useToteScratchpad({ bridge, toast, getClipById, activeTab, onBun
       toast.add({
         title: copied ? 'Bundle created and copied' : 'Bundle created',
         description: compiled.redactedCount > 0
-          ? `${compiled.clipCount} clips, ${compiled.redactedCount} secrets hidden.`
+          ? `${compiled.clipCount} clips, ${compiled.redactedCount} ${compiled.redactedCount === 1 ? 'secret' : 'secrets'} redacted.`
           : `${compiled.clipCount} clips.`,
       })
       return created.content

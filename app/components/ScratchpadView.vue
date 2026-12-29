@@ -412,7 +412,7 @@ async function cleanupActiveTab() {
   if (!cleaned) return
   if (activePadId.value === targetPadId) {
     if (editorContent.value !== originalText) {
-      toast.add({ title: 'Tab changed during cleanup — skipped overwrite' })
+      toast.add({ title: 'Tab changed during cleanup. Kept your edits.' })
       return
     }
     replaceEditorContent(cleaned, targetPadId)
@@ -493,7 +493,7 @@ async function cleanupActiveTab() {
                 v-if="activePadId === pad.id"
                 type="button"
                 class="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-[var(--tote-text-muted)] opacity-0 transition-[opacity,color,background-color] duration-100 hover:bg-[var(--tote-surface-hover)] hover:text-[var(--tote-text)] group-hover:opacity-100 focus-visible:opacity-100"
-                title="Rename tab (double-click)"
+                title="Rename tab"
                 aria-label="Rename tab"
                 @click.stop="startRename(pad.id)"
               >

@@ -51,8 +51,10 @@ pub struct WindowState {
     pinned_first: AtomicBool,
     dragging: AtomicBool,
     hover_focus_active: AtomicBool,
+    pending_size_restore: AtomicBool,
     last_shown_ms: AtomicU64,
     previous_window: Mutex<PreviousWindow>,
+    saved_window_size: Mutex<Option<(u32, u32)>>,
     saved_editor_bounds: Mutex<Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>>,
     #[cfg(not(target_os = "linux"))]
     dock_menu_item: Mutex<Option<CheckMenuItem<Wry>>>,
@@ -104,8 +106,10 @@ impl Default for WindowState {
             pinned_first: AtomicBool::new(true),
             dragging: AtomicBool::new(false),
             hover_focus_active: AtomicBool::new(false),
+            pending_size_restore: AtomicBool::new(false),
             last_shown_ms: AtomicU64::new(current_ms()),
             previous_window: Mutex::new(PreviousWindow::default()),
+            saved_window_size: Mutex::new(None),
             saved_editor_bounds: Mutex::new(None),
             #[cfg(not(target_os = "linux"))]
             dock_menu_item: Mutex::new(None),
@@ -161,6 +165,23 @@ impl WindowState {
 
     pub fn set_hover_focus_active(&self, active: bool) {
         self.hover_focus_active.store(active, Ordering::SeqCst);
+    }
+
+    pub fn saved_window_size(&self) -> Option<(u32, u32)> {
+        self.saved_window_size.lock().ok().and_then(|g| *g)
+    }
+
+    pub fn set_saved_window_size(&self, size: Option<(u32, u32)>) {
+        if let Ok(mut guard) = self.saved_window_size.lock() {
+            *guard = size;
+        }
+    }
+
+    pub fn is_editor_expanded(&self) -> bool {
+        self.saved_editor_bounds
+            .lock()
+            .ok()
+            .is_some_and(|g| g.is_some())
     }
 
     /// Returns true when losing window focus should auto-hide Tote.
@@ -359,6 +380,125 @@ pub fn is_ignorable_windows_class(class_name: &str) -> bool {
     )
 }
 
+const MIN_WINDOW_W: u32 = 360;
+const MIN_WINDOW_H: u32 = 420;
+const MAX_WINDOW_W: u32 = 3840;
+const MAX_WINDOW_H: u32 = 2160;
+
+pub fn parse_window_size(raw: Option<&str>) -> Option<(u32, u32)> {
+    let trimmed = raw?.trim();
+    let (w_str, h_str) = trimmed.split_once(['x', 'X'])?;
+    let w = w_str.trim().parse::<u32>().ok()?;
+    let h = h_str.trim().parse::<u32>().ok()?;
+    if w < MIN_WINDOW_W || h < MIN_WINDOW_H {
+        return None;
+    }
+    Some((w.min(MAX_WINDOW_W), h.min(MAX_WINDOW_H)))
+}
+
+pub fn format_window_size(w: u32, h: u32) -> String {
+    format!("{w}x{h}")
+}
+
+fn physical_to_logical_size(
+    size: tauri::PhysicalSize<u32>,
+    scale_factor: f64,
+) -> Option<(u32, u32)> {
+    if size.width == 0 || size.height == 0 {
+        return None;
+    }
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let lw = ((size.width as f64) / scale).round() as u32;
+    let lh = ((size.height as f64) / scale).round() as u32;
+    if lw < MIN_WINDOW_W || lh < MIN_WINDOW_H {
+        return None;
+    }
+    Some((lw.min(MAX_WINDOW_W), lh.min(MAX_WINDOW_H)))
+}
+
+fn persist_window_size(app: &AppHandle, size: (u32, u32)) {
+    if let Some(app_state) = app.try_state::<crate::commands::AppState>()
+        && let Ok(db) = app_state.db.lock()
+    {
+        let encoded = format_window_size(size.0, size.1);
+        let existing = db.get_setting(setting_keys::WINDOW_SIZE).ok().flatten();
+        if existing.as_deref() != Some(encoded.as_str()) {
+            let _ = db.set_setting(setting_keys::WINDOW_SIZE, &encoded);
+        }
+    }
+}
+
+/// Parses Chromium/Vivaldi/Brave/Edge web-app (PWA) window classes such as
+/// `chrome-discord.com__channels_@me-Default` or `vivaldi-chatgpt.com__-Default`
+/// into clean app names like `Discord` or `ChatGPT`.
+fn humanize_chromium_pwa_class(raw: &str) -> Option<String> {
+    let lower = raw.to_ascii_lowercase();
+    let rest = [
+        "chrome-",
+        "chromium-",
+        "vivaldi-",
+        "brave-",
+        "msedge-",
+        "edge-",
+    ]
+    .into_iter()
+    .find_map(|prefix| lower.strip_prefix(prefix))?;
+
+    // Chromium PWAs encode the host before `__` or before `-Default` / `-Profile_N`.
+    let host_part = rest.split("__").next().unwrap_or(rest);
+    let host = host_part
+        .split('-')
+        .next()
+        .unwrap_or(host_part)
+        .trim_end_matches('.');
+    if !host.contains('.') {
+        return None;
+    }
+
+    let known = match host {
+        "discord.com" | "ptb.discord.com" | "canary.discord.com" => Some("Discord"),
+        "web.whatsapp.com" | "whatsapp.com" => Some("WhatsApp"),
+        "chatgpt.com" | "chat.openai.com" => Some("ChatGPT"),
+        "claude.ai" => Some("Claude"),
+        "gemini.google.com" => Some("Gemini"),
+        "mail.google.com" => Some("Gmail"),
+        "calendar.google.com" => Some("Google Calendar"),
+        "docs.google.com" => Some("Google Docs"),
+        "sheets.google.com" => Some("Google Sheets"),
+        "drive.google.com" => Some("Google Drive"),
+        "meet.google.com" => Some("Google Meet"),
+        "github.com" => Some("GitHub"),
+        "app.slack.com" | "slack.com" => Some("Slack"),
+        "linear.app" => Some("Linear"),
+        "www.notion.so" | "notion.so" => Some("Notion"),
+        "www.figma.com" | "figma.com" => Some("Figma"),
+        "x.com" | "twitter.com" => Some("X"),
+        "www.youtube.com" | "youtube.com" | "music.youtube.com" => Some("YouTube"),
+        "web.telegram.org" => Some("Telegram"),
+        "open.spotify.com" => Some("Spotify"),
+        _ => None,
+    };
+    if let Some(name) = known {
+        return Some(name.to_string());
+    }
+
+    let stripped_sub = host
+        .strip_prefix("www.")
+        .or_else(|| host.strip_prefix("app."))
+        .or_else(|| host.strip_prefix("web."))
+        .unwrap_or(host);
+    let label = stripped_sub.split('.').next().unwrap_or(stripped_sub);
+    let mut chars = label.chars();
+    let first = chars.next()?;
+    let mut titled = first.to_uppercase().to_string();
+    titled.push_str(chars.as_str());
+    Some(titled)
+}
+
 /// Converts raw executable or WM_CLASS identifiers into clean, human-readable
 /// app names for paste target hints. Returns `None` for Tote itself or blank values.
 pub fn humanize_app_name(raw: &str) -> Option<String> {
@@ -381,14 +521,22 @@ pub fn humanize_app_name(raw: &str) -> Option<String> {
         return None;
     }
 
+    if let Some(pwa_name) = humanize_chromium_pwa_class(stripped) {
+        return Some(pwa_name);
+    }
+
     let known = match lower.as_str() {
-        "chrome" | "google-chrome" | "google-chrome-stable" | "chromium" | "chromium-browser" => {
-            Some("Chrome")
-        }
-        "msedge" | "microsoft-edge" => Some("Edge"),
+        "chrome"
+        | "google-chrome"
+        | "google-chrome-stable"
+        | "google-chrome-beta"
+        | "google-chrome-unstable"
+        | "chromium"
+        | "chromium-browser" => Some("Chrome"),
+        "msedge" | "microsoft-edge" | "microsoft-edge-stable" => Some("Edge"),
         "firefox" | "firefox-esr" | "navigator" => Some("Firefox"),
-        "brave" | "brave-browser" => Some("Brave"),
-        "vivaldi" | "vivaldi-bin" => Some("Vivaldi"),
+        "brave" | "brave-browser" | "brave-browser-beta" => Some("Brave"),
+        "vivaldi" | "vivaldi-bin" | "vivaldi-stable" | "vivaldi-snapshot" => Some("Vivaldi"),
         "arc" => Some("Arc"),
         "code" | "code-oss" | "codium" | "vscodium" => Some("VS Code"),
         "cursor" => Some("Cursor"),
@@ -761,19 +909,37 @@ pub fn show_main_window(app: &AppHandle, state: &WindowState) -> ToteResult<()> 
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| ToteError::Window("main window not found".to_string()))?;
     let already_focused = window.is_focused().unwrap_or(false);
+    let saved_size = if !state.is_editor_expanded() {
+        state.saved_window_size()
+    } else {
+        None
+    };
     if !already_focused {
-        if let Some(prev_win) = capture_previous_window() {
-            state.set_previous_window(prev_win);
+        // Replace (or clear) previous_window on every show so opening Tote on an
+        // empty desktop never keeps a stale paste target from an earlier workspace.
+        state.set_previous_window(capture_previous_window().unwrap_or_default());
+        if let Some((lw, lh)) = saved_size {
+            let _ = window.set_size(tauri::LogicalSize::new(lw as f64, lh as f64));
         }
         if state.is_open_at_cursor() && !state.is_docked() {
             position_window_at_cursor(app, &window, state);
         }
     }
+    state
+        .pending_size_restore
+        .store(saved_size.is_some(), Ordering::SeqCst);
     state.mark_shown();
     let _ = window.unminimize();
     window
         .show()
         .map_err(|e| ToteError::Window(e.to_string()))?;
+    if let Some((lw, lh)) = saved_size
+        && let (Ok(inner), Ok(scale)) = (window.inner_size(), window.scale_factor())
+        && let Some((cur_w, cur_h)) = physical_to_logical_size(inner, scale)
+        && (cur_w.abs_diff(lw) > 2 || cur_h.abs_diff(lh) > 2)
+    {
+        let _ = window.set_size(tauri::LogicalSize::new(lw as f64, lh as f64));
+    }
     let _ = window.set_focus();
     let _ = app.emit(
         WINDOW_SHOWN_EVENT,
@@ -788,6 +954,21 @@ pub fn hide_main_window(app: &AppHandle) -> ToteResult<()> {
     let window = app
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| ToteError::Window("main window not found".to_string()))?;
+    if let Some(app_state) = app.try_state::<crate::commands::AppState>() {
+        let ws = &app_state.window_state;
+        if !ws.is_editor_expanded() {
+            if !ws.within_focus_grace()
+                && window.is_visible().unwrap_or(false)
+                && let (Ok(inner), Ok(scale)) = (window.inner_size(), window.scale_factor())
+                && let Some(logical) = physical_to_logical_size(inner, scale)
+            {
+                ws.set_saved_window_size(Some(logical));
+            }
+            if let Some(saved) = ws.saved_window_size() {
+                persist_window_size(app, saved);
+            }
+        }
+    }
     window
         .hide()
         .map_err(|e| ToteError::Window(e.to_string()))?;
@@ -1030,6 +1211,35 @@ pub fn setup_window_events(app: &AppHandle, state: Arc<WindowState>) {
     install_linux_webkit_recovery(&window);
     let handle = app.clone();
     window.on_window_event(move |event| match event {
+        WindowEvent::Resized(phys_size) => {
+            if state.is_editor_expanded() {
+                return;
+            }
+            let Some(win) = handle.get_webview_window(MAIN_WINDOW_LABEL) else {
+                return;
+            };
+            if !win.is_visible().unwrap_or(false) {
+                return;
+            }
+            let scale = win.scale_factor().unwrap_or(1.0);
+            let Some((lw, lh)) = physical_to_logical_size(*phys_size, scale) else {
+                return;
+            };
+            if state.within_focus_grace() {
+                // On Hyprland/GTK3 Wayland, remapping a hidden window can emit a
+                // configure event with the initial 860x540 size. Re-apply the user's
+                // saved size once instead of overwriting it.
+                if let Some((sw, sh)) = state.saved_window_size()
+                    && (lw.abs_diff(sw) > 2 || lh.abs_diff(sh) > 2)
+                    && state.pending_size_restore.swap(false, Ordering::SeqCst)
+                {
+                    let _ = win.set_size(tauri::LogicalSize::new(sw as f64, sh as f64));
+                }
+                return;
+            }
+            state.pending_size_restore.store(false, Ordering::SeqCst);
+            state.set_saved_window_size(Some((lw, lh)));
+        }
         WindowEvent::Focused(false) if state.should_hide_on_focus_loss() => {
             let _ = hide_main_window(&handle);
         }
@@ -1213,7 +1423,13 @@ pub fn setup_tray(app: &AppHandle, state: Arc<WindowState>) {
     {
         builder = builder.icon_templated(tauri::include_image!("icons/tray-icon.png"));
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        // Windows does not auto-invert monochrome tray icons on Light Mode taskbars,
+        // so use the full-color rounded app badge for crisp contrast in both themes.
+        builder = builder.icon(tauri::include_image!("icons/64x64.png"));
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         builder = builder.icon(tauri::include_image!("icons/tray-icon.png"));
     }
@@ -1421,6 +1637,36 @@ mod tests {
         assert_eq!(
             parse_xdotool_active_window_output("not-a-number\nChrome\n"),
             None
+        );
+    }
+
+    #[test]
+    fn parses_window_size_and_humanizes_chromium_pwas() {
+        assert_eq!(parse_window_size(Some("1040x680")), Some((1040, 680)));
+        assert_eq!(parse_window_size(Some(" 900X600 ")), Some((900, 600)));
+        assert_eq!(parse_window_size(Some("100x100")), None);
+        assert_eq!(parse_window_size(Some("bad")), None);
+        assert_eq!(format_window_size(1040, 680), "1040x680");
+
+        assert_eq!(
+            humanize_app_name("chrome-discord.com__channels_@me-Default").as_deref(),
+            Some("Discord")
+        );
+        assert_eq!(
+            humanize_app_name("vivaldi-chatgpt.com__-Default").as_deref(),
+            Some("ChatGPT")
+        );
+        assert_eq!(
+            humanize_app_name("brave-web.whatsapp.com__-Default").as_deref(),
+            Some("WhatsApp")
+        );
+        assert_eq!(
+            humanize_app_name("chrome-example.org__dashboard-Default").as_deref(),
+            Some("Example")
+        );
+        assert_eq!(
+            humanize_app_name("vivaldi-stable").as_deref(),
+            Some("Vivaldi")
         );
     }
 }
