@@ -59,6 +59,12 @@ const EVLOG_REDACT_CONFIG = resolveRedactConfig({
   replacement: '[SECRET redacted]',
 })
 
+const NATURAL_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: 'base',
+})
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: false })
+
 /**
  * Redacts credentials using `shared/redaction-rules.json` (shared 1:1 with
  * `tote-core/src/redact.rs`) plus `evlog`'s payment identifier pass.
@@ -112,12 +118,8 @@ export function prettyJson(input: string): string {
   return JSON.stringify(parsed, null, 2)
 }
 
-export function minifyJson(input: string): string {
-  const parsed = JSON.parse(input) as unknown
-  return JSON.stringify(parsed)
-}
-
 export function stripAnsi(input: string): string {
+  if (!input.includes('\u001B') && !input.includes('\u009B')) return input
   // Matches CSI, OSC, and single-char ANSI escape sequences.
   // eslint-disable-next-line no-control-regex
   return input.replace(/[\u001B\u009B][[\]()#;?]*(?:(?:(?:(?:;[-a-zA-Z\d/#&.:=?%@~_]+)*|[a-zA-Z\d]+(?:;[-a-zA-Z\d/#&.:=?%@~_]*)*)?\u0007)|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))/g, '')
@@ -245,7 +247,10 @@ export function looksWrappedTerminalText(input: string): boolean {
 }
 
 export function stripTrackingParams(input: string): string {
-  return input.replace(/https?:\/\/[^\s"'<>()]+/gi, (rawUrl) => {
+  return input.replace(/https?:\/\/[^\s"'<>()]+/gi, (rawMatch) => {
+    const trailingMatch = rawMatch.match(/[.,;:!?]+$/)
+    const trailing = trailingMatch ? trailingMatch[0] : ''
+    const rawUrl = trailing ? rawMatch.slice(0, -trailing.length) : rawMatch
     try {
       const url = new URL(rawUrl)
       const toDelete: string[] = []
@@ -255,105 +260,76 @@ export function stripTrackingParams(input: string): string {
           toDelete.push(key)
         }
       }
+      if (toDelete.length === 0) return rawMatch
       for (const key of toDelete) {
         url.searchParams.delete(key)
       }
-      return url.toString()
+      return `${url.toString()}${trailing}`
     }
     catch {
-      return rawUrl
+      return rawMatch
     }
   })
 }
 
-export function encodeBase64(input: string): string {
-  const bytes = new TextEncoder().encode(input)
-  let binary = ''
-  for (const b of bytes) {
-    binary += String.fromCharCode(b)
-  }
-  return btoa(binary)
-}
+const BASE64_BODY_RE = /^[A-Za-z0-9+/_-]+={0,2}$/
 
+/**
+ * Decodes standard or URL-safe Base64 (including unpadded JWT payload segments)
+ * as UTF-8 text.
+ */
 export function decodeBase64(input: string): string {
-  const normalized = input.trim().replace(/\s+/g, '')
-  const binary = atob(normalized)
+  const compact = input.trim().replace(/\s+/g, '')
+  if (!compact || !BASE64_BODY_RE.test(compact)) {
+    throw new Error('Clip is not valid Base64.')
+  }
+  const standard = compact.replace(/-/g, '+').replace(/_/g, '/')
+  const unpadded = standard.replace(/=+$/, '')
+  const padLen = standard.length - unpadded.length
+  if (!unpadded || padLen > 2 || unpadded.length % 4 === 1) {
+    throw new Error('Clip is not valid Base64.')
+  }
+  const remainder = unpadded.length % 4
+  const padded = remainder === 0 ? unpadded : unpadded + '='.repeat(4 - remainder)
+  let binary: string
+  try {
+    binary = atob(padded)
+  }
+  catch {
+    throw new Error('Clip is not valid Base64.')
+  }
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i += 1) {
     bytes[i] = binary.charCodeAt(i)
   }
-  return new TextDecoder().decode(bytes)
-}
-
-export function encodeUrl(input: string): string {
-  return encodeURIComponent(input)
+  return UTF8_DECODER.decode(bytes)
 }
 
 export function decodeUrl(input: string): string {
-  return decodeURIComponent(input.trim())
+  const trimmed = input.trim()
+  if (!trimmed) return ''
+  try {
+    return decodeURIComponent(trimmed)
+  }
+  catch {
+    throw new Error('Clip contains invalid percent-encoding.')
+  }
 }
 
-function splitWords(input: string): string[] {
-  return input
-    .trim()
-    .replace(/([a-z\d])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-    .replace(/[_\-./]+/g, ' ')
-    .split(/\s+/)
-    .filter(Boolean)
-    .map(w => w.toLowerCase())
-}
-
-export function toSnakeCase(input: string): string {
-  return input
-    .split('\n')
-    .map(line => (line.trim() ? splitWords(line).join('_') : ''))
-    .join('\n')
-}
-
-export function toCamelCase(input: string): string {
-  return input
-    .split('\n')
-    .map((line) => {
-      const words = splitWords(line)
-      return words
-        .map((w, i) => (i === 0 ? w : w.charAt(0).toUpperCase() + w.slice(1)))
-        .join('')
-    })
-    .join('\n')
-}
-
-export function toKebabCase(input: string): string {
-  return input
-    .split('\n')
-    .map(line => (line.trim() ? splitWords(line).join('-') : ''))
-    .join('\n')
-}
-
+/**
+ * Trims lines, drops blank lines, removes duplicates, and sorts naturally
+ * (numeric + case-insensitive) so `item2` comes before `item10`.
+ */
 export function sortAndDedupeLines(input: string): string {
   const seen = new Set<string>()
   const unique: string[] = []
-  for (const line of input.split(/\r?\n/)) {
-    if (!seen.has(line)) {
-      seen.add(line)
-      unique.push(line)
-    }
+  for (const rawLine of input.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || seen.has(line)) continue
+    seen.add(line)
+    unique.push(line)
   }
-  return unique.sort((a, b) => a.localeCompare(b)).join('\n')
-}
-
-export function extractUrlsAndEmails(input: string): string {
-  const matches = new Set<string>()
-  const urlRe = /https?:\/\/[^\s"'<>()]+/gi
-  const emailRe = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g
-
-  for (const m of input.matchAll(urlRe)) {
-    matches.add(m[0].replace(/[.,;:]+$/, ''))
-  }
-  for (const m of input.matchAll(emailRe)) {
-    matches.add(m[0])
-  }
-  return Array.from(matches).join('\n')
+  return unique.sort((a, b) => NATURAL_COLLATOR.compare(a, b)).join('\n')
 }
 
 const LANG_FENCE_MAP: Record<string, string> = {
@@ -369,253 +345,288 @@ const LANG_FENCE_MAP: Record<string, string> = {
 }
 
 export function wrapInCodeFence(input: string, language?: string | null): string {
+  const normalized = input.replace(/\r\n?/g, '\n').replace(/\n$/, '')
   const tag = language ? (LANG_FENCE_MAP[language.toUpperCase()] ?? language.toLowerCase()) : ''
   let fence = '```'
-  if (input.includes('```')) {
-    const tildeRuns = input.match(/~+/g)
-    const maxTildes = tildeRuns ? Math.max(...tildeRuns.map(run => run.length)) : 0
+  if (normalized.includes('```')) {
+    let maxTildes = 0
+    for (const m of normalized.matchAll(/~+/g)) {
+      if (m[0].length > maxTildes) maxTildes = m[0].length
+    }
     fence = '~'.repeat(Math.max(4, maxTildes + 1))
   }
-  return `${fence}${tag}\n${input.replace(/\n$/, '')}\n${fence}`
+  return `${fence}${tag}\n${normalized}\n${fence}`
 }
 
 type TurndownCtor = new (options?: TurndownService.Options) => TurndownService
 
-let turndownCtorPromise: Promise<TurndownCtor> | null = null
+let turndownServicePromise: Promise<TurndownService> | null = null
 
-const HTML_MARKUP_RE = /<!doctype\s+html\b|<\/?(?:a|abbr|address|article|aside|b|blockquote|body|br|caption|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|footer|h[1-6]|head|header|hr|html|i|img|ins|kbd|li|main|mark|nav|ol|p|pre|q|s|samp|section|small|span|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|u|ul|var)(?:\s[^>]*)?\/?>/i
+const HTML_ATTRS = '(?:\\s+[a-zA-Z_:][\\w:.-]*(?:\\s*=\\s*(?:"[^"]*"|\'[^\']*\'|[^\\s"\'=<>`]+))?)*\\s*\\/?>'
+const MULTI_CHAR_HTML_TAG_RE = new RegExp(
+  `<!doctype\\s+html\\b|<\\/?(?:abbr|address|article|aside|blockquote|body|br|caption|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|footer|h[1-6]|head|header|hr|html|img|ins|kbd|li|main|mark|nav|ol|pre|samp|section|small|span|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|ul|var)(?=${HTML_ATTRS.replace('\\s*\\/?>', '')}|[\\s/>])${HTML_ATTRS}`,
+  'i',
+)
+const SINGLE_CHAR_HTML_CLOSE_RE = /<\/(?:a|b|i|p|q|s|u)\s*>/i
+const SINGLE_CHAR_HTML_OPEN_WITH_ATTR_RE = new RegExp(
+  `<(?:a|b|i|p|q|s|u)\\s+[a-zA-Z_:][\\w:.-]*\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s"'=<>` + '`' + `]+)${HTML_ATTRS}`,
+)
+const DANGEROUS_HTML_BLOCKS_RE = /<(script|style|noscript|template|title)\b[^>]*>[\s\S]*?<\/\1>/gi
+const JOPLIN_WRAPPER_RE = /<div\s+class="joplin-table-wrapper">([\s\S]*?)<\/div>/gi
 
-function containsHtmlMarkup(input: string): boolean {
+export function containsHtmlMarkup(input: string): boolean {
+  if (!input.includes('<')) return false
   // Ignore angle brackets in code spans so Markdown docs are not flattened by Turndown.
   const withoutCode = input
     .replace(/```[\s\S]*?```/g, '')
     .replace(/~~~[\s\S]*?~~~/g, '')
     .replace(/`[^`\n]+`/g, '')
-  return HTML_MARKUP_RE.test(withoutCode)
+  return (
+    MULTI_CHAR_HTML_TAG_RE.test(withoutCode)
+    || SINGLE_CHAR_HTML_CLOSE_RE.test(withoutCode)
+    || SINGLE_CHAR_HTML_OPEN_WITH_ATTR_RE.test(withoutCode)
+  )
 }
 
-export async function htmlToMarkdown(input: string): Promise<string> {
-  const trimmed = input.trim()
-  if (!trimmed) return ''
+function stripOuterBlankLines(input: string): string {
+  return input.replace(/^(?:[ \t]*\r?\n)+|(?:\r?\n[ \t]*)+$/g, '')
+}
 
-  const hasHtml = containsHtmlMarkup(trimmed)
-
-  // If input looks like TSV (spreadsheet cells), convert to a Markdown table.
-  if (!hasHtml && trimmed.includes('\t')) {
-    const rows = trimmed.split(/\r?\n/).map(r => r.split('\t').map(c => c.trim()))
-    if (rows.length >= 2 && rows[0] && rows[0].length >= 2) {
-      const header = `| ${rows[0].join(' | ')} |`
-      const sep = `| ${rows[0].map(() => '---').join(' | ')} |`
-      const body = rows.slice(1).map(r => `| ${r.join(' | ')} |`).join('\n')
-      return `${header}\n${sep}\n${body}`
+export function looksLikeTsvTable(input: string): boolean {
+  if (!input.includes('\t')) return false
+  const cleaned = stripOuterBlankLines(input)
+  if (!cleaned) return false
+  const lines = cleaned.split(/\r?\n/).filter(l => l.trim().length > 0)
+  if (lines.length < 2) return false
+  let tabbedLines = 0
+  let maxCols = 0
+  for (const line of lines) {
+    if (line.includes('\t')) {
+      tabbedLines += 1
+      const cols = line.split('\t').length
+      if (cols > maxCols) maxCols = cols
     }
+  }
+  return maxCols >= 2 && tabbedLines >= Math.ceil(lines.length / 2)
+}
+
+function tsvToMarkdownTable(input: string): string | null {
+  const cleaned = stripOuterBlankLines(input)
+  const lines = cleaned
+    .split(/\r?\n/)
+    .filter(line => line.trim().length > 0)
+  if (lines.length < 2) return null
+
+  const rows = lines.map(row =>
+    row.split('\t').map(cell => cell.trim().replace(/\|/g, '\\|')),
+  )
+  let colCount = 0
+  for (const row of rows) {
+    if (row.length > colCount) colCount = row.length
+  }
+  if (colCount < 2) return null
+
+  const padRow = (row: string[]) => {
+    const padded = row.slice()
+    while (padded.length < colCount) padded.push('')
+    return `| ${padded.join(' | ')} |`
+  }
+
+  const header = padRow(rows[0]!)
+  const sep = `| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`
+  const body = rows.slice(1).map(padRow).join('\n')
+  return `${header}\n${sep}\n${body}`
+}
+
+async function getTurndownService(): Promise<TurndownService> {
+  if (!turndownServicePromise) {
+    turndownServicePromise = Promise.all([
+      import('turndown'),
+      import('@joplin/turndown-plugin-gfm'),
+    ]).then(([turndownMod, gfmMod]) => {
+      const TurndownCtor = (turndownMod as unknown as { default?: TurndownCtor }).default
+        ?? (turndownMod as unknown as TurndownCtor)
+      const gfmPlugin = (gfmMod as unknown as { gfm?: TurndownService.Plugin, default?: { gfm?: TurndownService.Plugin } }).gfm
+        ?? (gfmMod as unknown as { default?: { gfm?: TurndownService.Plugin } }).default?.gfm
+
+      const service = new TurndownCtor({
+        headingStyle: 'atx',
+        codeBlockStyle: 'fenced',
+        bulletListMarker: '-',
+      })
+      service.remove(['script', 'style', 'noscript', 'template', 'title'])
+      if (gfmPlugin) {
+        service.use(gfmPlugin)
+      }
+      return service
+    }).catch((err) => {
+      turndownServicePromise = null
+      throw err
+    })
+  }
+  return turndownServicePromise
+}
+
+async function runTurndownSafe(html: string): Promise<string> {
+  const sanitized = html.replace(DANGEROUS_HTML_BLOCKS_RE, '')
+  const service = await getTurndownService()
+  return service
+    .turndown(sanitized)
+    .replace(JOPLIN_WRAPPER_RE, '$1')
+    .replace(/\r\n?/g, '\n')
+    .trim()
+}
+
+export async function htmlToMarkdown(input: string, htmlContent?: string | null): Promise<string> {
+  const capturedHtml = htmlContent?.trim() ?? ''
+  if (capturedHtml && containsHtmlMarkup(capturedHtml)) {
+    const converted = await runTurndownSafe(capturedHtml)
+    if (converted) return converted
+  }
+
+  if (!input.trim()) return ''
+
+  const hasHtml = containsHtmlMarkup(input)
+
+  // Convert spreadsheet TSV cells to a GFM pipe table when no HTML is present.
+  if (!hasHtml && looksLikeTsvTable(input)) {
+    const table = tsvToMarkdownTable(input)
+    if (table) return table
   }
 
   // Avoid running Turndown on plain text or Markdown; it collapses newlines and escapes syntax.
   if (!hasHtml) {
-    return trimmed
-      .replace(/\r\n/g, '\n')
+    return input
+      .trim()
+      .replace(/\r\n?/g, '\n')
       .replace(/[ \t]+$/gm, '')
       .replace(/\n{3,}/g, '\n\n')
   }
 
-  if (!turndownCtorPromise) {
-    turndownCtorPromise = import('turndown').then(
-      m => ((m as unknown as { default?: TurndownCtor }).default ?? (m as unknown as TurndownCtor)),
-    )
-  }
-  const TurndownService = await turndownCtorPromise
-  const service = new TurndownService({
-    headingStyle: 'atx',
-    codeBlockStyle: 'fenced',
-    bulletListMarker: '-',
-  })
-  return service.turndown(trimmed).trim()
+  return runTurndownSafe(input.trim())
+}
+
+const HTML_TAG_STRIP_RE = /<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*)?\/?>/g
+const HTML_ENTITIES: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': '\'',
+  '&apos;': '\'',
+  '&nbsp;': ' ',
 }
 
 export function toPlainText(input: string): string {
   return stripAnsi(input)
+    .replace(/\r\n?/g, '\n')
+    .replace(/```[^\n]*\n?([\s\S]*?)\n?```/g, '$1')
+    .replace(/~~~[^\n]*\n?([\s\S]*?)\n?~~~/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
     .replace(/<style[\s\S]*?<\/style>/gi, '')
     .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/```[\s\S]*?```/g, block => block.replace(/^```[^\n]*\n?/, '').replace(/\n?```$/, ''))
-    .replace(/`([^`]+)`/g, '$1')
+    .replace(/<(?:br|hr)\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|li|tr|h[1-6]|blockquote)>/gi, '\n')
+    .replace(HTML_TAG_STRIP_RE, '')
+    .replace(/&(?:amp|lt|gt|quot|#39|apos|nbsp);/gi, m => HTML_ENTITIES[m.toLowerCase()] ?? m)
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/(\*\*|__)(.*?)\1/g, '$2')
-    .replace(/(\*|_)(.*?)\1/g, '$2')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/(^|[^\w])__([^_\n]+)__(?=[^\w]|$)/g, '$1$2')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/(^|[^\w])_([^_\n]+)_(?=[^\w]|$)/g, '$1$2')
     .replace(/^#{1,6}\s+/gm, '')
-    .replace(/\r\n/g, '\n')
+    .replace(/^>\s?/gm, '')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/^[ \t]+|[ \t]+$/gm, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }
 
+// Ordered by everyday clipboard usefulness (most frequent first).
 export const TRANSFORMS: TransformEntry[] = [
   {
     id: 'redact-secrets',
     label: 'Redact secrets',
     description: 'Mask API keys, tokens, and passwords',
-    group: 'Privacy',
     icon: 'i-coolicons-shield-check-round',
     keywords: ['redact', 'secret', 'mask', 'token', 'api', 'key', 'password', 'jwt'],
     shortcut: ['meta', 'R'],
     run: input => redactSecrets(input).output,
   },
   {
-    id: 'strip-tracking',
-    label: 'Clean tracking links',
-    description: 'Remove utm and referral params',
-    group: 'Privacy',
-    icon: 'i-coolicons-link-break-round',
-    keywords: ['utm', 'clean', 'url', 'link', 'query'],
-    run: stripTrackingParams,
+    id: 'html-to-markdown',
+    label: 'To Markdown',
+    description: 'Webpages, HTML, or tables to Markdown',
+    icon: 'i-coolicons-file-text-round',
+    keywords: ['turndown', 'html', 'table', 'tsv', 'webpage', 'md', 'markdown'],
+    shortcut: ['meta', 'M'],
+    run: (input, opts) => htmlToMarkdown(input, opts?.htmlContent),
   },
   {
     id: 'fix-wrapped-lines',
     label: 'Unwrap lines',
     description: 'Join broken terminal or PDF line wraps',
-    group: 'Format',
     icon: 'i-coolicons-text-wrap-round',
-    keywords: ['unwrap', 'terminal', 'pdf', 'join', 'linebreak', 'wrap', 'command', 'lines'],
+    keywords: ['unwrap', 'terminal', 'pdf', 'join', 'linebreak', 'wrap', 'command', 'lines', 'ansi'],
     run: fixWrappedLines,
   },
   {
     id: 'json-pretty',
     label: 'Format JSON',
     description: 'Format with 2-space indent',
-    group: 'Format',
     icon: 'i-coolicons-braces-round',
     keywords: ['format', 'beautify', 'indent', 'json'],
     run: prettyJson,
   },
   {
-    id: 'json-minify',
-    label: 'Compact JSON',
-    description: 'Compact to one line',
-    group: 'Format',
-    icon: 'i-coolicons-shrink-round',
-    keywords: ['compact', 'compress', 'minify', 'json'],
-    run: minifyJson,
-  },
-  {
-    id: 'html-to-markdown',
-    label: 'To Markdown',
-    description: 'HTML or TSV to Markdown',
-    group: 'Format',
-    icon: 'i-coolicons-file-text-round',
-    keywords: ['turndown', 'html', 'table', 'md'],
-    shortcut: ['meta', 'M'],
-    run: htmlToMarkdown,
+    id: 'strip-tracking',
+    label: 'Clean tracking links',
+    description: 'Remove utm and referral params',
+    icon: 'i-coolicons-link-break-round',
+    keywords: ['utm', 'clean', 'url', 'link', 'query'],
+    run: stripTrackingParams,
   },
   {
     id: 'plain-text',
-    label: 'Plain text',
-    description: 'Remove HTML and Markdown',
-    group: 'Format',
+    label: 'Strip Markdown & HTML',
+    description: 'Remove formatting and tags',
     icon: 'i-coolicons-eraser-round',
-    keywords: ['clean', 'unformat', 'text'],
+    keywords: ['plain', 'clean', 'unformat', 'text', 'markdown', 'html', 'ansi'],
     run: toPlainText,
-  },
-  {
-    id: 'base64-encode',
-    label: 'Base64 encode',
-    description: 'Encode text as Base64',
-    group: 'Encode',
-    icon: 'i-coolicons-code-block-round',
-    keywords: ['b64', 'encode'],
-    run: encodeBase64,
-  },
-  {
-    id: 'base64-decode',
-    label: 'Base64 decode',
-    description: 'Decode Base64 to text',
-    group: 'Encode',
-    icon: 'i-coolicons-code-block-round',
-    keywords: ['b64', 'decode'],
-    run: decodeBase64,
-  },
-  {
-    id: 'url-encode',
-    label: 'URL encode',
-    description: 'Encode special URL characters',
-    group: 'Encode',
-    icon: 'i-coolicons-percent-round',
-    keywords: ['uri', 'escape', 'encode'],
-    run: encodeUrl,
-  },
-  {
-    id: 'url-decode',
-    label: 'URL decode',
-    description: 'Decode percent-encoded URLs',
-    group: 'Encode',
-    icon: 'i-coolicons-percent-round',
-    keywords: ['uri', 'unescape', 'decode'],
-    run: decodeUrl,
-  },
-  {
-    id: 'strip-ansi',
-    label: 'Clean terminal colors',
-    description: 'Remove terminal color codes',
-    group: 'Text & Code',
-    icon: 'i-coolicons-terminal-round',
-    keywords: ['ansi', 'color', 'terminal', 'log', 'escape'],
-    run: stripAnsi,
-  },
-  {
-    id: 'case-snake',
-    label: 'snake_case',
-    description: 'Convert lines to snake_case',
-    group: 'Text & Code',
-    icon: 'i-coolicons-font-round',
-    keywords: ['case', 'snake'],
-    run: toSnakeCase,
-  },
-  {
-    id: 'case-camel',
-    label: 'camelCase',
-    description: 'Convert lines to camelCase',
-    group: 'Text & Code',
-    icon: 'i-coolicons-case-sensitive-round',
-    keywords: ['case', 'camel'],
-    run: toCamelCase,
-  },
-  {
-    id: 'case-kebab',
-    label: 'kebab-case',
-    description: 'Convert lines to kebab-case',
-    group: 'Text & Code',
-    icon: 'i-coolicons-minus-round',
-    keywords: ['case', 'kebab', 'slug'],
-    run: toKebabCase,
-  },
-  {
-    id: 'sort-dedupe-lines',
-    label: 'Sort & remove duplicates',
-    description: 'Sort lines and drop duplicates',
-    group: 'Text & Code',
-    icon: 'i-coolicons-sort-a-z-round',
-    keywords: ['unique', 'sort', 'lines', 'dedupe'],
-    run: sortAndDedupeLines,
-  },
-  {
-    id: 'extract-urls-emails',
-    label: 'Extract links & emails',
-    description: 'Pull unique links and emails',
-    group: 'Text & Code',
-    icon: 'i-coolicons-mention-round',
-    keywords: ['extract', 'links', 'emails', 'parse'],
-    run: extractUrlsAndEmails,
   },
   {
     id: 'wrap-code-fence',
     label: 'Wrap as code block',
     description: 'Wrap in fenced code block',
-    group: 'Text & Code',
     icon: 'i-coolicons-code-round',
     keywords: ['markdown', 'fence', 'code'],
     run: (input, opts) => wrapInCodeFence(input, opts?.language),
+  },
+  {
+    id: 'sort-dedupe-lines',
+    label: 'Sort & remove duplicates',
+    description: 'Sort naturally and drop blank or duplicate lines',
+    icon: 'i-coolicons-sort-a-z-round',
+    keywords: ['unique', 'sort', 'lines', 'dedupe'],
+    run: sortAndDedupeLines,
+  },
+  {
+    id: 'url-decode',
+    label: 'URL decode',
+    description: 'Decode percent-encoded URLs',
+    icon: 'i-coolicons-percent-round',
+    keywords: ['uri', 'unescape', 'decode', 'url'],
+    run: decodeUrl,
+  },
+  {
+    id: 'base64-decode',
+    label: 'Base64 decode',
+    description: 'Decode standard or URL-safe Base64',
+    icon: 'i-coolicons-code-block-round',
+    keywords: ['b64', 'jwt', 'decode', 'base64'],
+    run: decodeBase64,
   },
 ]
 

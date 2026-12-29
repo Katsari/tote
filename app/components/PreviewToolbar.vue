@@ -2,7 +2,7 @@
 import type { Clip, TransformId } from '~/types/tote'
 import { formatCollectionBreadcrumb } from '~/utils/collections'
 import { clipTypeIcon, clipTypeLabel, formatBytes, formatRelativeAge, lineCount } from '~/utils/format'
-import { looksWrappedTerminalText } from '~/utils/transforms'
+import { containsHtmlMarkup, looksLikeTsvTable, looksWrappedTerminalText } from '~/utils/transforms'
 
 const props = defineProps<{
   clip: Clip
@@ -27,18 +27,23 @@ const emit = defineEmits<{
 }>()
 
 const isJsonClip = computed(() =>
-  props.clip.kind !== 'image' && props.clip.language?.toLowerCase() === 'json',
+  !props.clip.summary
+  && props.clip.kind !== 'image'
+  && props.clip.kind !== 'file'
+  && props.clip.language?.toLowerCase() === 'json',
 )
 
-const isHtmlClip = computed(() => {
-  if (props.clip.kind === 'image') return false
+const canConvertToMarkdown = computed(() => {
+  if (props.clip.summary || props.clip.kind === 'image' || props.clip.kind === 'file') return false
+  if (props.clip.htmlContent?.trim()) return true
   if (props.clip.language?.toLowerCase() === 'html') return true
   if (props.markdownCapable || props.clip.language?.toUpperCase() === 'MD') return false
-  return /<\/?(?:!doctype|a|div|span|p|br|hr|h[1-6]|ul|ol|li|table|thead|tbody|tr|th|td|section|article|header|footer|nav|main|strong|em|b|i|code|pre|blockquote|img|form|input|button|select|textarea)\b/i.test(props.clip.content)
+  return containsHtmlMarkup(props.clip.content) || looksLikeTsvTable(props.clip.content)
 })
 
 const isWrappedTerminalClip = computed(() =>
-  (props.clip.kind === 'text' || props.clip.kind === 'code')
+  !props.clip.summary
+  && (props.clip.kind === 'text' || props.clip.kind === 'code')
   && looksWrappedTerminalText(props.clip.content),
 )
 
@@ -109,7 +114,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
         Format JSON
       </UButton>
       <UButton
-        v-if="isHtmlClip"
+        v-if="canConvertToMarkdown"
         size="xs"
         color="neutral"
         variant="ghost"
@@ -135,7 +140,7 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
         variant="ghost"
         icon="i-coolicons-sparkles-round"
         :loading="props.aiRunning"
-        :disabled="props.aiRunning"
+        :disabled="props.aiRunning || props.editing"
         @click="emit('cleanup')"
       >
         {{ isBundleClip ? 'Polish bundle' : 'Clean up' }}

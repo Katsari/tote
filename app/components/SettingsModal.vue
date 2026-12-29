@@ -293,6 +293,7 @@ watch(open, (isOpen) => {
   if (isOpen) {
     clearTimers()
     store.settingsError.value = null
+    aiTestStatus.value = null
     saveState.value = 'idle'
     stopShortcutRecording()
     const next = { ...store.appSettings.value }
@@ -372,7 +373,6 @@ watch(
     draft.value.aiEffortQuick,
     draft.value.aiEffortComplex,
     draft.value.aiTranslateTarget,
-    draft.value.aiVisionEnabled,
     draft.value.globalShortcut,
     draft.value.historyLimit,
     draft.value.clipSortOrder,
@@ -1151,7 +1151,7 @@ async function openLogsFolder() {
                     </label>
                   </div>
                   <span class="text-[11px] leading-snug text-[var(--tote-text-muted)]">
-                    Quick: clean up, summarize, translate. Complex: explain error, agent prompt, screenshot, bundle.
+                    Quick: clean up, summarize, translate, custom prompts. Complex: rewrite clearly, polish bundle.
                   </span>
                 </div>
 
@@ -1169,14 +1169,6 @@ async function openLogsFolder() {
                 <label class="flex flex-col gap-1.5">
                   <span class="font-medium text-[var(--tote-text)]">Translate target language</span>
                   <USelect v-model="draft.aiTranslateTarget" :items="translateLanguageOptions" value-key="value" label-key="label" size="sm" :placeholder="DEFAULT_AI_TRANSLATE_TARGET" class="w-full" />
-                </label>
-
-                <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
-                  <div class="min-w-0">
-                    <p class="font-medium text-[var(--tote-text)]">Send screenshot images with AI</p>
-                    <p class="text-[11px] text-[var(--tote-text-muted)]">Attach the image file when running screenshot context. When off, only redacted OCR text is sent.</p>
-                  </div>
-                  <USwitch v-model="draft.aiVisionEnabled" size="sm" class="shrink-0" />
                 </label>
 
                 <div class="flex items-center gap-2">

@@ -40,6 +40,7 @@
     "@codemirror/legacy-modes": "^6.5.5",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.3",
+    "@joplin/turndown-plugin-gfm": "^1.0.73",
     "@lezer/highlight": "^1.2.5",
     "@nuxt/ui": "^4.13.3",
     "@tanstack/vue-virtual": "^3.13.52",

@@ -1,25 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import {
   TRANSFORMS,
+  containsHtmlMarkup,
   decodeBase64,
   decodeUrl,
-  encodeBase64,
-  encodeUrl,
-  extractUrlsAndEmails,
   fixWrappedLines,
   htmlToMarkdown,
+  looksLikeTsvTable,
   looksWrappedTerminalText,
-  minifyJson,
   prettyJson,
   redactSecrets,
   runTransform,
   sortAndDedupeLines,
   stripAnsi,
   stripTrackingParams,
-  toCamelCase,
-  toKebabCase,
   toPlainText,
-  toSnakeCase,
   wrapInCodeFence,
 } from '~/utils/transforms'
 
@@ -160,63 +155,101 @@ describe('redactSecrets', () => {
   })
 })
 
-describe('deterministic developer transforms', () => {
-  it('pretty-prints and minifies JSON', () => {
+describe('deterministic offline transforms', () => {
+  it('pretty-prints JSON and rejects invalid JSON', () => {
     const raw = '{"b":2,"a":[1,3]}'
-    const pretty = prettyJson(raw)
-    expect(pretty).toBe('{\n  "b": 2,\n  "a": [\n    1,\n    3\n  ]\n}')
-    expect(minifyJson(pretty)).toBe(raw)
+    expect(prettyJson(raw)).toBe('{\n  "b": 2,\n  "a": [\n    1,\n    3\n  ]\n}')
     expect(() => prettyJson('{bad')).toThrow()
   })
 
-  it('strips ANSI escape codes', () => {
+  it('strips ANSI escape codes via helper', () => {
     expect(stripAnsi('\u001B[31mERROR\u001B[0m: build failed')).toBe('ERROR: build failed')
   })
 
-  it('strips URL tracking params while keeping meaningful params', () => {
-    const input = 'Check https://example.com/docs?id=42&utm_source=x&fbclid=123&gclid=abc&tab=api'
-    expect(stripTrackingParams(input)).toBe('Check https://example.com/docs?id=42&tab=api')
+  it('strips URL tracking params while keeping meaningful params, trailing punctuation, and leaving clean URLs untouched', () => {
+    const input = 'Check https://example.com/docs?id=42&utm_source=x&fbclid=123&gclid=abc&tab=api.'
+    expect(stripTrackingParams(input)).toBe('Check https://example.com/docs?id=42&tab=api.')
+    expect(stripTrackingParams('Visit https://example.com')).toBe('Visit https://example.com')
   })
 
-  it('encodes and decodes UTF-8 Base64', () => {
-    const text = 'Tote — café 123'
-    const encoded = encodeBase64(text)
-    expect(decodeBase64(encoded)).toBe(text)
+  it('decodes standard UTF-8 Base64 and URL-safe unpadded JWT segments', () => {
+    const standard = Buffer.from('Tote café 123', 'utf8').toString('base64')
+    expect(decodeBase64(standard)).toBe('Tote café 123')
+
+    const jwtPayload = Buffer.from('{"sub":"user_42","scope":"read/write+admin"}', 'utf8')
+      .toString('base64url')
+    expect(decodeBase64(jwtPayload)).toBe('{"sub":"user_42","scope":"read/write+admin"}')
+
+    expect(() => decodeBase64('not valid base64!!!')).toThrow(/not valid Base64/i)
+    expect(() => decodeBase64('a')).toThrow(/not valid Base64/i)
+    expect(() => decodeBase64('KEY=VALU')).toThrow(/not valid Base64/i)
+    expect(() => decodeBase64('===')).toThrow(/not valid Base64/i)
   })
 
-  it('encodes and decodes URLs', () => {
-    const text = 'hello world & foo=bar'
-    expect(decodeUrl(encodeUrl(text))).toBe(text)
+  it('decodes percent-encoded URLs and rejects malformed sequences', () => {
+    expect(decodeUrl('https://example.com/docs?q=hello%20world%20%26%20foo%3Dbar')).toBe(
+      'https://example.com/docs?q=hello world & foo=bar',
+    )
+    expect(decodeUrl('   ')).toBe('')
+    expect(() => decodeUrl('50% off')).toThrow(/invalid percent-encoding/i)
   })
 
-  it('converts case across snake_case, camelCase, and kebab-case', () => {
-    expect(toSnakeCase('clipBoardItem\nXMLHttpRequest')).toBe('clip_board_item\nxml_http_request')
-    expect(toCamelCase('clip_board-item')).toBe('clipBoardItem')
-    expect(toKebabCase('clipBoardItem')).toBe('clip-board-item')
+  it('sorts naturally, trims lines, drops blanks, and removes duplicates', () => {
+    const input = '\n  item10  \nitem2\n\nApple\nbanana\nitem2\n  \n'
+    expect(sortAndDedupeLines(input)).toBe('Apple\nbanana\nitem2\nitem10')
   })
 
-  it('sorts and deduplicates lines', () => {
-    expect(sortAndDedupeLines('banana\napple\nbanana\ncherry')).toBe('apple\nbanana\ncherry')
-  })
-
-  it('extracts unique URLs and emails', () => {
-    const input = 'See https://tote.dev. Also email hi@tote.dev or hi@tote.dev and http://localhost:1420.'
-    expect(extractUrlsAndEmails(input)).toBe('https://tote.dev\nhttp://localhost:1420\nhi@tote.dev')
-  })
-
-  it('wraps in fenced code block using language tag', () => {
+  it('wraps in fenced code block using language tag and adaptive tilde fences', () => {
     expect(wrapInCodeFence('const x = 1', 'TS')).toBe('```ts\nconst x = 1\n```')
     expect(wrapInCodeFence('```js\nx\n```')).toBe('~~~~\n```js\nx\n```\n~~~~')
     expect(wrapInCodeFence('~~~~\n```js\nx\n```\n~~~~')).toBe('~~~~~\n~~~~\n```js\nx\n```\n~~~~\n~~~~~')
   })
 
-  it('converts HTML and TSV to Markdown', async () => {
+  it('converts captured webpage HTML, GFM tables, raw HTML, and TSV tables to Markdown', async () => {
+    // Captured clipboard HTML takes priority over plain text copy.
+    const fromCapturedHtml = await htmlToMarkdown(
+      'Release notes\nCheck docs',
+      '<style>.x{color:red}</style><h2>Release notes</h2><p>Check <a href="https://tote.dev"><strong>docs</strong></a> and <del>old</del>.</p><script>alert(1)</script>',
+    )
+    expect(fromCapturedHtml).toContain('## Release notes')
+    expect(fromCapturedHtml).toContain('[**docs**](https://tote.dev)')
+    expect(fromCapturedHtml).toContain('~~old~~')
+    expect(fromCapturedHtml).not.toContain('color:red')
+    expect(fromCapturedHtml).not.toContain('alert(1)')
+
+    // Complex HTML table with nested list + script must not leak script or joplin wrapper.
+    const complexTable = await htmlToMarkdown(
+      'Col',
+      '<table><tr><th>Col</th></tr><tr><td><ul><li>Item</li></ul><script>evil()</script></td></tr></table>',
+    )
+    expect(complexTable).not.toContain('evil()')
+    expect(complexTable).not.toContain('joplin-table-wrapper')
+
+    // GFM HTML table conversion via @joplin/turndown-plugin-gfm.
+    const fromHtmlTable = await htmlToMarkdown(
+      'Name Role',
+      '<table><thead><tr><th>Name</th><th>Role</th></tr></thead><tbody><tr><td>Tote</td><td>Shelf</td></tr></tbody></table>',
+    )
+    expect(fromHtmlTable).toContain('| Name | Role |')
+    expect(fromHtmlTable).toContain('| Tote | Shelf |')
+
+    // Raw HTML directly in clip text.
     expect(await htmlToMarkdown('<h2>Title</h2><p>Hello <strong>world</strong></p>')).toBe(
       '## Title\n\nHello **world**',
     )
-    expect(await htmlToMarkdown('Name\tRole\nTote\tShelf')).toBe(
-      '| Name | Role |\n| --- | --- |\n| Tote | Shelf |',
+
+    // TSV spreadsheet fallback with pipe escaping, jagged row padding, and leading-tab pivot headers.
+    expect(await htmlToMarkdown('Name\tNotes\tOwner\nTote\tFast | local\nOnly one')).toBe(
+      '| Name | Notes | Owner |\n| --- | --- | --- |\n| Tote | Fast \\| local |  |\n| Only one |  |  |',
     )
+    expect(await htmlToMarkdown('\tQ1\tQ2\nSales\t100\t200')).toBe(
+      '|  | Q1 | Q2 |\n| --- | --- | --- |\n| Sales | 100 | 200 |',
+    )
+    expect(looksLikeTsvTable('Name\tRole\nTote\tShelf')).toBe(true)
+    expect(looksLikeTsvTable('Single line\twith tab')).toBe(false)
+    expect(containsHtmlMarkup('`<div>` inside code')).toBe(false)
+    expect(containsHtmlMarkup('Option<P> and Vec<I> and x<a && b>y')).toBe(false)
+    expect(containsHtmlMarkup('<p>real html</p>')).toBe(true)
   })
 
   it('preserves plain text and Markdown with angle-bracket placeholders intact', async () => {
@@ -246,32 +279,35 @@ describe('deterministic developer transforms', () => {
     const md = await htmlToMarkdown(html)
     expect(md).toContain('# Release')
     expect(md).toContain('[link](https://tote.dev)')
-    // Running To Markdown a second time on the generated Markdown should not corrupt it.
     expect(await htmlToMarkdown(md)).toBe(md)
   })
 
   it('runs all safe transforms on Markdown and plain text without corrupting or throwing', async () => {
-    const strictInputOnly = new Set(['json-pretty', 'json-minify', 'base64-decode', 'url-decode'])
+    const strictInputOnly = new Set(['json-pretty', 'base64-decode', 'url-decode'])
     const sample = '# Heading\n\nRun `./cmd <arg> [opt]` with https://example.com/?a=1&utm_source=test'
 
     for (const spec of TRANSFORMS) {
       if (strictInputOnly.has(spec.id)) continue
-      const out = await runTransform(spec.id, sample, 'MD')
+      const out = await runTransform(spec.id, sample, { language: 'MD' })
       expect(typeof out).toBe('string')
       expect(out.length).toBeGreaterThan(0)
     }
   })
 
-  it('strips formatting to plain text', () => {
-    expect(toPlainText('# Hello\n<p><strong>Bold</strong> and [link](https://example.com)</p>')).toBe(
-      'Hello\nBold and link',
-    )
+  it('strips Markdown, HTML, strikethrough, and blockquotes without mangling snake_case or URLs', () => {
+    expect(
+      toPlainText('# Hello\n> Quoted\n<p><strong>Bold</strong>, ~~old~~, &amp; [link](https://example.com/foo_bar_baz)</p>\nmy_var_name and __init__'),
+    ).toBe('Hello\nQuoted\nBold, old, & link\n\nmy_var_name and init')
   })
 
-  it('dispatches via runTransform', async () => {
-    expect(await runTransform('case-kebab', 'helloWorld')).toBe('hello-world')
+  it('dispatches via runTransform including captured htmlContent', async () => {
     expect(await runTransform('redact-secrets', 'token: ghp_1234567890abcdefghij12345')).toBe('token: [API_KEY redacted]')
     expect(await runTransform('fix-wrapped-lines', 'foo/\n    bar')).toBe('foo/bar')
+    expect(
+      await runTransform('html-to-markdown', 'Hello world', {
+        htmlContent: '<p>Hello <em>world</em></p>',
+      }),
+    ).toBe('Hello _world_')
   })
 })
 
@@ -331,31 +367,23 @@ describe('fixWrappedLines and looksWrappedTerminalText', () => {
 })
 
 describe('TRANSFORMS registry', () => {
-  it('exposes all 18 transforms with user-friendly labels and searchable ansi keyword', () => {
-    expect(TRANSFORMS).toHaveLength(18)
+  it('exposes the 10 curated transforms with clear user-facing labels', () => {
+    expect(TRANSFORMS).toHaveLength(10)
     const labels = Object.fromEntries(TRANSFORMS.map(t => [t.id, t.label]))
     expect(labels).toEqual({
       'fix-wrapped-lines': 'Unwrap lines',
       'redact-secrets': 'Redact secrets',
       'strip-tracking': 'Clean tracking links',
       'json-pretty': 'Format JSON',
-      'json-minify': 'Compact JSON',
       'html-to-markdown': 'To Markdown',
-      'plain-text': 'Plain text',
-      'strip-ansi': 'Clean terminal colors',
+      'plain-text': 'Strip Markdown & HTML',
       'sort-dedupe-lines': 'Sort & remove duplicates',
       'wrap-code-fence': 'Wrap as code block',
-      'extract-urls-emails': 'Extract links & emails',
-      'case-snake': 'snake_case',
-      'case-camel': 'camelCase',
-      'case-kebab': 'kebab-case',
-      'base64-encode': 'Base64 encode',
       'base64-decode': 'Base64 decode',
-      'url-encode': 'URL encode',
       'url-decode': 'URL decode',
     })
-    const stripAnsiEntry = TRANSFORMS.find(t => t.id === 'strip-ansi')
-    expect(stripAnsiEntry?.keywords).toContain('ansi')
+    const mdEntry = TRANSFORMS.find(t => t.id === 'html-to-markdown')
+    expect(mdEntry?.description).toBe('Webpages, HTML, or tables to Markdown')
   })
 })
 

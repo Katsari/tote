@@ -48,6 +48,7 @@ pub fn run() {
                 Some(ipc::IpcCommand::Show) => {
                     let _ = show_main_window(app, &state.window_state);
                 }
+                Some(ipc::IpcCommand::CopyClip(_) | ipc::IpcCommand::NotifyMcp) => {}
                 None if ipc::is_hidden_launch_from_args(args.iter().copied()) => {}
                 None => {
                     let _ = show_main_window(app, &state.window_state);

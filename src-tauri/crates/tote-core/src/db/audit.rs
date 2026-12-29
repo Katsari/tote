@@ -212,72 +212,62 @@ impl Db {
     ) -> ToteResult<McpAuditEntry> {
         // Acquire a SQLite write lock before reading prev_hash so concurrent MCP
         // clients and the desktop app cannot fork the SHA-256 audit chain.
-        self.conn.execute_batch("BEGIN IMMEDIATE")?;
-        let res = (|| -> ToteResult<McpAuditEntry> {
-            let prev_hash: String = self
-                .conn
-                .query_row(
-                    "SELECT entry_hash FROM mcp_audit_log ORDER BY rowid DESC LIMIT 1",
-                    [],
-                    |r| r.get(0),
-                )
-                .optional()?
-                .unwrap_or_else(|| AUDIT_GENESIS_HASH.to_string());
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let prev_hash: String = tx
+            .query_row(
+                "SELECT entry_hash FROM mcp_audit_log ORDER BY rowid DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_else(|| AUDIT_GENESIS_HASH.to_string());
 
-            let id = Uuid::new_v4().to_string();
-            let timestamp = now_ms();
-            let reason_owned = reason.map(ToString::to_string);
-            let entry_hash = compute_audit_hash(
-                &id,
+        let id = Uuid::new_v4().to_string();
+        let timestamp = now_ms();
+        let reason_owned = reason.map(ToString::to_string);
+        let entry_hash = compute_audit_hash(
+            &id,
+            timestamp,
+            client_name,
+            tool_name,
+            outcome,
+            clip_count,
+            reason,
+            &prev_hash,
+        );
+
+        tx.execute(
+            "INSERT INTO mcp_audit_log (
+                id, timestamp, client_name, tool_name, outcome, clip_count, reason, prev_hash, entry_hash
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                id,
                 timestamp,
                 client_name,
                 tool_name,
                 outcome,
                 clip_count,
-                reason,
-                &prev_hash,
-            );
-
-            self.conn.execute(
-                "INSERT INTO mcp_audit_log (
-                    id, timestamp, client_name, tool_name, outcome, clip_count, reason, prev_hash, entry_hash
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![
-                    id,
-                    timestamp,
-                    client_name,
-                    tool_name,
-                    outcome,
-                    clip_count,
-                    reason_owned,
-                    prev_hash,
-                    entry_hash,
-                ],
-            )?;
-
-            Ok(McpAuditEntry {
-                id,
-                timestamp,
-                client_name: client_name.to_string(),
-                tool_name: tool_name.to_string(),
-                outcome: outcome.to_string(),
-                clip_count,
-                reason: reason_owned,
+                reason_owned,
                 prev_hash,
                 entry_hash,
-            })
-        })();
+            ],
+        )?;
+        tx.commit()?;
 
-        match res {
-            Ok(entry) => {
-                self.conn.execute_batch("COMMIT")?;
-                Ok(entry)
-            }
-            Err(err) => {
-                let _ = self.conn.execute_batch("ROLLBACK");
-                Err(err)
-            }
-        }
+        Ok(McpAuditEntry {
+            id,
+            timestamp,
+            client_name: client_name.to_string(),
+            tool_name: tool_name.to_string(),
+            outcome: outcome.to_string(),
+            clip_count,
+            reason: reason_owned,
+            prev_hash,
+            entry_hash,
+        })
     }
 
     pub fn list_mcp_audit_log(&self, limit: i64) -> ToteResult<Vec<McpAuditEntry>> {
@@ -326,10 +316,15 @@ impl Db {
 
 fn row_to_mcp_client(row: &Row<'_>) -> rusqlite::Result<McpClient> {
     let raw_collections: Option<String> = row.get(6)?;
-    let allowed_collections = raw_collections
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Vec<String>>(raw).ok())
-        .filter(|list| !list.is_empty());
+    let allowed_collections = match raw_collections.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(raw) => match serde_json::from_str::<Vec<String>>(raw) {
+            Ok(list) if list.is_empty() => None,
+            Ok(list) => Some(list),
+            // Fail closed if persisted JSON is corrupted rather than granting full access.
+            Err(_) => Some(Vec::new()),
+        },
+    };
 
     Ok(McpClient {
         id: row.get(0)?,

@@ -36,6 +36,7 @@ export interface UseToteClipsDeps {
   clipSortOrder: Ref<ClipSortOrder>
   announce?: (message: string) => void
   onBundleRemove: (clipId: string) => void
+  onBundleClipChanged?: (previousContent: string, nextContent: string) => Promise<void>
   onMcpChanged: () => void
   onTemplateFillRequested?: (clip: Clip, options?: PasteOptions) => void
 }
@@ -47,6 +48,7 @@ export function useToteClips({
   clipSortOrder,
   announce,
   onBundleRemove,
+  onBundleClipChanged,
   onMcpChanged,
   onTemplateFillRequested,
 }: UseToteClipsDeps) {
@@ -70,7 +72,7 @@ export function useToteClips({
   const pendingImageCleanups = new Map<string, ReturnType<typeof setTimeout>>()
   const clipUndoStacks = new Map<string, string[]>()
   const inFlightDeletes = new Set<string>()
-  const hydratingIds = new Set<string>()
+  const hydratingPromises = new Map<string, Promise<Clip | null>>()
   let undoingTransform = false
   let refreshSeq = 0
 
@@ -285,23 +287,34 @@ export function useToteClips({
     const id = typeof clipOrId === 'string' ? clipOrId : clipOrId.id
     const current = getClipById(id) ?? (typeof clipOrId === 'string' ? null : clipOrId)
     if (current && !current.summary) return current
-    if (hydratingIds.has(id)) return current
-    hydratingIds.add(id)
-    try {
-      const full = await bridge.getClip(id)
-      if (full) {
-        const hydrated = { ...full, summary: false }
-        replaceLocalClip(hydrated)
-        return hydrated
+    const existing = hydratingPromises.get(id)
+    if (existing) return existing
+
+    const promise = (async (): Promise<Clip | null> => {
+      try {
+        const full = await bridge.getClip(id)
+        if (full) {
+          const hydrated = { ...full, summary: false }
+          const latest = getClipById(id)
+          if (!latest) return null
+          if (!latest.summary && latest.updatedAt >= hydrated.updatedAt) {
+            return latest
+          }
+          replaceLocalClip(hydrated)
+          return hydrated
+        }
+        return current
       }
-      return current
-    }
-    catch {
-      return current
-    }
-    finally {
-      hydratingIds.delete(id)
-    }
+      catch {
+        return current
+      }
+      finally {
+        hydratingPromises.delete(id)
+      }
+    })()
+
+    hydratingPromises.set(id, promise)
+    return promise
   }
 
   watch(selectedClipId, (nextId) => {
@@ -744,6 +757,10 @@ export function useToteClips({
     const ok = await updateClipContent(clip, nextContent, { silent: true })
     if (!ok) return false
 
+    if (clip.sourceApp === 'Context Bundle' && onBundleClipChanged) {
+      await onBundleClipChanged(previous, nextContent).catch(() => {})
+    }
+
     const stack = clipUndoStacks.get(clip.id) ?? []
     stack.push(previous)
     if (stack.length > 15) stack.shift()
@@ -791,10 +808,15 @@ export function useToteClips({
     if (!stack || stack.length === 0) return
 
     undoingTransform = true
+    const currentClip = getClipById(targetId)
+    const currentContent = currentClip?.content ?? ''
     const previous = stack.pop()!
     try {
       const updated = await bridge.updateClipContent(targetId, previous)
       replaceLocalClip(updated)
+      if (updated.sourceApp === 'Context Bundle' && onBundleClipChanged) {
+        await onBundleClipChanged(currentContent, previous).catch(() => {})
+      }
       await writeSystemClipboard(previous).catch(() => {})
       if (stack.length === 0) {
         clipUndoStacks.delete(targetId)
@@ -843,14 +865,22 @@ export function useToteClips({
   const TRANSFORM_LABELS: Partial<Record<TransformId, string>> = {
     'fix-wrapped-lines': 'Unwrapped and copied',
     'json-pretty': 'Formatted JSON and copied',
-    'json-minify': 'Minified JSON and copied',
     'html-to-markdown': 'Converted to Markdown and copied',
-    'strip-ansi': 'Stripped ANSI codes and copied',
+    'plain-text': 'Stripped formatting and copied',
+    'sort-dedupe-lines': 'Sorted unique lines and copied',
   }
 
   async function applyTransform(clip: Clip, transformId: TransformId, mode: 'copy' | 'replace' = 'replace') {
     const startedAt = nowMs()
     const targetClip = (clip.summary ? await ensureClipLoaded(clip) : clip) ?? clip
+    if (targetClip.summary) {
+      toast.add({
+        title: 'Could not load clip',
+        description: 'Try selecting the clip again before running a transform.',
+        color: 'error',
+      })
+      return
+    }
     try {
       let output: string
       let redactedCount: number | undefined
@@ -863,7 +893,10 @@ export function useToteClips({
         redactedCategories = res.categories
       }
       else {
-        output = await runTransform(transformId, targetClip.content, { language: targetClip.language })
+        output = await runTransform(transformId, targetClip.content, {
+          language: targetClip.language,
+          htmlContent: targetClip.htmlContent,
+        })
       }
 
       if (transformId === 'redact-secrets') {

@@ -47,7 +47,7 @@ impl AppState {
 
 /// Ensures an image path stays strictly inside Tote's managed `images_dir`
 /// after canonicalization, preventing path traversal or arbitrary local file reads.
-fn resolve_safe_image_path(images_dir: &std::path::Path, raw_path: &str) -> ToteResult<PathBuf> {
+pub(crate) fn resolve_safe_image_path(images_dir: &std::path::Path, raw_path: &str) -> ToteResult<PathBuf> {
     std::fs::create_dir_all(images_dir)?;
     let canonical_dir = std::fs::canonicalize(images_dir)?;
     let canonical_file = std::fs::canonicalize(raw_path)
@@ -459,7 +459,11 @@ fn resolve_mcp_binary_path() -> String {
     {
         let candidate = dir.join(&bin_name);
         if candidate.exists() {
-            return candidate.display().to_string();
+            let display = candidate.display().to_string();
+            return display
+                .strip_prefix(r"\\?\")
+                .unwrap_or(&display)
+                .to_string();
         }
     }
     bin_name
@@ -928,6 +932,7 @@ fn insert_markdown_clip(db: &crate::db::Db, content: String, source_app: &str) -
         height: None,
         byte_size,
         ocr_text: None,
+        html_content: None,
         source_app: Some(source_app.to_string()),
         content_hash,
         pinned: false,
@@ -1168,6 +1173,7 @@ mod tests {
             height: Some(360),
             byte_size: 3,
             ocr_text: None,
+            html_content: None,
             source_app: None,
             content_hash: "h1".into(),
             pinned: false,

@@ -252,6 +252,7 @@ pub fn import_encrypted_backup(
             height: clip.height,
             byte_size: clip.byte_size,
             ocr_text: clip.ocr_text.clone(),
+            html_content: clip.html_content.clone(),
             source_app: clip.source_app.clone(),
             content_hash: clip.content_hash.clone(),
             pinned: clip.pinned,

@@ -10,12 +10,16 @@ const TemplateFillModal = defineAsyncComponent(() => import('~/components/Templa
 const store = useToteStore()
 const colorMode = useColorMode()
 const revealing = ref(false)
-// Keep TransformPalette unmounted until first Ctrl+K so UCommandPalette and AiPreviewModal
-// stay out of cold startup, then keep it mounted while an AI preview modal is active.
+// Keep TransformPalette unmounted until first Ctrl+K or AI preview request so
+// UCommandPalette and AiPreviewModal stay out of cold startup.
 const paletteMounted = ref(false)
-watch(() => store.paletteOpen.value, (open) => {
-  if (open) paletteMounted.value = true
-})
+watch(
+  [() => store.paletteOpen.value, () => store.aiPreviewRequest.value],
+  ([open, req]) => {
+    if (open || req) paletteMounted.value = true
+  },
+  { immediate: true },
+)
 
 function hasOpenNestedPopup(): boolean {
   return Boolean(document.querySelector('[role="menu"][data-state="open"], [data-state="open"] [role="menu"], [role="listbox"][data-state="open"]'))
@@ -107,7 +111,9 @@ defineShortcuts({
   meta_k: {
     usingInput: true,
     handler: () => {
-      if (store.selectedClip.value && store.selectedClip.value.kind !== 'image') {
+      if (store.aiPreviewOpen.value) return
+      const clip = store.selectedClip.value
+      if (clip && clip.kind !== 'image' && clip.kind !== 'file') {
         store.paletteOpen.value = !store.paletteOpen.value
       }
     },
@@ -123,16 +129,18 @@ defineShortcuts({
   meta_r: {
     usingInput: true,
     handler: () => {
-      if (store.activeTab.value === 'clips' && store.selectedClip.value && store.selectedClip.value.kind !== 'image') {
-        void store.applyTransform(store.selectedClip.value, 'redact-secrets', 'copy')
+      const clip = store.selectedClip.value
+      if (store.activeTab.value === 'clips' && clip && clip.kind !== 'image' && clip.kind !== 'file') {
+        void store.applyTransform(clip, 'redact-secrets', 'copy')
       }
     },
   },
   'meta_m': {
     usingInput: true,
     handler: () => {
-      if (store.activeTab.value === 'clips' && store.selectedClip.value && store.selectedClip.value.kind !== 'image') {
-        void store.applyTransform(store.selectedClip.value, 'html-to-markdown', 'copy')
+      const clip = store.selectedClip.value
+      if (store.activeTab.value === 'clips' && clip && clip.kind !== 'image' && clip.kind !== 'file') {
+        void store.applyTransform(clip, 'html-to-markdown', 'copy')
       }
     },
   },
@@ -147,6 +155,7 @@ defineShortcuts({
   'meta_,': {
     usingInput: true,
     handler: () => {
+      if (store.aiPreviewOpen.value) return
       if (store.settingsOpen.value) {
         store.settingsOpen.value = false
       }

@@ -34,6 +34,7 @@ pub struct McpServer {
     db: Db,
     images_dir: Option<PathBuf>,
     client_name: String,
+    initialized: bool,
     ipc_enabled: bool,
 }
 
@@ -43,6 +44,7 @@ impl McpServer {
             db,
             images_dir: None,
             client_name: "unknown".to_string(),
+            initialized: false,
             ipc_enabled: false,
         }
     }
@@ -52,6 +54,7 @@ impl McpServer {
             db,
             images_dir: Some(images_dir),
             client_name: "unknown".to_string(),
+            initialized: false,
             ipc_enabled: false,
         }
     }
@@ -93,15 +96,31 @@ impl McpServer {
         let id = req.id.clone();
         match req.method.as_str() {
             "initialize" => {
-                let name = req
+                if self.initialized {
+                    return id.map(|req_id| {
+                        error_response(req_id, -32600, "Session is already initialized")
+                    });
+                }
+                let raw_name = req
                     .params
                     .get("clientInfo")
                     .and_then(|c| c.get("name"))
                     .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
                     .unwrap_or("unknown");
-                self.client_name = name.to_string();
+                let clean_name: String = raw_name
+                    .chars()
+                    .filter(|c| !c.is_control() && *c != '|')
+                    .collect::<String>()
+                    .trim()
+                    .chars()
+                    .take(120)
+                    .collect();
+                self.client_name = if clean_name.is_empty() {
+                    "unknown".to_string()
+                } else {
+                    clean_name
+                };
+                self.initialized = true;
                 if let Ok(client) = self.db.upsert_mcp_client(&self.client_name)
                     && !client.approved
                     && self.ipc_enabled
@@ -162,7 +181,7 @@ impl McpServer {
         }
     }
 
-    fn current_client(&self) -> Option<McpClient> {
+    pub(super) fn current_client(&self) -> Option<McpClient> {
         self.db.upsert_mcp_client(&self.client_name).ok()
     }
 
@@ -718,6 +737,7 @@ mod tests {
                     height: Some(3),
                     byte_size: png_bytes.len() as i64,
                     ocr_text: None,
+                    html_content: None,
                     source_app: Some("Vivaldi".into()),
                     content_hash: "hash-bundled".into(),
                     pinned: false,
@@ -743,6 +763,7 @@ mod tests {
                     height: Some(3),
                     byte_size: png_bytes.len() as i64,
                     ocr_text: None,
+                    html_content: None,
                     source_app: Some("Vivaldi".into()),
                     content_hash: "hash-private".into(),
                     pinned: false,
@@ -888,6 +909,7 @@ mod tests {
                     height: Some(2),
                     byte_size: png_bytes.len() as i64,
                     ocr_text: Some("Login failed for ops@example.com".into()),
+                    html_content: None,
                     source_app: Some("Vivaldi".into()),
                     content_hash: "hash-latest-shot".into(),
                     pinned: false,

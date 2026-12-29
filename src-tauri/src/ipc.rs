@@ -160,7 +160,7 @@ mod unix {
 
     pub fn start_listener_at<F>(path: &Path, handler: F) -> io::Result<()>
     where
-        F: Fn(IpcCommand) + Send + Sync + 'static,
+        F: Fn(IpcCommand) -> bool + Send + Sync + 'static,
     {
         if path.exists() {
             match UnixStream::connect(path) {
@@ -202,13 +202,15 @@ mod unix {
 
     fn handle_client<F>(stream: UnixStream, handler: &F)
     where
-        F: Fn(IpcCommand),
+        F: Fn(IpcCommand) -> bool,
     {
+        use std::io::Read;
+
         let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
         let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-        let mut reader = BufReader::new(stream);
+        let mut reader = BufReader::new(stream.try_clone().unwrap_or_else(|_| stream));
         let mut line = String::new();
-        let Ok(bytes) = reader.read_line(&mut line) else {
+        let Ok(bytes) = reader.by_ref().take(1024).read_line(&mut line) else {
             return;
         };
         // Ignore empty liveness probes sent before rebinding a stale socket.
@@ -219,8 +221,8 @@ mod unix {
         let mut stream = reader.into_inner();
         match IpcCommand::parse(&line) {
             Some(cmd) => {
-                handler(cmd);
-                let _ = stream.write_all(b"ok\n");
+                let ok = handler(cmd);
+                let _ = stream.write_all(if ok { b"ok\n" } else { b"err\n" });
                 let _ = stream.flush();
             }
             None => {
@@ -234,11 +236,13 @@ mod unix {
         let path = socket_path();
         let result = start_listener_at(&path, move |cmd| match cmd {
             IpcCommand::CopyClip(clip_id) => {
-                super::copy_clip_to_clipboard(&app, &clip_id);
+                let copied = super::copy_clip_to_clipboard(&app, &clip_id);
                 let _ = app.emit(super::MCP_UPDATED_EVENT, ());
+                copied
             }
             IpcCommand::NotifyMcp => {
                 let _ = app.emit(super::MCP_UPDATED_EVENT, ());
+                true
             }
             window_cmd => {
                 let app_handle = app.clone();
@@ -246,6 +250,7 @@ mod unix {
                 let _ = app.run_on_main_thread(move || {
                     dispatch_window_command(&app_handle, &state, window_cmd);
                 });
+                true
             }
         });
 
@@ -256,9 +261,9 @@ mod unix {
     }
 }
 
-fn copy_clip_to_clipboard(app: &AppHandle, clip_id: &str) {
+fn copy_clip_to_clipboard(app: &AppHandle, clip_id: &str) -> bool {
     let Some(state) = app.try_state::<crate::commands::AppState>() else {
-        return;
+        return false;
     };
     let clip = state
         .db
@@ -266,14 +271,16 @@ fn copy_clip_to_clipboard(app: &AppHandle, clip_id: &str) {
         .ok()
         .and_then(|db| db.get_clip(clip_id).ok().flatten());
     let Some(clip) = clip else {
-        return;
+        return false;
     };
+    if clip.source_app.as_deref() != Some(tote_core::config::MCP_AGENT_SOURCE_APP) {
+        return false;
+    }
     let res = match clip.kind {
-        crate::classifier::ClipKind::Image => clip
-            .image_path
-            .as_deref()
-            .map(std::path::Path::new)
-            .map(|p| state.paste_backend.copy_image(p)),
+        crate::classifier::ClipKind::Image => clip.image_path.as_deref().map(|raw_path| {
+            let safe = crate::commands::resolve_safe_image_path(&state.images_dir, raw_path)?;
+            state.paste_backend.copy_image(&safe)
+        }),
         crate::classifier::ClipKind::File => {
             let paths: Vec<String> = clip
                 .content
@@ -286,8 +293,13 @@ fn copy_clip_to_clipboard(app: &AppHandle, clip_id: &str) {
         }
         _ => Some(state.paste_backend.copy_text(&clip.content)),
     };
-    if let Some(Err(err)) = res {
-        tracing::warn!(%err, clip_id, "failed to copy MCP-pushed clip to clipboard");
+    match res {
+        Some(Ok(())) => true,
+        Some(Err(err)) => {
+            tracing::warn!(%err, clip_id, "failed to copy MCP-pushed clip to clipboard");
+            false
+        }
+        None => false,
     }
 }
 
@@ -412,6 +424,7 @@ mod tests {
 
         start_listener_at(&path, move |cmd| {
             let _ = tx.lock().unwrap().send(cmd);
+            true
         })
         .expect("listener should start");
 
@@ -447,7 +460,7 @@ mod tests {
         }
         assert!(path.exists());
 
-        start_listener_at(&path, |_| {}).expect("listener should replace stale socket");
+        start_listener_at(&path, |_| true).expect("listener should replace stale socket");
         send_command_to(&path, &IpcCommand::Toggle).expect("toggle should succeed");
 
         let _ = std::fs::remove_file(&path);

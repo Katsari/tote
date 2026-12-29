@@ -27,7 +27,11 @@ pub(super) fn list_resources(server: &McpServer) -> Value {
         }),
     ];
 
-    if let Ok(pads) = server.db().list_scratchpads() {
+    if server
+        .current_client()
+        .is_some_and(|c| c.approved && c.can_read)
+        && let Ok(pads) = server.db().list_scratchpads()
+    {
         for pad in pads {
             resources.push(json!({
                 "uri": format!("{URI_SCRATCHPAD_PREFIX}{}", encode_uri_segment(&pad.title)),
@@ -47,6 +51,13 @@ pub(super) fn read_resource(
     uri: &str,
 ) -> Result<Value, String> {
     if uri == URI_ACTIVE_BUNDLE {
+        if client.allowed_collections.is_some() {
+            server.audit("resources/read", "denied", 0, Some("collection restricted"));
+            return Err(
+                "Active Context Bundles cannot be read by collection-restricted clients."
+                    .to_string(),
+            );
+        }
         let text = match server.db().get_setting(setting_keys::ACTIVE_BUNDLE) {
             Ok(Some(raw)) if !raw.trim().is_empty() => redact_text(&raw),
             Ok(_) => "No active Context Bundle.".to_string(),
@@ -140,6 +151,13 @@ pub(super) fn get_prompt(
 ) -> Result<Value, String> {
     match name {
         "tote-debug-bundle" => {
+            if client.allowed_collections.is_some() {
+                server.audit("prompts/get", "denied", 0, Some("collection restricted"));
+                return Err(
+                    "Active Context Bundles cannot be read by collection-restricted clients."
+                        .to_string(),
+                );
+            }
             let bundle = server
                 .db()
                 .get_setting(setting_keys::ACTIVE_BUNDLE)

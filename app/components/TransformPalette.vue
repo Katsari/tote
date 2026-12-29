@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { CommandPaletteGroup } from '@nuxt/ui'
-import type { AiActionId, Clip, TransformGroup } from '~/types/tote'
+import type { AiActionId, Clip } from '~/types/tote'
+import type { AiRefineOption } from '~/components/AiPreviewModal.vue'
 import { writeSystemClipboard } from '~/composables/useToteBridge'
 import { resolveModelForAction, suggestAiActionOrder } from '~/utils/aiConfig'
 import { formatUserError } from '~/utils/format'
@@ -16,11 +17,34 @@ const open = computed({
   },
 })
 
-const GROUP_ORDER: TransformGroup[] = ['Format', 'Privacy', 'Text & Code', 'Encode']
+const SUMMARIZE_REFINE_OPTIONS: readonly AiRefineOption[] = [
+  {
+    label: 'Shorter',
+    instruction: 'Make this shorter: one bold takeaway sentence and at most 3 concise bullets.',
+  },
+  {
+    label: 'Action items',
+    instruction: 'Focus strictly on key decisions, owners, and action items as a short Markdown checklist.',
+  },
+]
+
+const MARKDOWN_PREVIEW_ACTIONS = new Set<AiActionId>([
+  'summarize-clip',
+  'polish-bundle',
+  'clear-writing',
+  'custom-prompt',
+])
 
 const customPromptText = ref('')
-const previewOpen = ref(false)
+const previewOpen = computed({
+  get: () => store.aiPreviewOpen.value,
+  set: (val: boolean) => {
+    store.aiPreviewOpen.value = val
+  },
+})
+const previewRequestKey = ref(0)
 const previewTitle = ref('')
+const previewActionId = ref<AiActionId>('cleanup-text')
 const previewModelLabel = ref('')
 const previewOutput = ref('')
 const previewError = ref<string | null>(null)
@@ -29,19 +53,24 @@ const previewTargetClip = ref<Clip | null>(null)
 const previewActionIcon = ref('i-coolicons-sparkles-round')
 
 let activeAbort: AbortController | null = null
+let activeSeq = 0
+let lastHandledExternalSeq = 0
 let lastRequest: {
   actionId: AiActionId
   label: string
   icon: string
   clip: Clip
   customPrompt?: string
+  refineInstruction?: string
 } | null = null
 
 function cancelActiveAi() {
+  activeSeq += 1
   if (activeAbort) {
     activeAbort.abort()
     activeAbort = null
   }
+  previewRunning.value = false
 }
 
 onBeforeUnmount(cancelActiveAi)
@@ -52,6 +81,7 @@ async function launchAiPreview(
   icon: string,
   clip: Clip,
   customPrompt?: string,
+  refineInstruction?: string,
 ) {
   if (!store.aiConfigured.value) {
     open.value = false
@@ -61,11 +91,14 @@ async function launchAiPreview(
   }
 
   cancelActiveAi()
+  const seq = ++activeSeq
   const controller = new AbortController()
   activeAbort = controller
-  lastRequest = { actionId, label, icon, clip, customPrompt }
+  lastRequest = { actionId, label, icon, clip, customPrompt, refineInstruction }
 
   open.value = false
+  previewRequestKey.value = seq
+  previewActionId.value = actionId
   previewTitle.value = label
   previewActionIcon.value = icon
   previewTargetClip.value = clip
@@ -75,38 +108,75 @@ async function launchAiPreview(
   previewRunning.value = true
   previewOpen.value = true
 
+  const hydratedClip = (clip.summary ? await store.ensureClipLoaded(clip) : clip) ?? clip
+  if (seq !== activeSeq || controller.signal.aborted) {
+    return
+  }
+  if (hydratedClip.summary) {
+    previewError.value = 'Could not load full clip content. Try selecting it again.'
+    previewRunning.value = false
+    if (activeAbort === controller) activeAbort = null
+    return
+  }
+
+  previewTargetClip.value = hydratedClip
+  lastRequest = { actionId, label, icon, clip: hydratedClip, customPrompt, refineInstruction }
+
+  const input = actionId === 'polish-bundle'
+    ? { bundleMarkdown: hydratedClip.content }
+    : { text: hydratedClip.content, customPrompt, refineInstruction }
+
   try {
     const finalOutput = await store.runAiAction(
       actionId,
-      { text: clip.content, customPrompt },
+      input,
       {
         signal: controller.signal,
         silentError: true,
         onChunk: (accumulated) => {
-          previewOutput.value = accumulated
+          if (seq === activeSeq && !controller.signal.aborted) {
+            previewOutput.value = accumulated
+          }
         },
       },
     )
-    if (finalOutput !== null && !previewOutput.value) {
+    if (seq === activeSeq && !controller.signal.aborted && finalOutput !== null && !previewOutput.value) {
       previewOutput.value = finalOutput
     }
   }
   catch (err) {
-    previewError.value = formatUserError(err, 'Check your API key, model, and connection in Settings.')
+    if (seq === activeSeq && !controller.signal.aborted) {
+      previewError.value = formatUserError(err, 'Check your API key, model, and connection in Settings.')
+    }
   }
   finally {
-    if (activeAbort === controller) {
-      activeAbort = null
+    if (seq === activeSeq) {
+      if (activeAbort === controller) {
+        activeAbort = null
+      }
+      previewRunning.value = false
     }
-    previewRunning.value = false
   }
 }
+
+watch(
+  () => store.aiPreviewRequest.value,
+  (req) => {
+    if (!req || req.seq <= lastHandledExternalSeq) return
+    lastHandledExternalSeq = req.seq
+    store.aiPreviewRequest.value = null
+    void launchAiPreview(req.actionId, req.label, req.icon, req.clip, req.customPrompt)
+  },
+  { immediate: true },
+)
 
 function runCustomPromptFromBar() {
   const instruction = customPromptText.value.trim()
   const clip = store.selectedClip.value
   if (!instruction || !clip || clip.kind === 'image' || clip.kind === 'file') return
-  customPromptText.value = ''
+  if (store.aiConfigured.value) {
+    customPromptText.value = ''
+  }
   void launchAiPreview(
     'custom-prompt',
     'Custom AI prompt',
@@ -121,6 +191,15 @@ async function handlePreviewReplace() {
   const output = previewOutput.value.trim()
   if (!clip || !output) return
   previewOpen.value = false
+  if (previewActionId.value === 'polish-bundle') {
+    const nextBundle = `${output}\n`
+    await store.replaceClipWithUndo(clip, nextBundle, {
+      label: 'Bundle polished and copied',
+      icon: previewActionIcon.value,
+      copy: true,
+    })
+    return
+  }
   await store.replaceClipWithUndo(clip, output, {
     label: 'Clip replaced and copied',
     icon: previewActionIcon.value,
@@ -149,7 +228,20 @@ async function handlePreviewSaveAsClip() {
   const output = previewOutput.value.trim()
   if (!output) return
   previewOpen.value = false
-  await store.saveGeneratedClip(output, 'AI Result', 'AI result saved')
+  const sourceLabel = previewActionId.value === 'summarize-clip' ? 'AI Summary' : 'AI Result'
+  await store.saveGeneratedClip(output, sourceLabel, 'AI result saved')
+}
+
+async function handlePreviewOpenInScratchpad() {
+  const output = previewOutput.value.trim()
+  if (!output) return
+  previewOpen.value = false
+  const tabTitle = previewActionId.value === 'polish-bundle'
+    ? 'Polished Bundle'
+    : previewActionId.value === 'summarize-clip'
+      ? 'Summary'
+      : 'AI Note'
+  await store.openTextInScratchpad(output, tabTitle)
 }
 
 function handlePreviewRetry() {
@@ -160,27 +252,61 @@ function handlePreviewRetry() {
     lastRequest.icon,
     lastRequest.clip,
     lastRequest.customPrompt,
+    lastRequest.refineInstruction,
   )
 }
 
+function handlePreviewRefine(instruction: string) {
+  if (!lastRequest) return
+  void launchAiPreview(
+    lastRequest.actionId,
+    lastRequest.label,
+    lastRequest.icon,
+    lastRequest.clip,
+    lastRequest.customPrompt,
+    instruction,
+  )
+}
+
+const previewPrimaryAction = computed<'copy' | 'replace'>(() =>
+  previewActionId.value === 'summarize-clip' ? 'copy' : 'replace',
+)
+
+const previewReplaceLabel = computed(() =>
+  previewActionId.value === 'polish-bundle' ? 'Replace bundle' : 'Replace & copy',
+)
+
+const previewMarkdownDefault = computed(() =>
+  MARKDOWN_PREVIEW_ACTIONS.has(previewActionId.value),
+)
+
+const previewRefineOptions = computed<readonly AiRefineOption[]>(() =>
+  previewActionId.value === 'summarize-clip' ? SUMMARIZE_REFINE_OPTIONS : [],
+)
+
 const groups = computed<CommandPaletteGroup[]>(() => {
-  const base: CommandPaletteGroup[] = GROUP_ORDER.map(groupName => ({
-    id: groupName.toLowerCase().replace(/\s+/g, '-'),
-    label: groupName,
-    items: TRANSFORMS.filter(t => t.group === groupName).map(t => ({
-      id: t.id,
-      label: t.label,
-      suffix: t.description,
-      icon: t.icon,
-      kbds: t.shortcut,
-      onSelect: async () => {
-        const clip = store.selectedClip.value
-        if (!clip || clip.kind === 'image' || clip.kind === 'file') return
-        open.value = false
-        await store.applyTransform(clip, t.id, 'replace')
-      },
-    })),
-  }))
+  const canTransform = canRunTextAi.value
+  const base: CommandPaletteGroup[] = [
+    {
+      id: 'transforms',
+      label: 'Transforms',
+      items: TRANSFORMS.map(t => ({
+        id: t.id,
+        label: t.label,
+        suffix: t.description,
+        keywords: t.keywords,
+        icon: t.icon,
+        kbds: t.shortcut,
+        disabled: !canTransform,
+        onSelect: async () => {
+          const clip = store.selectedClip.value
+          if (!clip || clip.kind === 'image' || clip.kind === 'file') return
+          open.value = false
+          await store.applyTransform(clip, t.id, 'replace')
+        },
+      })),
+    },
+  ]
 
   const aiConfigured = store.aiConfigured.value
   const selectedClip = store.selectedClip.value
@@ -192,9 +318,10 @@ const groups = computed<CommandPaletteGroup[]>(() => {
     id: `ai-${action.id}`,
     label: action.label,
     suffix: action.description,
+    keywords: [action.id, 'ai'],
     needsSetup: !aiConfigured,
     icon: action.icon,
-    disabled: aiConfigured && store.aiRunning.value,
+    disabled: !canTransform || (aiConfigured && store.aiRunning.value),
     onSelect: () => {
       const clip = store.selectedClip.value
       if (!clip || clip.kind === 'image' || clip.kind === 'file') return
@@ -202,14 +329,32 @@ const groups = computed<CommandPaletteGroup[]>(() => {
     },
   }))
 
+  if (selectedClip?.sourceApp === 'Context Bundle') {
+    aiItems.unshift({
+      id: 'ai-polish-bundle',
+      label: 'Polish bundle',
+      suffix: 'Add descriptive headings and overview, keep evidence exact',
+      keywords: ['bundle', 'polish', 'context', 'ai'],
+      needsSetup: !aiConfigured,
+      icon: 'i-coolicons-layers-round',
+      disabled: !canTransform || (aiConfigured && store.aiRunning.value),
+      onSelect: () => {
+        const clip = store.selectedClip.value
+        if (!clip || clip.kind === 'image' || clip.kind === 'file') return
+        void launchAiPreview('polish-bundle', 'Polish bundle', 'i-coolicons-sparkles-round', clip)
+      },
+    })
+  }
+
   for (const preset of store.appSettings.value.aiCustomActions) {
     aiItems.push({
       id: `ai-custom-${preset.id}`,
       label: preset.label,
       suffix: preset.prompt,
+      keywords: ['custom', 'prompt', 'ai'],
       needsSetup: !aiConfigured,
       icon: 'i-coolicons-sparkles-round',
-      disabled: aiConfigured && store.aiRunning.value,
+      disabled: !canTransform || (aiConfigured && store.aiRunning.value),
       onSelect: () => {
         const clip = store.selectedClip.value
         if (!clip || clip.kind === 'image' || clip.kind === 'file') return
@@ -241,6 +386,7 @@ const canRunTextAi = computed(() => {
         <UCommandPalette
           :groups="groups"
           placeholder="Search transforms for the selected clip..."
+          :fuse="{ fuseOptions: { keys: ['label', 'suffix', 'keywords'] } }"
           :virtualize="{ estimateSize: 36 }"
           :ui="{
             item: 'data-highlighted:not-data-disabled:before:bg-[var(--tote-surface-hover)]',
@@ -302,10 +448,17 @@ const canRunTextAi = computed(() => {
     :output="previewOutput"
     :error="previewError"
     :can-replace="Boolean(previewTargetClip)"
+    :primary-action="previewPrimaryAction"
+    :replace-label="previewReplaceLabel"
+    :markdown-default="previewMarkdownDefault"
+    :request-key="previewRequestKey"
+    :refine-options="previewRefineOptions"
     @cancel="cancelActiveAi"
     @replace="void handlePreviewReplace()"
     @copy="void handlePreviewCopy()"
     @save-as-clip="void handlePreviewSaveAsClip()"
+    @open-in-scratchpad="void handlePreviewOpenInScratchpad()"
     @retry="handlePreviewRetry"
+    @refine="handlePreviewRefine"
   />
 </template>

@@ -71,6 +71,7 @@ export function useToteSettings({
   }
   const settingsError = ref<string | null>(null)
   const aiRunning = ref(false)
+  let activeAiRequests = 0
   let togglingDocked = false
   let seenAgentClipIds: Set<string> | null = null
   let verifiedAuditHeadId: string | null | undefined
@@ -126,8 +127,9 @@ export function useToteSettings({
       // Only walk the full SHA-256 audit chain when explicitly requested or when the latest entry changed.
       const headId = auditLog[0]?.id ?? null
       if (options.verifyChain || verifiedAuditHeadId !== headId) {
+        const valid = await bridge.verifyMcpAuditChain()
+        mcpAuditChainValid.value = valid
         verifiedAuditHeadId = headId
-        mcpAuditChainValid.value = await bridge.verifyMcpAuditChain()
       }
     }
     catch {
@@ -352,7 +354,8 @@ export function useToteSettings({
       toast.add({ title: 'AI is not configured', description: 'Add a provider and API key in Settings.' })
       return null
     }
-    if (aiRunning.value) return null
+    if (!options.signal && aiRunning.value) return null
+    activeAiRequests += 1
     aiRunning.value = true
     try {
       const { runAiAction: executeAiAction } = await import('~/utils/aiActions')
@@ -374,7 +377,8 @@ export function useToteSettings({
       return null
     }
     finally {
-      aiRunning.value = false
+      activeAiRequests = Math.max(0, activeAiRequests - 1)
+      aiRunning.value = activeAiRequests > 0
     }
   }
 

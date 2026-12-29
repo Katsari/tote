@@ -12,6 +12,7 @@ export interface Clip {
   height: number | null
   byteSize: number
   ocrText: string | null
+  htmlContent?: string | null
   sourceApp: string | null
   contentHash: string
   pinned: boolean
@@ -88,13 +89,11 @@ export type AiReasoningEffort =
   | 'max'
 
 export type AiActionId =
-  | 'screenshot-to-context'
-  | 'polish-bundle'
   | 'cleanup-text'
+  | 'clear-writing'
   | 'summarize-clip'
-  | 'format-agent-prompt'
-  | 'explain-error'
   | 'translate-clip'
+  | 'polish-bundle'
   | 'custom-prompt'
 
 export interface AiCustomAction {
@@ -222,33 +221,23 @@ export type TransformId =
   | 'fix-wrapped-lines'
   | 'redact-secrets'
   | 'json-pretty'
-  | 'json-minify'
-  | 'strip-ansi'
   | 'strip-tracking'
-  | 'base64-encode'
   | 'base64-decode'
-  | 'url-encode'
   | 'url-decode'
-  | 'case-snake'
-  | 'case-camel'
-  | 'case-kebab'
   | 'sort-dedupe-lines'
-  | 'extract-urls-emails'
   | 'wrap-code-fence'
   | 'html-to-markdown'
   | 'plain-text'
 
-export type TransformGroup = 'Privacy' | 'Format' | 'Encode' | 'Text & Code'
-
 export interface TransformOptions {
   language?: string | null
+  htmlContent?: string | null
 }
 
 export interface TransformDefinition {
   id: TransformId
   label: string
   description: string
-  group: TransformGroup
   icon: string
   keywords: string[]
   shortcut?: string[]

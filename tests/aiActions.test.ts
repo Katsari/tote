@@ -119,12 +119,11 @@ describe('AI provider defaults and switching', () => {
     })
   })
 
-  it('exposes all 5 clipboard AI transforms for the palette', () => {
+  it('exposes the 4 curated clipboard AI transforms for the palette', () => {
     expect(AI_CLIP_TRANSFORMS.map(t => t.id)).toEqual([
       'cleanup-text',
+      'clear-writing',
       'summarize-clip',
-      'format-agent-prompt',
-      'explain-error',
       'translate-clip',
     ])
   })
@@ -177,51 +176,25 @@ describe('runAiAction', () => {
     expect(serializedLog).not.toContain('Cleaned output text that must not be logged.')
   })
 
-  it('supports screenshot-to-context and polish-bundle actions', async () => {
-    const screenshotMock = makeMockModel('## Summary\nDuplicate key error.')
-    const screenshotRes = await runAiAction(
-      'screenshot-to-context',
-      {
-        ocrText: 'ERROR: duplicate key\nAPI_KEY=supersecret99',
-        imagePath: '/tmp/shot.png',
-        note: 'From psql',
-      },
-      enabledSettings,
-      { model: screenshotMock },
-    )
-    expect(screenshotRes.output).toContain('## Summary')
-    const screenshotPrompt = JSON.stringify(screenshotMock.doGenerateCalls[0]?.prompt)
-    expect(screenshotPrompt).not.toContain('supersecret99')
-    expect(screenshotPrompt).toContain('[SECRET redacted]')
-    expect(screenshotPrompt).toContain('no image attached')
-
-    const ocrOnlyMock = makeMockModel('Organized notes.')
-    await runAiAction(
-      'screenshot-to-context',
-      {
-        ocrText: 'Total: $42.00',
-        imagePath: '/tmp/receipt.png',
-      },
-      enabledSettings,
-      { model: ocrOnlyMock },
-    )
-    expect(JSON.stringify(ocrOnlyMock.doGenerateCalls[0]?.prompt)).not.toContain('User note:')
-
-    const polishMock = makeMockModel('# Context Bundle\n\nPolished.')
+  it('supports polish-bundle with structured headings prompt and local redaction', async () => {
+    const polishMock = makeMockModel('# Auth Error Investigation\n\nPolished.')
     const polishRes = await runAiAction(
       'polish-bundle',
-      { bundleMarkdown: '# Context Bundle\n\nAPI key: sk-proj-abcdef1234567890abcdef123456' },
+      { bundleMarkdown: '# Context\n\n## Text 1\n\nAPI key: sk-proj-abcdef1234567890abcdef123456' },
       enabledSettings,
       { model: polishMock },
     )
     expect(polishRes.output).toContain('Polished.')
     expect(polishRes.redactedCount).toBeGreaterThanOrEqual(1)
+    const sentPrompt = JSON.stringify(polishMock.doGenerateCalls[0]?.prompt)
+    expect(sentPrompt).toContain('Replace generic headings')
+    expect(sentPrompt).toContain('Never invent missing details')
+    expect(sentPrompt).not.toContain('sk-proj-abcdef1234567890abcdef123456')
   })
 
   it.each([
-    ['summarize-clip', 'scratchpad'],
-    ['format-agent-prompt', 'AI agent'],
-    ['explain-error', 'real failures'],
+    ['clear-writing', 'minimum effective edit'],
+    ['summarize-clip', 'one-sentence takeaway'],
     ['translate-clip', 'Spanish'],
   ] as const)('runs %s with local secret redaction before sending', async (actionId, expectedHint) => {
     const mock = makeMockModel(`Result for ${actionId}`)
@@ -243,17 +216,32 @@ describe('runAiAction', () => {
     expect(sentPrompt).not.toContain('hunter222')
   })
 
+  it('passes refineInstruction cleanly when refining a summary', async () => {
+    const mock = makeMockModel('**Short takeaway.**\n- Point 1')
+    const res = await runAiAction(
+      'summarize-clip',
+      {
+        text: 'Long meeting transcript with key sk-proj-abcdef1234567890abcdef123456',
+        refineInstruction: 'Make this shorter: at most 3 bullets.',
+      },
+      enabledSettings,
+      { model: mock },
+    )
+    expect(res.output).toContain('Short takeaway')
+    const sent = JSON.stringify(mock.doGenerateCalls[0]?.prompt)
+    expect(sent).toContain('Make this shorter: at most 3 bullets.')
+    expect(sent).not.toContain('sk-proj-abcdef1234567890abcdef123456')
+  })
+
   it('uses low reasoning effort for quick actions, medium for complex actions, and honors user overrides', () => {
     expect(reasoningEffortForAction('cleanup-text')).toBe('low')
     expect(reasoningEffortForAction('translate-clip')).toBe('low')
     expect(reasoningEffortForAction('summarize-clip')).toBe('low')
-    expect(reasoningEffortForAction('explain-error')).toBe('medium')
-    expect(reasoningEffortForAction('format-agent-prompt')).toBe('medium')
-    expect(reasoningEffortForAction('screenshot-to-context')).toBe('medium')
+    expect(reasoningEffortForAction('clear-writing')).toBe('medium')
     expect(reasoningEffortForAction('polish-bundle')).toBe('medium')
 
     expect(reasoningEffortForAction('cleanup-text', { aiEffortQuick: 'minimal', aiEffortComplex: 'high' })).toBe('minimal')
-    expect(reasoningEffortForAction('explain-error', { aiEffortQuick: 'minimal', aiEffortComplex: 'high' })).toBe('high')
+    expect(reasoningEffortForAction('clear-writing', { aiEffortQuick: 'minimal', aiEffortComplex: 'high' })).toBe('high')
     expect(normalizeReasoningEffort('  PROVIDER-DEFAULT ', 'low')).toBe('provider-default')
     expect(normalizeReasoningEffort('invalid-level', 'low')).toBe('low')
   })
@@ -503,26 +491,7 @@ describe('runAiAction', () => {
     expect(JSON.stringify(translateMock.doGenerateCalls[0]?.prompt)).toContain('French')
   })
 
-  it('attaches multimodal image bytes for screenshot-to-context when provided', async () => {
-    const visionMock = makeMockModel('## Screen\nButton disabled')
-    const pngBytes = new Uint8Array([0x89, 0x50, 0x4E, 0x47])
-    const res = await runAiAction(
-      'screenshot-to-context',
-      {
-        imageBytes: pngBytes,
-        imageMimeType: 'image/png',
-        note: 'Settings dialog',
-      },
-      { ...enabledSettings, aiVisionEnabled: true },
-      { model: visionMock },
-    )
-    expect(res.output).toContain('Button disabled')
-    const sent = JSON.stringify(visionMock.doGenerateCalls[0]?.prompt)
-    expect(sent).not.toContain('no image attached')
-    expect(sent).toContain('Settings dialog')
-  })
-
-  it('resolves fast vs smart models and suggests context-aware AI action order', () => {
+  it('resolves fast vs smart models and suggests summarize first for long clips', () => {
     const splitSettings = {
       ...enabledSettings,
       aiModel: 'base-model',
@@ -530,11 +499,12 @@ describe('runAiAction', () => {
       aiModelComplex: 'smart-model',
     }
     expect(resolveModelForAction('cleanup-text', splitSettings)).toBe('fast-model')
-    expect(resolveModelForAction('explain-error', splitSettings)).toBe('smart-model')
+    expect(resolveModelForAction('clear-writing', splitSettings)).toBe('smart-model')
+    expect(resolveModelForAction('polish-bundle', splitSettings)).toBe('smart-model')
     expect(resolveModelForAction('cleanup-text', { ...enabledSettings, aiModel: 'base-model' })).toBe('base-model')
 
-    const errorOrder = suggestAiActionOrder('TypeError: Cannot read properties of undefined\n    at render (app.ts:12)')
-    expect(errorOrder[0]?.id).toBe('explain-error')
+    const shortOrder = suggestAiActionOrder('Short clip text')
+    expect(shortOrder[0]?.id).toBe('cleanup-text')
 
     const longOrder = suggestAiActionOrder('word '.repeat(200))
     expect(longOrder[0]?.id).toBe('summarize-clip')

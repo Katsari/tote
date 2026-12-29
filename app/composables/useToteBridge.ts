@@ -328,6 +328,7 @@ export function useToteBridge() {
     const clip = clips.find(c => c.id === id)
     if (!clip) throw new Error('Clip not found')
     clip.content = content
+    clip.htmlContent = null
     clip.preview = content.replace(/\s+/g, ' ').trim().slice(0, 160)
     clip.byteSize = new TextEncoder().encode(content).length
     clip.updatedAt = Date.now()

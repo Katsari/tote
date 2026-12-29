@@ -1,5 +1,5 @@
 import { createSharedComposable } from '@vueuse/core'
-import type { Clip, HealthStatus, PasteOptions, ToteTab } from '~/types/tote'
+import type { AiActionId, Clip, HealthStatus, PasteOptions, ToteTab } from '~/types/tote'
 import { logClientEvent } from '~/utils/logger'
 import { preloadImageResolver, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
 import { useToteClips } from '~/composables/useToteClips'
@@ -16,6 +16,16 @@ export const useToteStore = createSharedComposable(() => {
   const health = ref<HealthStatus | null>(null)
   const previewOpen = ref(false)
   const paletteOpen = ref(false)
+  const aiPreviewOpen = ref(false)
+  const aiPreviewRequest = ref<{
+    seq: number
+    actionId: AiActionId
+    label: string
+    icon: string
+    clip: Clip
+    customPrompt?: string
+  } | null>(null)
+  let aiPreviewSeq = 0
   const collectionPickerClip = ref<Clip | null>(null)
   const collectionManagerOpen = ref(false)
   const templateFillClip = ref<Clip | null>(null)
@@ -75,6 +85,12 @@ export const useToteStore = createSharedComposable(() => {
     clipSortOrder: settingsStore.clipSortOrder,
     announce,
     onBundleRemove: clipId => scratchpadStore.removeBundleClip(clipId),
+    onBundleClipChanged: async (previousContent, nextContent) => {
+      const currentActive = scratchpadStore.activeBundle.value?.trim()
+      if (currentActive && currentActive === previousContent.trim()) {
+        await scratchpadStore.saveActiveBundle(nextContent)
+      }
+    },
     onMcpChanged: () => {
       if (activeTab.value === 'mcp') {
         void settingsStore.refreshMcpData()
@@ -161,6 +177,7 @@ export const useToteStore = createSharedComposable(() => {
           && !settingsStore.settingsOpen.value
           && !settingsStore.helpOpen.value
           && !paletteOpen.value
+          && !aiPreviewOpen.value
           && collectionPickerClip.value === null
           && !collectionManagerOpen.value
           && templateFillClip.value === null
@@ -257,6 +274,18 @@ export const useToteStore = createSharedComposable(() => {
     health,
     previewOpen,
     paletteOpen,
+    aiPreviewOpen,
+    aiPreviewRequest,
+    requestAiPreview: (payload: {
+      actionId: AiActionId
+      label: string
+      icon: string
+      clip: Clip
+      customPrompt?: string
+    }) => {
+      aiPreviewSeq += 1
+      aiPreviewRequest.value = { seq: aiPreviewSeq, ...payload }
+    },
     collectionPickerClip,
     collectionManagerOpen,
     templateFillClip,

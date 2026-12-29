@@ -11,17 +11,23 @@ use crate::error::{ToteError, ToteResult};
 use super::{DEFAULT_LIMIT, Db, PREVIEW_MAX_CHARS, bool_to_int, now_ms};
 
 const CLIP_COLUMNS: &str = "id, kind, content, preview, language, image_path, width, height,
-    byte_size, ocr_text, source_app, content_hash, pinned, collection,
+    byte_size, ocr_text, html_content, source_app, content_hash, pinned, collection,
     mcp_shared, expires_at, created_at, updated_at";
 
 const CLIP_COLUMNS_PREFIXED: &str = "c.id, c.kind, c.content, c.preview, c.language, c.image_path,
-    c.width, c.height, c.byte_size, c.ocr_text, c.source_app, c.content_hash, c.pinned,
+    c.width, c.height, c.byte_size, c.ocr_text, c.html_content, c.source_app, c.content_hash, c.pinned,
+    c.collection, c.mcp_shared, c.expires_at, c.created_at, c.updated_at";
+
+/// Projection for MCP queries: omits `html_content` (up to 256 KB/row) which MCP DTOs never return.
+const CLIP_MCP_COLUMNS_PREFIXED: &str = "c.id, c.kind, c.content, c.preview, c.language, c.image_path,
+    c.width, c.height, c.byte_size, c.ocr_text, NULL, c.source_app, c.content_hash, c.pinned,
     c.collection, c.mcp_shared, c.expires_at, c.created_at, c.updated_at";
 
 const CLIP_SUMMARY_COLUMNS_PREFIXED: &str = "c.id, c.kind,
     CASE WHEN c.kind = 'color' THEN c.content ELSE '' END,
     c.preview, c.language, c.image_path, c.width, c.height, c.byte_size,
     CASE WHEN c.kind = 'image' THEN NULLIF(substr(COALESCE(c.ocr_text, ''), 1, 120), '') ELSE NULL END,
+    NULL,
     c.source_app, c.content_hash, c.pinned, c.collection, c.mcp_shared, c.expires_at,
     c.created_at, c.updated_at";
 
@@ -47,6 +53,8 @@ pub struct Clip {
     pub height: Option<i64>,
     pub byte_size: i64,
     pub ocr_text: Option<String>,
+    #[serde(default)]
+    pub html_content: Option<String>,
     pub source_app: Option<String>,
     pub content_hash: String,
     pub pinned: bool,
@@ -69,6 +77,7 @@ pub struct NewClip {
     pub height: Option<i64>,
     pub byte_size: i64,
     pub ocr_text: Option<String>,
+    pub html_content: Option<String>,
     pub source_app: Option<String>,
     pub content_hash: String,
     pub pinned: bool,
@@ -100,6 +109,7 @@ impl NewClip {
             height: None,
             byte_size,
             ocr_text: None,
+            html_content: None,
             source_app,
             content_hash,
             pinned: false,
@@ -107,6 +117,11 @@ impl NewClip {
             mcp_shared: false,
             expires_at,
         }
+    }
+
+    pub fn with_html(mut self, html_content: Option<String>) -> Self {
+        self.html_content = html_content;
+        self
     }
 }
 
@@ -209,8 +224,9 @@ impl Db {
                      source_app = COALESCE(?3, source_app),
                      mcp_shared = CASE WHEN ?4 = 1 THEN 1 ELSE mcp_shared END,
                      pinned = CASE WHEN ?5 = 1 THEN 1 ELSE pinned END,
-                     collection = COALESCE(?6, collection)
-                 WHERE id = ?7",
+                     collection = COALESCE(?6, collection),
+                     html_content = COALESCE(?7, html_content)
+                 WHERE id = ?8",
                 params![
                     ts,
                     input.expires_at,
@@ -218,6 +234,7 @@ impl Db {
                     bool_to_int(input.mcp_shared),
                     bool_to_int(input.pinned),
                     normalized_collection,
+                    input.html_content,
                     id
                 ],
             )?;
@@ -230,7 +247,7 @@ impl Db {
                 "INSERT INTO clips ({CLIP_COLUMNS}) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                     ?9, ?10, ?11, ?12, ?13, ?14,
-                    ?15, ?16, ?17, ?18
+                    ?15, ?16, ?17, ?18, ?19
                  )"
             ),
             params![
@@ -244,6 +261,7 @@ impl Db {
                 input.height,
                 input.byte_size,
                 input.ocr_text,
+                input.html_content,
                 input.source_app,
                 input.content_hash,
                 bool_to_int(input.pinned),
@@ -483,7 +501,7 @@ impl Db {
                 "INSERT INTO clips ({CLIP_COLUMNS}) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                     ?9, ?10, ?11, ?12, ?13, ?14,
-                    ?15, ?16, ?17, ?18
+                    ?15, ?16, ?17, ?18, ?19
                  )"
             ),
             params![
@@ -497,6 +515,7 @@ impl Db {
                 clip.height,
                 clip.byte_size,
                 clip.ocr_text,
+                clip.html_content,
                 clip.source_app,
                 clip.content_hash,
                 bool_to_int(clip.pinned),
@@ -649,7 +668,7 @@ impl Db {
         self.conn.execute(
             "UPDATE clips
              SET kind = ?1, content = ?2, preview = ?3, language = ?4,
-                 byte_size = ?5, content_hash = ?6, updated_at = ?7
+                 byte_size = ?5, html_content = NULL, content_hash = ?6, updated_at = ?7
              WHERE id = ?8",
             params![
                 kind.as_str(),
@@ -722,7 +741,7 @@ impl Db {
     pub fn list_recent_clips_at(&self, limit: i64, now: i64) -> ToteResult<Vec<Clip>> {
         let clamped = limit.clamp(1, 100);
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {CLIP_COLUMNS_PREFIXED}
+            "SELECT {CLIP_MCP_COLUMNS_PREFIXED}
              FROM clips c
              WHERE (c.expires_at IS NULL OR c.expires_at > ?1 OR c.pinned = 1)
              ORDER BY c.updated_at DESC, c.rowid DESC
@@ -754,7 +773,7 @@ impl Db {
     pub fn list_mcp_allowed_clips_at(&self, limit: i64, now: i64) -> ToteResult<Vec<Clip>> {
         let clamped = limit.clamp(1, 200);
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {CLIP_COLUMNS_PREFIXED}
+            "SELECT {CLIP_MCP_COLUMNS_PREFIXED}
              FROM clips c
              WHERE (c.pinned = 1 OR c.mcp_shared = 1)
                AND (c.expires_at IS NULL OR c.expires_at > ?1 OR c.pinned = 1)
@@ -781,7 +800,7 @@ impl Db {
         }
         let clamped = limit.clamp(1, 200);
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {CLIP_COLUMNS_PREFIXED}
+            "SELECT {CLIP_MCP_COLUMNS_PREFIXED}
              FROM clips_fts f
              JOIN clips c ON c.rowid = f.rowid
              WHERE clips_fts MATCH ?1
@@ -800,7 +819,7 @@ impl Db {
             .conn
             .query_row(
                 &format!(
-                    "SELECT {CLIP_COLUMNS_PREFIXED}
+                    "SELECT {CLIP_MCP_COLUMNS_PREFIXED}
                      FROM clips c
                      WHERE c.id = ?1
                        AND (c.pinned = 1 OR c.mcp_shared = 1)
@@ -819,7 +838,7 @@ impl Db {
             .conn
             .query_row(
                 &format!(
-                    "SELECT {CLIP_COLUMNS_PREFIXED}
+                    "SELECT {CLIP_MCP_COLUMNS_PREFIXED}
                      FROM clips c
                      WHERE c.kind = 'image'
                        AND c.image_path = ?1
@@ -833,6 +852,18 @@ impl Db {
             )
             .optional()?;
         Ok(clip)
+    }
+
+    pub fn get_clip_source_by_hash(&self, content_hash: &str) -> ToteResult<Option<Option<String>>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT source_app FROM clips WHERE content_hash = ?1",
+                params![content_hash],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?;
+        Ok(row)
     }
 
     pub fn list_all_clips_for_backup(&self) -> ToteResult<Vec<Clip>> {
@@ -1119,14 +1150,15 @@ fn row_to_clip(row: &Row<'_>) -> rusqlite::Result<Clip> {
         height: row.get(7)?,
         byte_size: row.get(8)?,
         ocr_text: row.get(9)?,
-        source_app: row.get(10)?,
-        content_hash: row.get(11)?,
-        pinned: row.get::<_, i64>(12)? != 0,
-        collection: row.get(13)?,
-        mcp_shared: row.get::<_, i64>(14)? != 0,
-        expires_at: row.get(15)?,
-        created_at: row.get(16)?,
-        updated_at: row.get(17)?,
+        html_content: row.get(10)?,
+        source_app: row.get(11)?,
+        content_hash: row.get(12)?,
+        pinned: row.get::<_, i64>(13)? != 0,
+        collection: row.get(14)?,
+        mcp_shared: row.get::<_, i64>(15)? != 0,
+        expires_at: row.get(16)?,
+        created_at: row.get(17)?,
+        updated_at: row.get(18)?,
     })
 }
 
@@ -1781,5 +1813,36 @@ mod tests {
             "expected idx_clips_prunable: {prunable_plan:?}"
         );
         assert!(!prunable_plan.iter().any(|p| p.contains("TEMP B-TREE")));
+    }
+
+    #[test]
+    fn persists_html_content_omits_it_in_summaries_and_clears_on_content_edit() {
+        let db = Db::open_in_memory().unwrap();
+        let saved = db
+            .upsert_clip_at(
+                NewClip::from_text("Hello world".into(), Some("Firefox".into()), 1000)
+                    .with_html(Some("<p>Hello <strong>world</strong></p>".into())),
+                1000,
+            )
+            .unwrap();
+        assert_eq!(
+            saved.html_content.as_deref(),
+            Some("<p>Hello <strong>world</strong></p>")
+        );
+
+        let summaries = db.list_clip_summaries_at(&ClipFilter::default(), 1000).unwrap();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].clip.html_content, None);
+
+        let hydrated = db.get_clip(&saved.id).unwrap().unwrap();
+        assert_eq!(
+            hydrated.html_content.as_deref(),
+            Some("<p>Hello <strong>world</strong></p>")
+        );
+
+        let updated = db
+            .update_clip_content(&saved.id, "Hello **world**")
+            .unwrap();
+        assert_eq!(updated.html_content, None);
     }
 }

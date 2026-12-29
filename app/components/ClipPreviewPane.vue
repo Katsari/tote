@@ -358,44 +358,16 @@ async function copyText(text: string, keyOrLabel: string, showToast = false) {
   }
 }
 
-async function runScreenshotContext() {
-  if (!clip.value || clip.value.kind !== 'image' || store.aiRunning.value) return
-  const visionEnabled = store.appSettings.value.aiVisionEnabled
-  if (!clip.value.ocrText?.trim() && !visionEnabled) return
-  let imageBytes: Uint8Array | null = null
-  if (visionEnabled) {
-    try {
-      imageBytes = await bridge.readClipImageBytes(clip.value.id)
-    }
-    catch {
-      imageBytes = null
-    }
-  }
-  const result = await store.runAiAction('screenshot-to-context', {
-    ocrText: clip.value.ocrText ?? undefined,
-    imagePath: clip.value.imagePath,
-    imageBytes,
-  })
-  if (result) {
-    await store.saveGeneratedClip(result, 'AI Summary', 'Summary saved')
-  }
-}
-
 async function runTextCleanup() {
   if (!clip.value || clip.value.kind === 'image' || clip.value.kind === 'file' || store.aiRunning.value) return
-  const targetClip = clip.value
+  const targetClip = (clip.value.summary ? await store.ensureClipLoaded(clip.value) : clip.value) ?? clip.value
   if (targetClip.sourceApp === 'Context Bundle') {
-    const polished = await store.runAiAction('polish-bundle', { bundleMarkdown: targetClip.content })
-    if (!polished) return
-    const nextBundle = `${polished.trimEnd()}\n`
-    const ok = await store.replaceClipWithUndo(targetClip, nextBundle, {
-      label: 'Bundle polished and copied',
+    store.requestAiPreview({
+      actionId: 'polish-bundle',
+      label: 'Polish bundle',
       icon: 'i-coolicons-sparkles-round',
-      copy: true,
+      clip: targetClip,
     })
-    if (ok) {
-      await store.saveActiveBundle(nextBundle)
-    }
     return
   }
   const result = await store.runAiAction('cleanup-text', { text: targetClip.content })
@@ -593,22 +565,6 @@ async function runTextCleanup() {
           >
             {{ clip.ocrText ? 'Re-run OCR' : 'Run OCR' }}
           </UButton>
-          <UTooltip
-            v-if="store.aiConfigured.value"
-            :text="clip.ocrText?.trim() ? 'Organize OCR text as Markdown context' : 'Run OCR first so AI has text to read'"
-          >
-            <UButton
-              size="xs"
-              color="neutral"
-              variant="ghost"
-              icon="i-coolicons-sparkles-round"
-              :loading="store.aiRunning.value"
-              :disabled="store.aiRunning.value || !clip.ocrText?.trim()"
-              @click="void runScreenshotContext()"
-            >
-              Summarize for AI
-            </UButton>
-          </UTooltip>
           <span
             v-if="ocrProgressMessage"
             role="status"

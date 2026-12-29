@@ -1,4 +1,11 @@
 <script setup lang="ts">
+const ToteMarkdownPreview = defineAsyncComponent(() => import('~/components/ToteMarkdownPreview.vue'))
+
+export interface AiRefineOption {
+  label: string
+  instruction: string
+}
+
 const props = defineProps<{
   open: boolean
   title: string
@@ -7,6 +14,11 @@ const props = defineProps<{
   output: string
   error: string | null
   canReplace: boolean
+  primaryAction?: 'copy' | 'replace'
+  replaceLabel?: string
+  markdownDefault?: boolean
+  requestKey?: number
+  refineOptions?: readonly AiRefineOption[]
 }>()
 
 const emit = defineEmits<{
@@ -15,7 +27,9 @@ const emit = defineEmits<{
   'replace': []
   'copy': []
   'saveAsClip': []
+  'openInScratchpad': []
   'retry': []
+  'refine': [instruction: string]
 }>()
 
 const modalOpen = computed({
@@ -29,17 +43,76 @@ const modalOpen = computed({
 })
 
 const hasOutput = computed(() => props.output.trim().length > 0)
+const canApply = computed(() => !props.running && !props.error && hasOutput.value)
+const effectivePrimary = computed<'copy' | 'replace'>(() =>
+  props.primaryAction === 'copy' || !props.canReplace ? 'copy' : 'replace',
+)
+const viewMode = ref<'preview' | 'raw'>(props.markdownDefault ? 'preview' : 'raw')
+const modalBodyRef = ref<HTMLElement | null>(null)
+
+watch(
+  [() => props.open, () => props.markdownDefault, () => props.requestKey],
+  ([isOpen, mdDefault]) => {
+    if (isOpen) {
+      viewMode.value = mdDefault ? 'preview' : 'raw'
+    }
+  },
+  { immediate: true },
+)
+
+const canRenderMarkdown = computed(() => props.output.length <= 100_000)
+
+const showMarkdownPreview = computed(() =>
+  canApply.value && canRenderMarkdown.value && viewMode.value === 'preview',
+)
+
+function handleKeydown(event: KeyboardEvent) {
+  if (!props.open || !canApply.value || event.altKey) return
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+    const dialogs = document.querySelectorAll('[role="dialog"][data-state="open"]')
+    const topmost = dialogs[dialogs.length - 1]
+    if (topmost && modalBodyRef.value && !topmost.contains(modalBodyRef.value)) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (effectivePrimary.value === 'copy') {
+      emit('copy')
+    }
+    else {
+      emit('replace')
+    }
+  }
+}
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (typeof window === 'undefined') return
+    if (isOpen) {
+      window.addEventListener('keydown', handleKeydown)
+    }
+    else {
+      window.removeEventListener('keydown', handleKeydown)
+    }
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleKeydown)
+  }
+})
 </script>
 
 <template>
   <UModal
     v-model:open="modalOpen"
     :title="title"
-    description="Review the AI output before replacing or copying your clip."
+    description="Review the AI output before applying or copying."
     :ui="{ content: 'max-w-xl overflow-hidden p-0 bg-[var(--tote-surface)]' }"
   >
     <template #content>
-      <div class="flex flex-col bg-[var(--tote-surface)] text-[var(--tote-text)]">
+      <div ref="modalBodyRef" class="flex flex-col bg-[var(--tote-surface)] text-[var(--tote-text)]">
         <div class="flex items-center justify-between gap-3 border-b border-[var(--tote-border)] px-5 py-3.5">
           <div class="min-w-0">
             <h2 class="truncate text-sm font-semibold tracking-[-0.01em]">
@@ -49,17 +122,29 @@ const hasOutput = computed(() => props.output.trim().length > 0)
               <span v-if="modelLabel" class="tote-meta-mono font-mono">{{ modelLabel }}</span>
               <span v-if="running">Generating response...</span>
               <span v-else-if="error" class="text-[var(--tote-danger)]">Request failed</span>
-              <span v-else-if="hasOutput">Ready to apply</span>
+              <span v-else-if="hasOutput">Ready</span>
             </p>
           </div>
-          <UButton
-            size="xs"
-            color="neutral"
-            variant="ghost"
-            icon="i-coolicons-close-round"
-            aria-label="Close AI preview"
-            @click="modalOpen = false"
-          />
+          <div class="flex shrink-0 items-center gap-1.5">
+            <UButton
+              v-if="canApply && canRenderMarkdown"
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              :icon="viewMode === 'preview' ? 'i-coolicons-code-round' : 'i-coolicons-eye-round'"
+              @click="viewMode = viewMode === 'preview' ? 'raw' : 'preview'"
+            >
+              {{ viewMode === 'preview' ? 'Raw' : 'Preview' }}
+            </UButton>
+            <UButton
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              icon="i-coolicons-close-round"
+              aria-label="Close AI preview"
+              @click="modalOpen = false"
+            />
+          </div>
         </div>
 
         <div class="max-h-[55vh] overflow-y-auto px-5 py-4">
@@ -69,6 +154,20 @@ const hasOutput = computed(() => props.output.trim().length > 0)
             class="rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)] p-3 text-xs leading-relaxed text-[var(--tote-danger)]"
           >
             {{ error }}
+          </div>
+          <div
+            v-else-if="showMarkdownPreview"
+            class="min-h-[120px] rounded-md border border-[var(--tote-border)] bg-[var(--tote-bg)]"
+          >
+            <Suspense>
+              <ToteMarkdownPreview :content="output" aria-label="AI output preview" />
+              <template #fallback>
+                <pre
+                  dir="auto"
+                  class="whitespace-pre-wrap break-words p-3.5 font-mono text-xs leading-relaxed text-[var(--tote-text)] [overflow-wrap:anywhere]"
+                >{{ output }}</pre>
+              </template>
+            </Suspense>
           </div>
           <pre
             v-else-if="hasOutput"
@@ -85,6 +184,23 @@ const hasOutput = computed(() => props.output.trim().length > 0)
           <p v-else class="text-xs text-[var(--tote-text-muted)]">
             No output was returned. Try running the action again.
           </p>
+
+          <div
+            v-if="refineOptions && refineOptions.length > 0 && canApply"
+            class="mt-3 flex flex-wrap items-center gap-1.5"
+          >
+            <span class="text-[11px] text-[var(--tote-text-muted)]">Refine:</span>
+            <UButton
+              v-for="opt in refineOptions"
+              :key="opt.label"
+              size="xs"
+              color="neutral"
+              variant="soft"
+              @click="emit('refine', opt.instruction)"
+            >
+              {{ opt.label }}
+            </UButton>
+          </div>
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--tote-border)] px-5 py-3">
@@ -97,7 +213,7 @@ const hasOutput = computed(() => props.output.trim().length > 0)
               icon="i-coolicons-close-round"
               @click="emit('cancel')"
             >
-              Cancel request
+              Cancel
             </UButton>
             <UButton
               v-else
@@ -115,33 +231,78 @@ const hasOutput = computed(() => props.output.trim().length > 0)
             <UButton
               size="xs"
               color="neutral"
-              variant="soft"
-              icon="i-coolicons-copy-round"
-              :disabled="running || !hasOutput"
-              @click="emit('copy')"
+              variant="ghost"
+              icon="i-coolicons-note-edit-round"
+              :disabled="!canApply"
+              @click="emit('openInScratchpad')"
             >
-              Copy result
+              Scratchpad
             </UButton>
             <UButton
               size="xs"
               color="neutral"
               variant="soft"
               icon="i-coolicons-circle-plus-round"
-              :disabled="running || !hasOutput"
+              :disabled="!canApply"
               @click="emit('saveAsClip')"
             >
-              Save as clip
+              Save clip
             </UButton>
             <UButton
-              v-if="canReplace"
+              v-if="canReplace && effectivePrimary === 'copy'"
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              icon="i-coolicons-check-round"
+              :disabled="!canApply"
+              @click="emit('replace')"
+            >
+              {{ replaceLabel || 'Replace clip' }}
+            </UButton>
+            <UButton
+              v-if="effectivePrimary === 'replace'"
+              size="xs"
+              color="neutral"
+              variant="soft"
+              icon="i-coolicons-copy-round"
+              :disabled="!canApply"
+              @click="emit('copy')"
+            >
+              Copy
+            </UButton>
+            <UButton
+              v-if="effectivePrimary === 'copy'"
+              size="xs"
+              color="primary"
+              variant="solid"
+              icon="i-coolicons-copy-round"
+              :disabled="!canApply"
+              @click="emit('copy')"
+            >
+              Copy
+              <template #trailing>
+                <span class="inline-flex items-center gap-0.5">
+                  <UKbd value="Ctrl" size="sm" />
+                  <UKbd value="Enter" size="sm" />
+                </span>
+              </template>
+            </UButton>
+            <UButton
+              v-else-if="canReplace"
               size="xs"
               color="primary"
               variant="solid"
               icon="i-coolicons-check-round"
-              :disabled="running || !hasOutput"
+              :disabled="!canApply"
               @click="emit('replace')"
             >
-              Replace clip
+              {{ replaceLabel || 'Replace & copy' }}
+              <template #trailing>
+                <span class="inline-flex items-center gap-0.5">
+                  <UKbd value="Ctrl" size="sm" />
+                  <UKbd value="Enter" size="sm" />
+                </span>
+              </template>
             </UButton>
           </div>
         </div>

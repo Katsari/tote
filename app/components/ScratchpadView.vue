@@ -21,8 +21,17 @@ const store = useToteStore()
 const toast = useToast()
 
 const renameInputRef = ref<{ inputRef?: HTMLInputElement | null } | Array<{ inputRef?: HTMLInputElement | null }> | null>(null)
-const activePadId = ref<string>(store.scratchpads.value[0]?.id ?? '')
-const editorContent = ref<string>(store.scratchpads.value[0]?.content ?? '')
+const activePadId = computed<string>({
+  get: () => store.activeScratchpadId.value || store.scratchpads.value[0]?.id || '',
+  set: (id: string) => {
+    store.activeScratchpadId.value = id
+  },
+})
+const editorContent = ref<string>(
+  store.scratchpads.value.find(p => p.id === activePadId.value)?.content
+  ?? store.scratchpads.value[0]?.content
+  ?? '',
+)
 const tabLanguageModes = reactive<Record<string, EditorLangMode>>({})
 const renamingPadId = ref<string | null>(null)
 const renameDraft = ref('')
@@ -42,6 +51,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  void flushPendingSave()
   if (copiedTabTimer) {
     clearTimeout(copiedTabTimer)
     copiedTabTimer = null
@@ -55,8 +65,14 @@ watch(
       activePadId.value = pads[0]!.id
       editorContent.value = pads[0]!.content
     }
+    else {
+      const active = pads.find(p => p.id === activePadId.value)
+      if (active && saveState.value !== 'saving' && active.content !== editorContent.value) {
+        editorContent.value = active.content
+      }
+    }
   },
-  { immediate: true },
+  { immediate: true, deep: true },
 )
 
 const activePad = computed(() =>
@@ -144,30 +160,54 @@ const languageMenuItems = computed<DropdownMenuItem[][]>(() => {
   return [[autoItem], explicitItems]
 })
 
-const debouncedSave = useDebounceFn(async (id: string, content: string) => {
-  saveState.value = 'saving'
+let pendingSave: { id: string, content: string } | null = null
+let pendingSaveTimer: ReturnType<typeof setTimeout> | null = null
+
+async function flushPendingSave() {
+  if (pendingSaveTimer) {
+    clearTimeout(pendingSaveTimer)
+    pendingSaveTimer = null
+  }
+  const job = pendingSave
+  if (!job) return
+  pendingSave = null
   try {
-    await store.saveScratchpad(id, content)
-    saveState.value = 'saved'
+    await store.saveScratchpad(job.id, job.content)
+    if (activePadId.value === job.id && !pendingSave) {
+      saveState.value = 'saved'
+    }
   }
   catch (err) {
-    saveState.value = 'idle'
+    if (activePadId.value === job.id) {
+      saveState.value = 'idle'
+    }
     toast.add({
       title: 'Could not save tab',
       description: formatUserError(err, 'Try saving again.'),
       color: 'error',
     })
   }
-}, 400)
+}
+
+function scheduleSave(id: string, content: string) {
+  pendingSave = { id, content }
+  if (pendingSaveTimer) clearTimeout(pendingSaveTimer)
+  pendingSaveTimer = setTimeout(() => {
+    void flushPendingSave()
+  }, 400)
+}
 
 function handleEditorUpdate(next: string) {
   editorContent.value = next
   if (!activePadId.value) return
   saveState.value = 'saving'
-  void debouncedSave(activePadId.value, next)
+  scheduleSave(activePadId.value, next)
 }
 
-watch(activePadId, (nextId) => {
+watch(activePadId, (nextId, prevId) => {
+  if (prevId && prevId !== nextId) {
+    void flushPendingSave()
+  }
   if (renamingPadId.value && renamingPadId.value !== nextId) {
     renamingPadId.value = null
   }
@@ -339,19 +379,28 @@ async function copyActiveTab() {
   }
 }
 
-function replaceEditorContent(next: string) {
-  if (!activePadId.value) return
-  editorContent.value = next
-  saveState.value = 'saving'
-  void debouncedSave(activePadId.value, next)
+function replaceEditorContent(next: string, targetPadId?: string) {
+  const id = targetPadId ?? activePadId.value
+  if (!id) return
+  if (activePadId.value === id) {
+    editorContent.value = next
+    saveState.value = 'saving'
+  }
+  scheduleSave(id, next)
 }
 
 async function cleanupActiveTab() {
-  const text = editorContent.value
-  if (!text.trim() || store.aiRunning.value) return
-  const cleaned = await store.runAiAction('cleanup-text', { text })
+  const targetPadId = activePadId.value
+  const originalText = editorContent.value
+  if (!targetPadId || !originalText.trim() || store.aiRunning.value) return
+  const cleaned = await store.runAiAction('cleanup-text', { text: originalText })
   if (!cleaned) return
-  replaceEditorContent(cleaned)
+  if (activePadId.value === targetPadId && editorContent.value === originalText) {
+    replaceEditorContent(cleaned, targetPadId)
+  }
+  else {
+    await store.saveScratchpad(targetPadId, cleaned).catch(() => {})
+  }
   toast.add({ title: 'Tab text cleaned up' })
 }
 </script>

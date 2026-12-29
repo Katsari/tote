@@ -488,7 +488,7 @@ fn tool_read_latest(server: &McpServer, client: &McpClient, args: &Value) -> Val
                     return tool_json(&json!(null));
                 };
                 if clip.kind == ClipKind::Image {
-                    match build_image_tool_result(&clip) {
+                    match build_image_tool_result(&clip, server.images_dir()) {
                         Ok(result) => {
                             server.audit("tote_read_latest", "success", 1, None);
                             return result;
@@ -519,6 +519,43 @@ fn tool_read_latest(server: &McpServer, client: &McpClient, args: &Value) -> Val
     }
 }
 
+fn tokenize_search_terms(raw: &str) -> Vec<String> {
+    let mut terms = Vec::new();
+    let mut current = String::new();
+    for ch in raw.chars() {
+        if ch.is_alphanumeric() || ch == '_' {
+            for lc in ch.to_lowercase() {
+                current.push(lc);
+            }
+        } else if !current.is_empty() {
+            terms.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        terms.push(current);
+    }
+    terms
+}
+
+fn redacted_dto_matches_query(dto: &RedactedClipDto, terms: &[String]) -> bool {
+    if terms.is_empty() {
+        return true;
+    }
+    let haystacks = [
+        dto.content.as_deref().unwrap_or(""),
+        dto.ocr_text.as_deref().unwrap_or(""),
+        dto.source_app.as_deref().unwrap_or(""),
+        dto.collection.as_deref().unwrap_or(""),
+    ];
+    let mut tokens = Vec::new();
+    for field in haystacks {
+        tokens.extend(tokenize_search_terms(field));
+    }
+    terms
+        .iter()
+        .all(|term| tokens.iter().any(|tok| tok.starts_with(term.as_str())))
+}
+
 fn tool_search(server: &McpServer, client: &McpClient, args: &Value) -> Value {
     let Some(query) = args.get("query").and_then(Value::as_str) else {
         return fail_tool(
@@ -535,10 +572,17 @@ fn tool_search(server: &McpServer, client: &McpClient, args: &Value) -> Value {
         .unwrap_or(20)
         .clamp(1, 100);
     let fetch_limit = (limit * 4).clamp(50, 200);
+    let query_terms = tokenize_search_terms(query);
 
     match server.db().search_mcp_allowed_clips(query, fetch_limit) {
         Ok(clips) => {
-            let dtos = filter_clips_for_query(clips, client, args, limit as usize);
+            // Post-filter after redaction so FTS5 cannot be used as a prefix oracle for secrets.
+            let dtos: Vec<RedactedClipDto> =
+                filter_clips_for_query(clips, client, args, fetch_limit as usize)
+                    .into_iter()
+                    .filter(|dto| redacted_dto_matches_query(dto, &query_terms))
+                    .take(limit as usize)
+                    .collect();
             server.audit("tote_search", "success", dtos.len() as i64, None);
             tool_json(&json!({ "clips": dtos }))
         }
@@ -562,8 +606,25 @@ fn mime_type_for_image_bytes(bytes: &[u8]) -> Option<&'static str> {
 fn parse_bundle_image_refs(bundle: &str) -> (BTreeSet<String>, Vec<String>) {
     let mut ids = BTreeSet::new();
     let mut paths = Vec::new();
+    let mut in_fence = false;
+    let mut in_screenshot_section = false;
     for line in bundle.lines() {
         let trimmed = line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        if let Some(heading) = trimmed.strip_prefix("## ") {
+            let h = heading.trim();
+            in_screenshot_section = h.starts_with("Screenshot") || h.starts_with("Clip ");
+            continue;
+        }
+        if !in_screenshot_section {
+            continue;
+        }
         if let Some(rest) = trimmed
             .strip_prefix("- Image ID:")
             .or_else(|| trimmed.strip_prefix("- Clip ID:"))
@@ -586,7 +647,28 @@ fn is_clip_unexpired(clip: &Clip, now: i64) -> bool {
     clip.pinned || clip.expires_at.is_none_or(|exp| exp > now)
 }
 
-fn build_image_tool_result(clip: &Clip) -> Result<Value, (&'static str, String)> {
+fn read_bounded_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>, &'static str> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(path).map_err(|_| "image file missing")?;
+    let meta = file.metadata().map_err(|_| "image file missing")?;
+    if !meta.is_file() {
+        return Err("not a regular file");
+    }
+    let mut buf = Vec::new();
+    file.take(max_bytes + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| "read error")?;
+    if buf.is_empty() || (buf.len() as u64) > max_bytes {
+        return Err("image exceeds size limit");
+    }
+    Ok(buf)
+}
+
+fn build_image_tool_result(
+    clip: &Clip,
+    images_dir: Option<&Path>,
+) -> Result<Value, (&'static str, String)> {
     let Some(raw_path) = clip.image_path.as_deref() else {
         return Err((
             "missing image path",
@@ -594,22 +676,36 @@ fn build_image_tool_result(clip: &Clip) -> Result<Value, (&'static str, String)>
         ));
     };
 
-    let path = Path::new(raw_path);
-    let Some(meta) = std::fs::metadata(path).ok().filter(|m| m.is_file()) else {
-        return Err((
+    let canonical_file = std::fs::canonicalize(raw_path).map_err(|_| {
+        (
             "image file missing",
             "Stored image file is missing on disk.".to_string(),
-        ));
-    };
-    if meta.len() == 0 || meta.len() > MAX_READ_IMAGE_BYTES {
-        return Err((
-            "image exceeds size limit",
-            "Image file is empty or exceeds the 12 MB MCP transfer limit.".to_string(),
-        ));
+        )
+    })?;
+    if let Some(dir) = images_dir {
+        let canonical_dir = std::fs::canonicalize(dir).map_err(|_| {
+            (
+                "images dir missing",
+                "Tote images directory is unavailable.".to_string(),
+            )
+        })?;
+        if !canonical_file.starts_with(&canonical_dir) {
+            return Err((
+                "image path outside images_dir",
+                "Image path is outside Tote's images directory.".to_string(),
+            ));
+        }
     }
 
-    let bytes = std::fs::read(path)
-        .map_err(|err| ("read error", format!("Could not read image file: {err}")))?;
+    let bytes = read_bounded_file(&canonical_file, MAX_READ_IMAGE_BYTES).map_err(|reason| {
+        let msg = match reason {
+            "image exceeds size limit" => {
+                "Image file is empty or exceeds the 12 MB MCP transfer limit.".to_string()
+            }
+            _ => "Stored image file could not be read.".to_string(),
+        };
+        (reason, msg)
+    })?;
     let Some(mime) = mime_type_for_image_bytes(&bytes) else {
         return Err((
             "unsupported image format",
@@ -764,7 +860,7 @@ fn tool_get_image(server: &McpServer, client: &McpClient, args: &Value) -> Value
         );
     }
 
-    match build_image_tool_result(&clip) {
+    match build_image_tool_result(&clip, server.images_dir()) {
         Ok(result) => {
             server.audit("tote_get_image", "success", 1, None);
             result
@@ -917,7 +1013,7 @@ fn tool_write_scratchpad(server: &McpServer, _client: &McpClient, args: &Value) 
     }
 }
 
-fn tool_push(server: &McpServer, _client: &McpClient, args: &Value) -> Value {
+fn tool_push(server: &McpServer, client: &McpClient, args: &Value) -> Value {
     let Some(content) = args.get("content").and_then(Value::as_str) else {
         return fail_tool(
             server,
@@ -940,7 +1036,16 @@ fn tool_push(server: &McpServer, _client: &McpClient, args: &Value) -> Value {
         .get("collection")
         .and_then(Value::as_str)
         .and_then(normalize_collection_path);
-    let pinned = args.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+    if !client.allows_collection(collection.as_deref()) {
+        return fail_tool(
+            server,
+            "tote_push",
+            "denied",
+            "collection restricted",
+            "This client is not allowed to push clips to that collection.",
+        );
+    }
+    let requested_pinned = args.get("pinned").and_then(Value::as_bool).unwrap_or(false);
     let copy = args.get("copy").and_then(Value::as_bool).unwrap_or(true);
 
     let ts = now_ms();
@@ -949,10 +1054,16 @@ fn tool_push(server: &McpServer, _client: &McpClient, args: &Value) -> Value {
         Some(MCP_AGENT_SOURCE_APP.to_string()),
         ts,
     );
+    let existing_is_non_agent = server
+        .db()
+        .get_clip_source_by_hash(&new_clip.content_hash)
+        .ok()
+        .flatten()
+        .is_some_and(|src| src.as_deref() != Some(MCP_AGENT_SOURCE_APP));
     // Agent-pushed clips belong in "From agent" (inbox), not automatically
     // re-exposed under "Shared with agents" (user opt-in outbox).
     new_clip.mcp_shared = false;
-    new_clip.pinned = pinned;
+    new_clip.pinned = requested_pinned && !existing_is_non_agent;
     new_clip.collection = collection;
 
     match server.db().upsert_clip_at(new_clip, ts) {
@@ -1002,7 +1113,7 @@ fn parse_png_dimensions(bytes: &[u8]) -> Option<(i64, i64)> {
     if w > 0 && h > 0 { Some((w, h)) } else { None }
 }
 
-fn tool_push_image(server: &McpServer, _client: &McpClient, args: &Value) -> Value {
+fn tool_push_image(server: &McpServer, client: &McpClient, args: &Value) -> Value {
     let Some(raw_path) = args.get("path").and_then(Value::as_str).map(str::trim) else {
         return fail_tool(
             server,
@@ -1021,6 +1132,19 @@ fn tool_push_image(server: &McpServer, _client: &McpClient, args: &Value) -> Val
             "path must not be empty",
         );
     }
+    let collection = args
+        .get("collection")
+        .and_then(Value::as_str)
+        .and_then(normalize_collection_path);
+    if !client.allows_collection(collection.as_deref()) {
+        return fail_tool(
+            server,
+            "tote_push_image",
+            "denied",
+            "collection restricted",
+            "This client is not allowed to push images to that collection.",
+        );
+    }
     let Some(images_dir) = server.images_dir() else {
         return fail_tool(
             server,
@@ -1032,37 +1156,55 @@ fn tool_push_image(server: &McpServer, _client: &McpClient, args: &Value) -> Val
     };
 
     let src = Path::new(raw_path);
-    let meta = match std::fs::metadata(src) {
-        Ok(m) if m.is_file() => m,
-        Ok(_) => {
-            return fail_tool(
-                server,
-                "tote_push_image",
-                "failure",
-                "not a regular file",
-                "path must point to a regular image file",
-            );
-        }
-        Err(err) => {
-            let msg = format!("Could not read image file: {err}");
-            return fail_tool(server, "tote_push_image", "failure", &msg, &msg);
-        }
-    };
-    if meta.len() == 0 || meta.len() > MAX_PUSH_IMAGE_BYTES {
+    if !src.is_absolute() {
         return fail_tool(
             server,
             "tote_push_image",
             "failure",
-            "invalid image size",
-            "Image file must be non-empty and at most 20 MB.",
+            "relative path rejected",
+            "path must be an absolute path to an image file",
+        );
+    }
+    let Ok(canonical_src) = std::fs::canonicalize(src) else {
+        return fail_tool(
+            server,
+            "tote_push_image",
+            "failure",
+            "image unreadable",
+            "Image file could not be read.",
+        );
+    };
+    if let Ok(canonical_images_dir) = std::fs::canonicalize(images_dir)
+        && canonical_src.starts_with(&canonical_images_dir)
+    {
+        return fail_tool(
+            server,
+            "tote_push_image",
+            "denied",
+            "path inside images_dir",
+            "Cannot re-import files directly from Tote's private images directory.",
         );
     }
 
-    let bytes = match std::fs::read(src) {
+    let bytes = match read_bounded_file(&canonical_src, MAX_PUSH_IMAGE_BYTES) {
         Ok(b) => b,
-        Err(err) => {
-            let msg = format!("Could not read image bytes: {err}");
-            return fail_tool(server, "tote_push_image", "failure", &msg, &msg);
+        Err("image exceeds size limit") => {
+            return fail_tool(
+                server,
+                "tote_push_image",
+                "failure",
+                "invalid image size",
+                "Image file must be non-empty and at most 20 MB.",
+            );
+        }
+        Err(_) => {
+            return fail_tool(
+                server,
+                "tote_push_image",
+                "failure",
+                "image unreadable",
+                "Image file could not be read.",
+            );
         }
     };
     let Some(ext) = detect_image_extension(&bytes) else {
@@ -1104,17 +1246,20 @@ fn tool_push_image(server: &McpServer, _client: &McpClient, args: &Value) -> Val
         (Some(w), Some(h)) => format!("Image {w}×{h}"),
         _ => file_name.to_string(),
     };
-    let collection = args
-        .get("collection")
-        .and_then(Value::as_str)
-        .and_then(normalize_collection_path);
     let ocr_text = args
         .get("ocr_text")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
-    let pinned = args.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+    let requested_pinned = args.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+    let existing_is_non_agent = server
+        .db()
+        .get_clip_source_by_hash(&content_hash)
+        .ok()
+        .flatten()
+        .is_some_and(|s| s.as_deref() != Some(MCP_AGENT_SOURCE_APP));
+    let pinned = requested_pinned && !existing_is_non_agent;
     let copy = args.get("copy").and_then(Value::as_bool).unwrap_or(false);
     let dest_str = dest.to_string_lossy().into_owned();
     let ts = now_ms();
@@ -1130,6 +1275,7 @@ fn tool_push_image(server: &McpServer, _client: &McpClient, args: &Value) -> Val
         height,
         byte_size: bytes.len() as i64,
         ocr_text,
+        html_content: None,
         source_app: Some(MCP_AGENT_SOURCE_APP.to_string()),
         content_hash,
         pinned,
@@ -1172,7 +1318,16 @@ fn tool_push_image(server: &McpServer, _client: &McpClient, args: &Value) -> Val
     }
 }
 
-fn tool_bundle(server: &McpServer, _client: &McpClient, _args: &Value) -> Value {
+fn tool_bundle(server: &McpServer, client: &McpClient, _args: &Value) -> Value {
+    if client.allowed_collections.is_some() {
+        return fail_tool(
+            server,
+            "tote_bundle",
+            "denied",
+            "collection restricted",
+            "Active Context Bundles cannot be read by collection-restricted clients.",
+        );
+    }
     match server.db().get_setting(setting_keys::ACTIVE_BUNDLE) {
         Ok(Some(raw)) if !raw.trim().is_empty() => {
             server.audit("tote_bundle", "success", 1, None);

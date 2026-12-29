@@ -10,7 +10,7 @@ export interface AiProviderDefaults {
 export interface AiClipTransformDefinition {
   id: Extract<
     AiActionId,
-    'cleanup-text' | 'summarize-clip' | 'format-agent-prompt' | 'explain-error' | 'translate-clip'
+    'cleanup-text' | 'clear-writing' | 'summarize-clip' | 'translate-clip'
   >
   label: string
   description: string
@@ -21,26 +21,20 @@ export const AI_CLIP_TRANSFORMS: readonly AiClipTransformDefinition[] = [
   {
     id: 'cleanup-text',
     label: 'Clean up text',
-    description: 'Fix formatting, wraps, and typos',
+    description: 'Fix wraps, spacing, OCR noise, and typos',
     icon: 'i-coolicons-sparkles-round',
   },
   {
+    id: 'clear-writing',
+    label: 'Rewrite clearly',
+    description: 'Plain, direct prose without filler or AI tells',
+    icon: 'i-coolicons-pencil-round',
+  },
+  {
     id: 'summarize-clip',
-    label: 'Summarize & explain plainly',
-    description: 'Plain summary with clean formatting',
+    label: 'Summarize',
+    description: 'Takeaway and tight bullets ready to paste',
     icon: 'i-coolicons-list-unordered-round',
-  },
-  {
-    id: 'format-agent-prompt',
-    label: 'Format as AI prompt',
-    description: 'Turn notes into a clear prompt',
-    icon: 'i-coolicons-agent-round',
-  },
-  {
-    id: 'explain-error',
-    label: 'Explain error or log',
-    description: 'Plain explanation and likely fixes',
-    icon: 'i-coolicons-bug-round',
   },
   {
     id: 'translate-clip',
@@ -51,9 +45,7 @@ export const AI_CLIP_TRANSFORMS: readonly AiClipTransformDefinition[] = [
 ] as const
 
 export const COMPLEX_AI_ACTIONS = new Set<AiActionId>([
-  'explain-error',
-  'format-agent-prompt',
-  'screenshot-to-context',
+  'clear-writing',
   'polish-bundle',
 ])
 
@@ -126,8 +118,6 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   openAtCursor: true,
 }
 
-const ERROR_LOG_RE = /\b(error|exception|traceback|panic|failed|stack trace|errno|unhandled|segfault|fatal)\b|^\s+at\s+\S+\s*\(/im
-
 export function resolveModelForAction(
   action: AiActionId,
   settings: Partial<Pick<AppSettings, 'aiProvider' | 'aiModel' | 'aiModelQuick' | 'aiModelComplex'>>,
@@ -148,17 +138,10 @@ export function suggestAiActionOrder(
   content: string,
 ): readonly AiClipTransformDefinition[] {
   const trimmed = content.trim()
-  let preferredId: AiClipTransformDefinition['id'] | null = null
-  if (ERROR_LOG_RE.test(trimmed)) {
-    preferredId = 'explain-error'
-  }
-  else if (trimmed.length > 600) {
-    preferredId = 'summarize-clip'
-  }
-  if (!preferredId) return AI_CLIP_TRANSFORMS
-  const first = AI_CLIP_TRANSFORMS.find(a => a.id === preferredId)
+  if (trimmed.length <= 600) return AI_CLIP_TRANSFORMS
+  const first = AI_CLIP_TRANSFORMS.find(a => a.id === 'summarize-clip')
   if (!first) return AI_CLIP_TRANSFORMS
-  return [first, ...AI_CLIP_TRANSFORMS.filter(a => a.id !== preferredId)]
+  return [first, ...AI_CLIP_TRANSFORMS.filter(a => a.id !== 'summarize-clip')]
 }
 
 export const AI_PROVIDER_DEFAULTS: Record<Exclude<AiProvider, 'disabled'>, AiProviderDefaults> = {

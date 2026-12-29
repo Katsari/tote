@@ -15,8 +15,9 @@ export interface UseToteScratchpadDeps {
   onBundleClipCreated: (clip: Clip) => void
 }
 
-export function useToteScratchpad({ bridge, toast, getClipById, activeTab: _activeTab, onBundleClipCreated }: UseToteScratchpadDeps) {
+export function useToteScratchpad({ bridge, toast, getClipById, activeTab, onBundleClipCreated }: UseToteScratchpadDeps) {
   const scratchpads = ref<Scratchpad[]>([])
+  const activeScratchpadId = ref<string>('')
   const bundleClipIds = ref<string[]>([])
   const activeBundle = ref<string | null>(null)
   const compilingBundle = ref(false)
@@ -54,6 +55,45 @@ export function useToteScratchpad({ bridge, toast, getClipById, activeTab: _acti
       scratchpads.value = scratchpads.value.filter(p => p.id !== id)
     }
     return ok
+  }
+
+  async function openTextInScratchpad(content: string, title = 'AI Summary'): Promise<Scratchpad | null> {
+    const trimmed = content.trim()
+    if (!trimmed) return null
+    try {
+      // Refresh first so edits written via MCP while Clips was active are not overwritten.
+      scratchpads.value = await bridge.listScratchpads()
+      const emptyPad = scratchpads.value.find(p => !p.content.trim())
+      let target: Scratchpad
+      let appended = false
+      if (emptyPad) {
+        const nextTitle = /^Tab \d+$/.test(emptyPad.title.trim()) ? title : emptyPad.title
+        target = await saveScratchpad(emptyPad.id, trimmed, nextTitle)
+      }
+      else if (scratchpads.value.length < 5) {
+        const created = await createScratchpad(title)
+        target = await saveScratchpad(created.id, trimmed, title)
+      }
+      else {
+        const current = scratchpads.value.find(p => p.id === activeScratchpadId.value)
+          ?? scratchpads.value[0]!
+        const merged = `${current.content.trimEnd()}\n\n---\n\n${trimmed}`
+        target = await saveScratchpad(current.id, merged)
+        appended = true
+      }
+      activeScratchpadId.value = target.id
+      activeTab.value = 'scratchpad'
+      toast.add({ title: appended ? `Appended to "${target.title}"` : 'Opened in Scratchpad' })
+      return target
+    }
+    catch (err) {
+      toast.add({
+        title: 'Could not open in Scratchpad',
+        description: formatUserError(err, 'Try copying the result instead.'),
+        color: 'error',
+      })
+      return null
+    }
   }
 
   function removeBundleClip(clipId: string) {
@@ -176,6 +216,7 @@ export function useToteScratchpad({ bridge, toast, getClipById, activeTab: _acti
 
   return {
     scratchpads,
+    activeScratchpadId,
     bundleClipIds,
     activeBundle,
     compilingBundle,
@@ -183,6 +224,7 @@ export function useToteScratchpad({ bridge, toast, getClipById, activeTab: _acti
     saveScratchpad,
     createScratchpad,
     deleteScratchpad,
+    openTextInScratchpad,
     removeBundleClip,
     toggleBundleClip,
     clearBundleSelection,
