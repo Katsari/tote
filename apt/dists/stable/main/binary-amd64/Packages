@@ -1,19 +1,4 @@
 Package: tote
-Version: 0.2.0
-Architecture: amd64
-Maintainer: tote
-Installed-Size: 21293
-Depends: libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0
-Filename: pool/main/Tote_0.2.0_amd64.deb
-Size: 9725916
-MD5sum: 9dcb13f65579cb7a1dac0f9dc1bf56e5
-SHA1: 4cd23e20a9c1beb9b16ff846eb27365347902fd8
-SHA256: e581a31a8ddf68aaae857c8a5f9b8d9ee5fd376aa8de607e5cdba9aa82f9e8fd
-Priority: optional
-Description: Fast, local-first clipboard shelf, scratchpad, and local MCP bridge.
- Fast, local-first clipboard shelf, scratchpad, and local MCP bridge for developers and makers. Captures text, code, links, colors, and screenshots with local OCR and secret redaction.
-
-Package: tote
 Version: 0.2.1
 Architecture: amd64
 Maintainer: tote
@@ -39,6 +24,21 @@ Size: 9745168
 MD5sum: 909255548e3d6cbfcba84c1cf702fa40
 SHA1: cd2fbe504dae36b395c7031c6ca2825e82921c59
 SHA256: 49eaf630fce4f0a1d579109347b2ca47f9cb90894215496e73fe9f84a6360e63
+Priority: optional
+Description: Fast, local-first clipboard shelf, scratchpad, and local MCP bridge.
+ Fast, local-first clipboard shelf, scratchpad, and local MCP bridge for developers and makers. Captures text, code, links, colors, and screenshots with local OCR and secret redaction.
+
+Package: tote
+Version: 0.3.0
+Architecture: amd64
+Maintainer: tote
+Installed-Size: 21468
+Depends: libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0
+Filename: pool/main/Tote_0.3.0_amd64.deb
+Size: 9808644
+MD5sum: 68213f1d563500bfcbe008775209a594
+SHA1: ce0666b9cbb6e68f9339ed4f8afd24f60fbdbca3
+SHA256: 676374fb4c910a83d7e2483a7a8f6acb774705b428a7c01d69897ed1d3775a32
 Priority: optional
 Description: Fast, local-first clipboard shelf, scratchpad, and local MCP bridge.
  Fast, local-first clipboard shelf, scratchpad, and local MCP bridge for developers and makers. Captures text, code, links, colors, and screenshots with local OCR and secret redaction.
