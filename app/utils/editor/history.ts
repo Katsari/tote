@@ -14,6 +14,7 @@ import {
   type StrokePoint,
   type TextStyleId,
   clampBackdropPadding,
+  clampOpacity,
   createEmptyDocument,
 } from './types'
 
@@ -95,10 +96,17 @@ function isNonEmptyStr(v: unknown): v is string {
   return typeof v === 'string' && v.length > 0
 }
 
+function parseOptionalOpacity(v: unknown): { opacity?: number } {
+  if (!isFiniteNum(v)) return {}
+  const clamped = clampOpacity(v)
+  return clamped < 1 ? { opacity: clamped } : {}
+}
+
 function normalizeLegacyItem(raw: Record<string, unknown>): AnnotationItem | null {
   if (!isNonEmptyStr(raw.id) || !isNonEmptyStr(raw.kind)) return null
   const id = raw.id
   const kind = raw.kind
+  const opacityProp = parseOptionalOpacity(raw.opacity)
 
   if (kind === 'pixelate') {
     const x = Number(raw.x)
@@ -119,7 +127,7 @@ function normalizeLegacyItem(raw: Record<string, unknown>): AnnotationItem | nul
       }
     }
     if (points.length === 0) return null
-    return { id, kind, color: raw.color, size: Math.max(1, raw.size), points }
+    return { id, kind, color: raw.color, size: Math.max(1, raw.size), ...opacityProp, points }
   }
 
   if (kind === 'line' || kind === 'arrow') {
@@ -134,6 +142,7 @@ function normalizeLegacyItem(raw: Record<string, unknown>): AnnotationItem | nul
       kind,
       color: raw.color,
       size: Math.max(1, raw.size),
+      ...opacityProp,
       x1: raw.x1,
       y1: raw.y1,
       x2: raw.x2,
@@ -156,6 +165,7 @@ function normalizeLegacyItem(raw: Record<string, unknown>): AnnotationItem | nul
       kind,
       color: raw.color,
       size: Math.max(1, raw.size),
+      ...opacityProp,
       x: raw.x,
       y: raw.y,
       w: raw.w,
@@ -181,6 +191,7 @@ function normalizeLegacyItem(raw: Record<string, unknown>): AnnotationItem | nul
       kind: 'step',
       color: raw.color,
       size: Math.max(1, raw.size),
+      ...opacityProp,
       x: raw.x,
       y: raw.y,
       number: Math.max(1, Math.round(raw.number)),
@@ -202,6 +213,7 @@ function normalizeLegacyItem(raw: Record<string, unknown>): AnnotationItem | nul
       kind: 'text',
       color: raw.color,
       size: isFiniteNum(raw.size) ? Math.max(1, raw.size) : 6,
+      ...opacityProp,
       ...(isFiniteNum(raw.fontSize) ? { fontSize: raw.fontSize } : {}),
       ...(textStyle ? { textStyle } : {}),
       x: raw.x,

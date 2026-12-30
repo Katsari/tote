@@ -2,7 +2,7 @@
 import type { UrlPreview } from '~/types/tote'
 import { resolveImageSrc, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
 import { type EditorLang, hasMarkdownSyntax, normalizeEditorLang } from '~/utils/cmLanguages'
-import { type ParsedColor, getColorSurfaceContrast, parseColorFormats } from '~/utils/colors'
+import { type ParsedColor, getColorSurfaceContrast, parseColorDetails } from '~/utils/colors'
 import { clipTypeIcon, formatBytes, formatUserError } from '~/utils/format'
 
 const ToteCodeEditor = defineAsyncComponent(() => import('~/components/ToteCodeEditor.vue'))
@@ -163,42 +163,67 @@ watch(
 
 const COLOR_FORMAT_ORDER: Array<keyof ParsedColor> = ['hex', 'rgb', 'hsl']
 
-const pickedColor = ref('#295244')
+const pickedColor = ref('#a985e6')
+const pickedAlpha = ref(100)
 const savingColor = ref(false)
 
-const originalColorHex = computed(() => {
+const originalColorDetails = computed(() => {
   if (!clip.value || clip.value.kind !== 'color') return null
-  return parseColorFormats(clip.value.content)?.hex ?? null
+  return parseColorDetails(clip.value.content)
 })
 
 watch(
   [() => clip.value?.id, () => clip.value?.content],
   () => {
-    if (originalColorHex.value) {
-      pickedColor.value = originalColorHex.value
+    if (originalColorDetails.value) {
+      pickedColor.value = originalColorDetails.value.baseHex
+      pickedAlpha.value = Math.round(originalColorDetails.value.alpha * 100)
     }
   },
   { immediate: true },
 )
 
-const effectiveColor = computed(() => {
+const effectiveBaseHex = computed(() => {
   if (!clip.value || clip.value.kind !== 'color') return ''
-  return pickedColor.value || clip.value.content.trim()
+  return pickedColor.value || originalColorDetails.value?.baseHex || clip.value.content.trim()
 })
 
-const colorModified = computed(() =>
-  Boolean(originalColorHex.value && pickedColor.value.toLowerCase() !== originalColorHex.value.toLowerCase()),
-)
-
-const colorFormats = computed(() => {
+const colorDetails = computed(() => {
   if (!clip.value || clip.value.kind !== 'color') return null
-  return parseColorFormats(effectiveColor.value)
+  return parseColorDetails(effectiveBaseHex.value, pickedAlpha.value / 100)
+})
+
+const colorFormats = computed<ParsedColor | null>(() => {
+  if (!colorDetails.value) return null
+  return {
+    hex: colorDetails.value.hex,
+    rgb: colorDetails.value.rgb,
+    hsl: colorDetails.value.hsl,
+  }
+})
+
+const colorModified = computed(() => {
+  if (!originalColorDetails.value || !colorDetails.value) return false
+  return colorDetails.value.hex.toLowerCase() !== originalColorDetails.value.hex.toLowerCase()
 })
 
 const colorContrast = computed(() => {
   if (!clip.value || clip.value.kind !== 'color') return null
-  return getColorSurfaceContrast(effectiveColor.value)
+  return getColorSurfaceContrast(effectiveBaseHex.value, pickedAlpha.value / 100)
 })
+
+function syncColorPickerBounds() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('resize'))
+  }
+}
+
+function handlePreviewAlphaInput(event: Event) {
+  const val = Number((event.target as HTMLInputElement).value)
+  if (Number.isFinite(val)) {
+    pickedAlpha.value = Math.max(0, Math.min(100, Math.round(val)))
+  }
+}
 
 async function savePickedColor() {
   if (!clip.value || !colorFormats.value || savingColor.value || !colorModified.value) return
@@ -212,8 +237,9 @@ async function savePickedColor() {
 }
 
 function resetPickedColor() {
-  if (originalColorHex.value) {
-    pickedColor.value = originalColorHex.value
+  if (originalColorDetails.value) {
+    pickedColor.value = originalColorDetails.value.baseHex
+    pickedAlpha.value = Math.round(originalColorDetails.value.alpha * 100)
   }
 }
 
@@ -685,31 +711,34 @@ async function runTextCleanup() {
         </div>
       </div>
 
-      <div v-else-if="clip.kind === 'color'" class="flex flex-col gap-3 p-3">
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex min-w-0 items-center gap-2">
-            <button
-              type="button"
-              class="h-8 w-8 shrink-0 cursor-pointer rounded-md border border-[var(--tote-border-strong)] transition-opacity duration-120 hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[var(--tote-accent)]"
-              :style="{ backgroundColor: effectiveColor }"
-              :aria-label="colorFormats ? `Copy ${colorFormats[activeColorKey]} and cycle format` : 'Copy color'"
-              @click="void cycleAndCopyColor()"
-            />
-            <button
-              v-if="colorModified && originalColorHex"
-              type="button"
-              class="h-6 w-6 shrink-0 cursor-pointer rounded-sm border border-[var(--tote-border-strong)] opacity-80 transition-opacity duration-100 hover:opacity-100"
-              :style="{ backgroundColor: originalColorHex }"
-              :title="`Original: ${originalColorHex} (click to reset)`"
-              :aria-label="`Reset to original color ${originalColorHex}`"
-              @click="resetPickedColor()"
-            />
+      <div v-else-if="clip.kind === 'color'" class="flex flex-col gap-3.5 p-3">
+        <!-- Header: Split New/Original Swatch + Active Value + Reset/Save -->
+        <div class="flex items-center justify-between gap-2 border-b border-[var(--tote-border)] pb-3">
+          <div class="flex min-w-0 items-center gap-2.5">
+            <div class="tote-checker flex h-8 w-12 shrink-0 overflow-hidden rounded-md border border-[var(--tote-border-strong)]">
+              <button
+                type="button"
+                class="block h-full w-1/2 cursor-pointer transition-opacity duration-120 hover:opacity-90"
+                :style="{ backgroundColor: colorDetails?.cssRgba || effectiveBaseHex }"
+                :title="colorFormats ? `Copy ${colorFormats[activeColorKey]}` : 'Copy color'"
+                :aria-label="colorFormats ? `Copy ${colorFormats[activeColorKey]} and cycle format` : 'Copy color'"
+                @click="void cycleAndCopyColor()"
+              />
+              <button
+                type="button"
+                class="block h-full w-1/2 cursor-pointer transition-opacity duration-120 hover:opacity-90"
+                :style="{ backgroundColor: originalColorDetails?.cssRgba || effectiveBaseHex }"
+                :title="originalColorDetails ? `Original: ${originalColorDetails.hex} (click to reset)` : 'Original color'"
+                :aria-label="originalColorDetails ? `Reset to original color ${originalColorDetails.hex}` : 'Original color'"
+                @click="resetPickedColor()"
+              />
+            </div>
             <div class="min-w-0">
-              <p class="truncate font-mono text-[13px] font-medium text-[var(--tote-text)]">
-                {{ colorFormats?.hex || effectiveColor }}
+              <p class="truncate font-mono text-[13px] font-semibold text-[var(--tote-text)]">
+                {{ colorFormats?.hex || effectiveBaseHex }}
               </p>
               <p class="text-[11px] text-[var(--tote-text-muted)]">
-                Click swatch to copy and switch format
+                Click any format below to copy
               </p>
             </div>
           </div>
@@ -736,76 +765,146 @@ async function runTextCleanup() {
           </div>
         </div>
 
-        <div class="rounded-md bg-[var(--tote-surface-subtle)] p-2.5">
-          <UColorPicker
-            v-model="pickedColor"
-            format="hex"
-            size="sm"
-            :throttle="30"
-          />
+        <!-- Balanced 2-Column Body: Picker + Opacity (left) | Live Contrast Check (right) -->
+        <div class="grid grid-cols-1 items-start gap-3.5 sm:grid-cols-2">
+          <div class="flex flex-col gap-2.5">
+            <div @pointerdown.capture="syncColorPickerBounds">
+              <UColorPicker
+                v-model="pickedColor"
+                format="hex"
+                size="sm"
+                :throttle="30"
+                :ui="{ picker: 'gap-2.5', selector: 'flex-1 w-full h-[142px]', track: 'h-[142px]' }"
+              />
+            </div>
+
+            <div class="flex items-center gap-2">
+              <div class="tote-checker relative flex h-3.5 flex-1 items-center overflow-hidden rounded-full border border-[var(--tote-border-strong)]">
+                <div
+                  class="pointer-events-none absolute inset-0"
+                  :style="{ background: `linear-gradient(90deg, transparent 0%, ${effectiveBaseHex} 100%)` }"
+                />
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  :value="pickedAlpha"
+                  aria-label="Color opacity"
+                  class="tote-opacity-range relative z-10 h-3.5 w-full cursor-pointer appearance-none bg-transparent"
+                  @input="handlePreviewAlphaInput"
+                >
+              </div>
+              <span class="w-9 shrink-0 text-right font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
+                {{ pickedAlpha }}%
+              </span>
+            </div>
+          </div>
+
+          <div v-if="colorContrast" class="flex flex-col gap-2">
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="font-semibold text-[var(--tote-text)]">Text contrast</span>
+              <span class="text-[var(--tote-text-muted)]">WCAG readability</span>
+            </div>
+
+            <!-- On Dark card -->
+            <div
+              class="flex items-center justify-between gap-2.5 rounded-md border border-[var(--tote-border)] px-2.5 py-2"
+              style="background-color: #111214"
+            >
+              <div class="flex min-w-0 items-center gap-2.5">
+                <span
+                  class="select-none text-lg font-semibold leading-none"
+                  :style="{ color: colorDetails?.cssRgba || effectiveBaseHex }"
+                >
+                  Aa
+                </span>
+                <div class="min-w-0">
+                  <div class="text-xs font-medium" style="color: #f0f1f2">
+                    On dark
+                  </div>
+                  <div class="truncate text-[11px]" style="color: #9399a2">
+                    {{ colorContrast.obsidian.summary }}
+                  </div>
+                </div>
+              </div>
+              <div class="shrink-0 text-right">
+                <div class="font-mono text-[11px] font-semibold tabular-nums" style="color: #f0f1f2">
+                  {{ colorContrast.obsidian.formatted }}
+                </div>
+                <span
+                  class="mt-0.5 inline-block rounded-xs px-1.5 py-0.5 font-mono text-[10px] leading-none"
+                  :style="colorContrast.obsidian.grade === 'Fail'
+                    ? { backgroundColor: 'rgba(240, 110, 110, 0.18)', color: '#f06e6e' }
+                    : { backgroundColor: 'rgba(169, 133, 230, 0.22)', color: '#cbb0f7' }"
+                >
+                  {{ colorContrast.obsidian.grade }}
+                </span>
+              </div>
+            </div>
+
+            <!-- On Light card -->
+            <div
+              class="flex items-center justify-between gap-2.5 rounded-md border border-[var(--tote-border)] px-2.5 py-2"
+              style="background-color: #f7f7f5"
+            >
+              <div class="flex min-w-0 items-center gap-2.5">
+                <span
+                  class="select-none text-lg font-semibold leading-none"
+                  :style="{ color: colorDetails?.cssRgba || effectiveBaseHex }"
+                >
+                  Aa
+                </span>
+                <div class="min-w-0">
+                  <div class="text-xs font-medium" style="color: #18191b">
+                    On light
+                  </div>
+                  <div class="truncate text-[11px]" style="color: #5a5f66">
+                    {{ colorContrast.paper.summary }}
+                  </div>
+                </div>
+              </div>
+              <div class="shrink-0 text-right">
+                <div class="font-mono text-[11px] font-semibold tabular-nums" style="color: #18191b">
+                  {{ colorContrast.paper.formatted }}
+                </div>
+                <span
+                  class="mt-0.5 inline-block rounded-xs px-1.5 py-0.5 font-mono text-[10px] leading-none"
+                  :style="colorContrast.paper.grade === 'Fail'
+                    ? { backgroundColor: 'rgba(185, 28, 28, 0.12)', color: '#b91c1c' }
+                    : { backgroundColor: 'rgba(109, 71, 184, 0.14)', color: '#543299' }"
+                >
+                  {{ colorContrast.paper.grade }}
+                </span>
+              </div>
+            </div>
+          </div>
         </div>
 
+        <!-- Copyable Formats (same row when space allows, wraps cleanly on narrow panes) -->
         <div
-          v-if="colorContrast"
-          class="grid grid-cols-2 gap-3 rounded-md bg-[var(--tote-surface-subtle)] px-3 py-2 text-[11px] font-medium"
+          v-if="colorFormats"
+          class="grid gap-1.5 border-t border-[var(--tote-border)] pt-3 [grid-template-columns:repeat(auto-fit,minmax(148px,1fr))]"
         >
-          <div class="flex min-w-0 items-center justify-between gap-2">
-            <span class="truncate text-[var(--tote-text-muted)]">Dark</span>
-            <span class="tote-meta-mono inline-flex shrink-0 items-center gap-1.5 font-mono tabular-nums text-[var(--tote-text)]">
-              <span>{{ colorContrast.obsidian.formatted }}</span>
-              <span
-                class="inline-flex items-center gap-0.5 rounded-sm px-1.5 py-0.5 text-[11px] leading-none"
-                :class="colorContrast.obsidian.grade === 'Fail'
-                  ? 'bg-[color-mix(in_srgb,var(--tote-danger)_14%,transparent)] text-[var(--tote-danger)]'
-                  : 'bg-[var(--tote-accent-soft)] text-[var(--tote-accent-text)]'"
-              >
-                <UIcon
-                  :name="colorContrast.obsidian.grade === 'Fail' ? 'i-coolicons-close-round' : 'i-coolicons-check-round'"
-                  class="size-3 shrink-0"
-                />
-                {{ colorContrast.obsidian.grade }}
-              </span>
-            </span>
-          </div>
-          <div class="flex min-w-0 items-center justify-between gap-2">
-            <span class="truncate text-[var(--tote-text-muted)]">Light</span>
-            <span class="tote-meta-mono inline-flex shrink-0 items-center gap-1.5 font-mono tabular-nums text-[var(--tote-text)]">
-              <span>{{ colorContrast.paper.formatted }}</span>
-              <span
-                class="inline-flex items-center gap-0.5 rounded-sm px-1.5 py-0.5 text-[11px] leading-none"
-                :class="colorContrast.paper.grade === 'Fail'
-                  ? 'bg-[color-mix(in_srgb,var(--tote-danger)_14%,transparent)] text-[var(--tote-danger)]'
-                  : 'bg-[var(--tote-accent-soft)] text-[var(--tote-accent-text)]'"
-              >
-                <UIcon
-                  :name="colorContrast.paper.grade === 'Fail' ? 'i-coolicons-close-round' : 'i-coolicons-check-round'"
-                  class="size-3 shrink-0"
-                />
-                {{ colorContrast.paper.grade }}
-              </span>
-            </span>
-          </div>
-        </div>
-
-        <div v-if="colorFormats" class="flex flex-col gap-0.5">
-          <div
+          <button
             v-for="key in COLOR_FORMAT_ORDER"
             :key="key"
-            class="-mx-2 flex items-center justify-between gap-2 rounded-md px-2 py-2 text-xs transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]"
+            type="button"
+            class="flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border border-[var(--tote-border)] bg-[var(--tote-surface-subtle)] px-2.5 py-1.5 text-left text-xs transition-colors duration-100 hover:border-[var(--tote-accent)]"
+            :title="`Copy ${colorFormats[key]}`"
+            @click="void copyText(colorFormats[key], `color:${key}`)"
           >
             <span class="tote-meta-mono shrink-0 font-mono text-[11px] font-medium uppercase text-[var(--tote-text-muted)]">
               {{ key }}
             </span>
-            <button
-              type="button"
-              class="inline-flex min-w-0 cursor-pointer items-center gap-1.5 font-mono text-[13px] transition-colors duration-100 hover:text-[var(--tote-accent)]"
+            <span
+              class="inline-flex min-w-0 items-center gap-1 font-mono text-[12px]"
               :class="copiedField === `color:${key}` ? 'text-[var(--tote-accent-text)]' : 'text-[var(--tote-text)]'"
-              @click="void copyText(colorFormats[key], `color:${key}`)"
             >
               <UIcon v-if="copiedField === `color:${key}`" name="i-coolicons-check-round" class="size-3.5 shrink-0" />
               <span class="truncate">{{ copiedField === `color:${key}` ? 'Copied' : colorFormats[key] }}</span>
-            </button>
-          </div>
+            </span>
+          </button>
         </div>
       </div>
 
@@ -917,3 +1016,33 @@ async function runTextCleanup() {
     />
   </div>
 </template>
+
+<style scoped>
+.tote-checker {
+  background-image:
+    linear-gradient(45deg, rgba(128, 128, 128, 0.22) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(128, 128, 128, 0.22) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(128, 128, 128, 0.22) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(128, 128, 128, 0.22) 75%);
+  background-size: 8px 8px;
+  background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+}
+
+.tote-opacity-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #18191b;
+}
+
+.tote-opacity-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #18191b;
+}
+</style>

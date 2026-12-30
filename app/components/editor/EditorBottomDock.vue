@@ -29,6 +29,9 @@ const props = defineProps<{
   activeTool: AnnotationTool
   lastFocusTool: 'spotlight' | 'magnifier'
   activeColor: string
+  activeOpacity: number
+  previousColor: string
+  recentColors: string[]
   activeStrokeSize: number
   activeTextSize: number
   activeTextStyle: TextStyleId
@@ -57,6 +60,10 @@ const emit = defineEmits<{
   'select-tool': [tool: AnnotationTool]
   'set-color': [hex: string]
   'set-color-live': [hex: string]
+  'commit-recent-color': [hex: string]
+  'restore-previous-color': []
+  'set-opacity': [opacity: number]
+  'set-opacity-live': [opacity: number]
   'toggle-eyedropper': []
   'set-stroke-size': [size: number]
   'set-text-size': [size: number]
@@ -96,6 +103,55 @@ const colorPickerModel = computed({
   set: (v: string) => emit('set-color-live', v),
 })
 
+const hexInputDraft = ref(props.activeColor)
+watch(() => props.activeColor, (next) => {
+  hexInputDraft.value = next
+})
+
+function commitHexInput() {
+  let raw = hexInputDraft.value.trim()
+  if (raw && !raw.startsWith('#')) raw = `#${raw}`
+  if (/^#[0-9a-fA-F]{3}$/.test(raw)) {
+    raw = `#${raw[1]}${raw[1]}${raw[2]}${raw[2]}${raw[3]}${raw[3]}`
+  }
+  if (/^#[0-9a-fA-F]{6}$/.test(raw)) {
+    emit('set-color', raw.toLowerCase())
+  }
+  else {
+    hexInputDraft.value = props.activeColor
+  }
+}
+
+const opacityPercent = computed(() => Math.round(props.activeOpacity * 100))
+
+function handleOpacityInput(event: Event) {
+  const val = Number((event.target as HTMLInputElement).value)
+  if (Number.isFinite(val)) {
+    emit('set-opacity-live', val / 100)
+  }
+}
+
+function handleOpacityChange(event: Event) {
+  const val = Number((event.target as HTMLInputElement).value)
+  if (Number.isFinite(val)) {
+    emit('set-opacity', val / 100)
+  }
+}
+
+watch(colorOpen, (isOpen, wasOpen) => {
+  if (wasOpen && !isOpen) {
+    emit('commit-recent-color', props.activeColor)
+  }
+})
+
+// UColorPicker caches getBoundingClientRect() via useElementBounding on mount, which
+// stays stale after a top-anchored popover finishes animating or shifts height.
+function syncColorPickerBounds() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('resize'))
+  }
+}
+
 const solidBackdropColor = computed({
   get: () => props.backdrop.solidColor,
   set: (v: string) => emit('update-backdrop-live', { solidColor: v }),
@@ -128,6 +184,11 @@ const showColorControl = computed(() => {
   if (k === 'crop' || k === 'spotlight' || k === 'multi') return false
   if (k === 'redact') return props.activeRedactMode === 'solid'
   return true
+})
+
+const showOpacityControl = computed(() => {
+  const k = contextKind.value
+  return ['rect', 'ellipse', 'arrow', 'line', 'pen', 'highlighter', 'step', 'text'].includes(k)
 })
 
 const showStrokeSizes = computed(() =>
@@ -168,38 +229,86 @@ const MAGNIFIER_ZOOMS: MagnifierZoom[] = [2, 2.5, 3]
       v-if="showContextPill"
       class="pointer-events-auto flex max-w-full items-center gap-1.5 overflow-x-auto rounded-lg border border-[var(--tote-border-strong)] bg-[var(--tote-surface)] px-2.5 py-1.5 text-xs"
     >
-      <!-- Color Swatch + Eyedropper -->
+      <!-- Color Swatch + Artist Color Picker + Eyedropper -->
       <template v-if="showColorControl">
         <UPopover v-model:open="colorOpen" :content="{ side: 'top', align: 'center', sideOffset: 8 }">
           <UTooltip text="Color & Eyedropper (I)">
             <button
               type="button"
-              class="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm border border-[var(--tote-border-strong)] p-0.5 transition-opacity hover:opacity-90"
+              class="tote-checker inline-flex size-6 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-sm border border-[var(--tote-border-strong)] p-0.5 transition-opacity hover:opacity-90"
               aria-label="Pick tool color"
               @pointerdown.prevent
             >
               <span
                 class="block h-full w-full rounded-[2px] border border-black/15"
-                :style="{ backgroundColor: activeColor }"
+                :style="{ backgroundColor: activeColor, opacity: showOpacityControl ? activeOpacity : 1 }"
               />
             </button>
           </UTooltip>
 
           <template #content>
-            <div class="flex flex-col gap-2.5 p-2.5">
-              <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-1.5">
+            <div class="flex w-[224px] flex-col gap-2.5 p-2.5">
+              <div @pointerdown.capture="syncColorPickerBounds">
+                <UColorPicker
+                  v-model="colorPickerModel"
+                  format="hex"
+                  size="xs"
+                  :throttle="30"
+                  :ui="{ picker: 'gap-2.5', selector: 'w-[178px] h-[132px]', track: 'h-[132px]' }"
+                />
+              </div>
+
+              <!-- Slim Checkerboard Opacity Slider -->
+              <div v-if="showOpacityControl" class="flex items-center gap-2">
+                <div class="tote-checker relative flex h-3.5 flex-1 items-center overflow-hidden rounded-full border border-[var(--tote-border-strong)]">
+                  <div
+                    class="pointer-events-none absolute inset-0"
+                    :style="{ background: `linear-gradient(90deg, transparent 0%, ${activeColor} 100%)` }"
+                  />
+                  <input
+                    type="range"
+                    min="10"
+                    max="100"
+                    step="5"
+                    :value="opacityPercent"
+                    aria-label="Annotation opacity"
+                    class="tote-opacity-range relative z-10 h-3.5 w-full cursor-pointer appearance-none bg-transparent"
+                    @input="handleOpacityInput"
+                    @change="handleOpacityChange"
+                  >
+                </div>
+                <span class="w-8 shrink-0 text-right font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
+                  {{ opacityPercent }}%
+                </span>
+              </div>
+
+              <!-- Split New/Previous Swatch + Hex Input + Eyedropper -->
+              <div class="flex items-center gap-1.5">
+                <div class="tote-checker flex h-6 w-10 shrink-0 overflow-hidden rounded-sm border border-[var(--tote-border-strong)]">
+                  <span
+                    class="block h-full w-1/2"
+                    :style="{ backgroundColor: activeColor, opacity: showOpacityControl ? activeOpacity : 1 }"
+                    title="Current color"
+                  />
                   <button
-                    v-for="preset in EDITOR_COLOR_PRESETS"
-                    :key="preset"
                     type="button"
-                    class="size-5 cursor-pointer rounded-xs border transition-transform hover:scale-105"
-                    :class="activeColor.toLowerCase() === preset ? 'border-[var(--tote-accent)] ring-1 ring-[var(--tote-accent)]' : 'border-[var(--tote-border-strong)]'"
-                    :style="{ backgroundColor: preset }"
-                    :aria-label="`Color ${preset}`"
-                    @click="emit('set-color', preset)"
+                    class="block h-full w-1/2 cursor-pointer"
+                    :style="{ backgroundColor: previousColor }"
+                    title="Restore previous color"
+                    aria-label="Restore previous color"
+                    @click="emit('restore-previous-color')"
                   />
                 </div>
+                <UInput
+                  v-model="hexInputDraft"
+                  size="xs"
+                  maxlength="7"
+                  aria-label="Hex color code"
+                  class="min-w-0 flex-1"
+                  :ui="{ base: 'font-mono text-[11px] uppercase' }"
+                  @keydown.enter.prevent="commitHexInput"
+                  @blur="commitHexInput"
+                />
                 <UTooltip text="Pick color from screenshot (I)">
                   <UButton
                     size="xs"
@@ -211,10 +320,47 @@ const MAGNIFIER_ZOOMS: MagnifierZoom[] = [2, 2.5, 3]
                   />
                 </UTooltip>
               </div>
-              <UColorPicker v-model="colorPickerModel" format="hex" size="xs" :throttle="30" />
+
+              <!-- Curated Swatches -->
+              <div class="flex items-center justify-between gap-1">
+                <button
+                  v-for="preset in EDITOR_COLOR_PRESETS"
+                  :key="preset"
+                  type="button"
+                  class="size-5 cursor-pointer rounded-xs border transition-transform hover:scale-105"
+                  :class="activeColor.toLowerCase() === preset ? 'border-[var(--tote-accent)] ring-1 ring-[var(--tote-accent)]' : 'border-[var(--tote-border-strong)]'"
+                  :style="{ backgroundColor: preset }"
+                  :aria-label="`Color ${preset}`"
+                  @click="emit('set-color', preset)"
+                />
+              </div>
+
+              <!-- Recent Custom Swatches (shown only when custom colors have been picked) -->
+              <div v-if="recentColors.length > 0" class="flex items-center gap-1.5 border-t border-[var(--tote-border)] pt-2">
+                <span class="text-[11px] text-[var(--tote-text-muted)]">Recent</span>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    v-for="recentHex in recentColors"
+                    :key="recentHex"
+                    type="button"
+                    class="size-4 cursor-pointer rounded-full border transition-transform hover:scale-110"
+                    :class="activeColor.toLowerCase() === recentHex.toLowerCase() ? 'border-[var(--tote-accent)] ring-1 ring-[var(--tote-accent)]' : 'border-[var(--tote-border-strong)]'"
+                    :style="{ backgroundColor: recentHex }"
+                    :aria-label="`Recent color ${recentHex}`"
+                    @click="emit('set-color', recentHex)"
+                  />
+                </div>
+              </div>
             </div>
           </template>
         </UPopover>
+
+        <span
+          v-if="eyedropperActive"
+          class="rounded-xs bg-[var(--tote-accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--tote-accent-text)]"
+        >
+          Pick color
+        </span>
 
         <div class="h-3.5 w-px shrink-0 bg-[var(--tote-border)]" />
       </template>
@@ -779,7 +925,7 @@ const MAGNIFIER_ZOOMS: MagnifierZoom[] = [2, 2.5, 3]
               </UTooltip>
             </div>
 
-            <div v-if="backdrop.kind === 'solid'" class="pt-0.5">
+            <div v-if="backdrop.kind === 'solid'" class="pt-0.5" @pointerdown.capture="syncColorPickerBounds">
               <UColorPicker v-model="solidBackdropColor" format="hex" size="xs" :throttle="30" />
             </div>
 
@@ -892,3 +1038,33 @@ const MAGNIFIER_ZOOMS: MagnifierZoom[] = [2, 2.5, 3]
     </nav>
   </div>
 </template>
+
+<style scoped>
+.tote-checker {
+  background-image:
+    linear-gradient(45deg, rgba(128, 128, 128, 0.22) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(128, 128, 128, 0.22) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(128, 128, 128, 0.22) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(128, 128, 128, 0.22) 75%);
+  background-size: 8px 8px;
+  background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+}
+
+.tote-opacity-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #18191b;
+}
+
+.tote-opacity-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #18191b;
+}
+</style>

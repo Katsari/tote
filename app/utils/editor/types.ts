@@ -269,12 +269,20 @@ export function getBackdropGradient(id: string): BackdropGradientPreset {
   return BACKDROP_GRADIENTS.find(g => g.id === id) ?? BACKDROP_GRADIENTS[0]!
 }
 
+export const MIN_ANNOTATION_OPACITY = 0.1
+
+export function clampOpacity(value: number): number {
+  if (!Number.isFinite(value)) return 1
+  return Math.max(MIN_ANNOTATION_OPACITY, Math.min(1, Math.round(value * 100) / 100))
+}
+
 export type AnnotationItem =
   | {
     id: string
     kind: 'pen' | 'highlighter'
     color: string
     size: number
+    opacity?: number
     points: StrokePoint[]
   }
   | {
@@ -282,6 +290,7 @@ export type AnnotationItem =
     kind: 'line' | 'arrow'
     color: string
     size: number
+    opacity?: number
     x1: number
     y1: number
     x2: number
@@ -295,6 +304,7 @@ export type AnnotationItem =
     kind: 'rect' | 'ellipse'
     color: string
     size: number
+    opacity?: number
     x: number
     y: number
     w: number
@@ -308,6 +318,7 @@ export type AnnotationItem =
     kind: 'step'
     color: string
     size: number
+    opacity?: number
     x: number
     y: number
     number: number
@@ -318,6 +329,7 @@ export type AnnotationItem =
     kind: 'text'
     color: string
     size: number
+    opacity?: number
     fontSize?: number
     textStyle?: TextStyleId
     x: number

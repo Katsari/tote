@@ -11,6 +11,9 @@ const props = defineProps<{
   hasSavedOriginal: boolean
   hasUnsavedChanges: boolean
   saving: boolean
+  copying: boolean
+  copied: boolean
+  exporting: boolean
   disabled: boolean
   saveMenuOpen: boolean
 }>()
@@ -58,6 +61,7 @@ const saveMenuItems = computed<DropdownMenuItem[][]>(() => {
     {
       label: 'Save as new clip',
       icon: 'i-coolicons-copy-round',
+      disabled: !props.hasAnyEdits && !props.hasUnsavedChanges,
       onSelect: () => emit('save-as-new'),
     },
   ]
@@ -83,8 +87,11 @@ const saveMenuItems = computed<DropdownMenuItem[][]>(() => {
 </script>
 
 <template>
-  <header class="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--tote-border)] bg-[var(--tote-surface)] px-3">
-    <div class="flex items-center gap-2">
+  <header
+    data-tauri-drag-region
+    class="flex h-11 shrink-0 select-none items-center gap-3 border-b border-[var(--tote-border)] bg-[var(--tote-surface)] px-3"
+  >
+    <div class="flex shrink-0 items-center gap-2">
       <UButton
         size="xs"
         color="neutral"
@@ -98,15 +105,19 @@ const saveMenuItems = computed<DropdownMenuItem[][]>(() => {
       </UButton>
     </div>
 
-    <div class="flex items-center gap-2">
+    <div data-tauri-drag-region class="h-full min-w-2 flex-1" />
+
+    <div data-tauri-drag-region class="flex shrink-0 items-center gap-2">
       <span
         v-if="outputWidth > 0 && outputHeight > 0"
+        data-tauri-drag-region
         class="hidden font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)] sm:inline"
       >
         {{ outputWidth }}×{{ outputHeight }}
       </span>
       <span
         v-if="hasSavedOriginal || hasUnsavedChanges"
+        data-tauri-drag-region
         class="hidden rounded-sm bg-[var(--tote-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--tote-text-muted)] md:inline"
       >
         {{ hasUnsavedChanges ? 'Unsaved' : 'Editable' }}
@@ -150,17 +161,20 @@ const saveMenuItems = computed<DropdownMenuItem[][]>(() => {
       </div>
     </div>
 
-    <div class="flex items-center gap-1.5">
+    <div data-tauri-drag-region class="h-full min-w-2 flex-1" />
+
+    <div class="flex shrink-0 items-center gap-1.5">
       <UTooltip text="Copy flattened image (Ctrl+C)">
         <UButton
           size="xs"
-          color="neutral"
-          variant="ghost"
-          icon="i-coolicons-copy-round"
-          :disabled="saving || disabled"
+          :color="copied ? 'primary' : 'neutral'"
+          :variant="copied ? 'soft' : 'ghost'"
+          :icon="copied ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
+          :loading="copying"
+          :disabled="copying || saving || exporting || disabled"
           @click="emit('copy')"
         >
-          <span class="hidden sm:inline">Copy</span>
+          <span class="hidden sm:inline">{{ copied ? 'Copied' : 'Copy' }}</span>
         </UButton>
       </UTooltip>
 
@@ -172,7 +186,7 @@ const saveMenuItems = computed<DropdownMenuItem[][]>(() => {
             variant="outline"
             icon="i-coolicons-save-round"
             :loading="saving"
-            :disabled="saving || disabled"
+            :disabled="saving || exporting || disabled"
             @click="emit('save')"
           >
             Save
@@ -184,7 +198,8 @@ const saveMenuItems = computed<DropdownMenuItem[][]>(() => {
             color="neutral"
             variant="outline"
             icon="i-coolicons-chevron-down-round"
-            :disabled="saving || disabled"
+            :loading="exporting"
+            :disabled="saving || exporting || disabled"
             aria-label="More save options"
           />
         </UDropdownMenu>
@@ -197,7 +212,7 @@ const saveMenuItems = computed<DropdownMenuItem[][]>(() => {
           variant="solid"
           icon="i-coolicons-clipboard-check-round"
           :loading="saving"
-          :disabled="saving || disabled"
+          :disabled="saving || exporting || disabled"
           @click="emit('save-and-paste')"
         >
           Save &amp; Paste

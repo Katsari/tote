@@ -233,3 +233,33 @@ export function formatCollectionMenuLabel(node: CollectionTreeNode): string {
   if (node.depth === 0) return node.name
   return `${'\u00A0\u00A0'.repeat(node.depth)}↳ ${node.name}`
 }
+
+export const ALL_COLLECTIONS_SENTINEL = '__all__'
+
+/**
+ * Resolves a multi-select update that includes an "All" sentinel option.
+ * Returns `null` when all collections are allowed, or a normalized list of collection paths.
+ */
+export function resolveAllowedCollectionsSelection(
+  current: readonly string[] | null | undefined,
+  nextSelection: readonly string[],
+  allSentinel = ALL_COLLECTIONS_SENTINEL,
+): string[] | null {
+  const wasAll = !current || current.length === 0
+  const hasAll = nextSelection.includes(allSentinel)
+  const specific: string[] = []
+  const seen = new Set<string>()
+  for (const raw of nextSelection) {
+    if (raw === allSentinel) continue
+    const clean = normalizeCollectionPath(raw)
+    if (!clean) continue
+    const key = clean.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    specific.push(clean)
+  }
+
+  if (!wasAll && hasAll) return null
+  if (specific.length === 0) return null
+  return specific
+}

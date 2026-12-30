@@ -77,7 +77,7 @@ describe('imageClipLabel', () => {
     expect(imageClipLabel({ imagePath: 'C:\\Users\\gaby\\Pictures\\release-notes.png', ocrText: null, sourceApp: 'Chrome' })).toBe('release-notes.png')
   })
 
-  it('falls back to first OCR line, then sourceApp, then Screenshot for UUID filenames on Linux and Windows', () => {
+  it('falls back to first OCR line, then timestamped Screenshot label, then Screenshot for UUID filenames', () => {
     expect(
       imageClipLabel({
         imagePath: '/home/user/.local/share/dev.tote.desktop/images/550e8400-e29b-41d4-a716-446655440000.png',
@@ -85,20 +85,37 @@ describe('imageClipLabel', () => {
         sourceApp: 'Firefox',
       }),
     ).toBe('Release notes v2')
-    expect(
-      imageClipLabel({
+
+    const now = new Date(2026, 11, 30, 14, 15, 0).getTime()
+    const earlierToday = new Date(2026, 11, 30, 11, 42, 0).getTime()
+    const yesterday = new Date(2026, 11, 29, 9, 5, 0).getTime()
+
+    const sameDayLabel = imageClipLabel(
+      {
         imagePath: 'C:\\Users\\gaby\\AppData\\Roaming\\dev.tote.desktop\\images\\550e8400-e29b-41d4-a716-446655440000.png',
         ocrText: null,
         sourceApp: 'Edge',
-      }),
-    ).toBe('Edge')
-    expect(
-      imageClipLabel({
+        createdAt: earlierToday,
+      },
+      now,
+    )
+    expect(sameDayLabel.startsWith('Screenshot, ')).toBe(true)
+    expect(sameDayLabel).toContain('42')
+    expect(sameDayLabel).not.toContain('Edge')
+
+    const olderDayLabel = imageClipLabel(
+      {
         imagePath: '/home/user/images/550e8400-e29b-41d4-a716-446655440000.png',
         ocrText: null,
         sourceApp: 'Firefox',
-      }),
-    ).toBe('Firefox')
+        createdAt: yesterday,
+      },
+      now,
+    )
+    expect(olderDayLabel.startsWith('Screenshot, ')).toBe(true)
+    expect(olderDayLabel).toContain('29')
+    expect(olderDayLabel).not.toContain('Firefox')
+
     expect(
       imageClipLabel({
         imagePath: 'data:image/png;base64,abc',

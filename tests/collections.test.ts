@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ALL_COLLECTIONS_SENTINEL,
   buildCollectionTree,
   formatCollectionBreadcrumb,
   formatCollectionMenuLabel,
@@ -10,6 +11,7 @@ import {
   normalizeCollectionOrder,
   normalizeCollectionPath,
   reorderCollectionSibling,
+  resolveAllowedCollectionsSelection,
   rewriteCollectionPrefix,
 } from '../app/utils/collections'
 
@@ -97,5 +99,14 @@ describe('collections utilities', () => {
     expect(rewriteCollectionPrefix('Work/Client A/SQL', 'Work', 'Projects')).toBe('Projects/Client A/SQL')
     expect(rewriteCollectionPrefix('Work', 'Work', 'Projects')).toBe('Projects')
     expect(rewriteCollectionPrefix('SQL', 'Work', 'Projects')).toBe('SQL')
+  })
+
+  it('resolves multi-select allowed collections with the All sentinel', () => {
+    expect(resolveAllowedCollectionsSelection(null, [ALL_COLLECTIONS_SENTINEL, 'Work'])).toEqual(['Work'])
+    expect(resolveAllowedCollectionsSelection(null, [])).toBeNull()
+    expect(resolveAllowedCollectionsSelection(['Work'], ['Work', 'Notes'])).toEqual(['Work', 'Notes'])
+    expect(resolveAllowedCollectionsSelection(['Work', 'Notes'], ['Work', 'Notes', ALL_COLLECTIONS_SENTINEL])).toBeNull()
+    expect(resolveAllowedCollectionsSelection(['Work'], [])).toBeNull()
+    expect(resolveAllowedCollectionsSelection(null, [' Work ', 'work', 'Notes/Sub'])).toEqual(['Work', 'Notes/Sub'])
   })
 })

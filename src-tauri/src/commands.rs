@@ -1113,7 +1113,7 @@ pub fn read_clip_image_bytes(
     state: State<'_, AppState>,
     clip_id: String,
     original: Option<bool>,
-) -> ToteResult<Vec<u8>> {
+) -> ToteResult<tauri::ipc::Response> {
     let image_path = {
         let db = state.lock_db()?;
         let clip = db
@@ -1132,7 +1132,8 @@ pub fn read_clip_image_bytes(
         };
         resolve_safe_image_path(&state.images_dir, &raw_path)?
     };
-    std::fs::read(&image_path).map_err(ToteError::Io)
+    let bytes = std::fs::read(&image_path).map_err(ToteError::Io)?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]
@@ -1232,7 +1233,11 @@ pub async fn save_annotated_image(
     };
 
     if copy_to_clipboard || paste_after {
-        state.paste_backend.copy_image_bytes(&png_bytes)?;
+        let paste_backend = Arc::clone(&state.paste_backend);
+        let bytes_for_clip = png_bytes;
+        tokio::task::spawn_blocking(move || paste_backend.copy_image_bytes(&bytes_for_clip))
+            .await
+            .map_err(|err| ToteError::Clipboard(format!("Clipboard copy task failed: {err}")))??;
     }
 
     if paste_after {
@@ -1292,17 +1297,78 @@ pub fn revert_clip_image(state: State<'_, AppState>, clip_id: String) -> ToteRes
 }
 
 #[tauri::command]
-pub fn copy_image_bytes(state: State<'_, AppState>, png_bytes: Vec<u8>) -> ToteResult<()> {
-    state.paste_backend.copy_image_bytes(&png_bytes)
+pub async fn copy_image_bytes(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> ToteResult<()> {
+    let png_bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
+        tauri::ipc::InvokeBody::Json(val) => {
+            let arr = val
+                .get("pngBytes")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| ToteError::InvalidInput("Missing image bytes".to_string()))?;
+            arr.iter()
+                .map(|v| {
+                    v.as_u64()
+                        .and_then(|n| u8::try_from(n).ok())
+                        .ok_or_else(|| ToteError::InvalidInput("Invalid image byte".to_string()))
+                })
+                .collect::<ToteResult<Vec<u8>>>()?
+        }
+    };
+    let paste_backend = Arc::clone(&state.paste_backend);
+    tokio::task::spawn_blocking(move || paste_backend.copy_image_bytes(&png_bytes))
+        .await
+        .map_err(|err| ToteError::Clipboard(format!("Clipboard copy task failed: {err}")))?
 }
 
 #[tauri::command]
 pub async fn save_exported_image_file(
     app: AppHandle,
-    bytes: Vec<u8>,
-    extension: String,
-    suggested_name: Option<String>,
+    request: tauri::ipc::Request<'_>,
 ) -> ToteResult<Option<String>> {
+    let (bytes, extension, suggested_name) = match request.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => {
+            let ext = request
+                .headers()
+                .get("x-tote-ext")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("png")
+                .to_string();
+            let name = request
+                .headers()
+                .get("x-tote-name")
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string())
+                .filter(|s| !s.is_empty());
+            (raw.clone(), ext, name)
+        }
+        tauri::ipc::InvokeBody::Json(val) => {
+            let ext = val
+                .get("extension")
+                .and_then(|v| v.as_str())
+                .unwrap_or("png")
+                .to_string();
+            let name = val
+                .get("suggestedName")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let arr = val
+                .get("bytes")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| ToteError::InvalidInput("Image bytes are empty".to_string()))?;
+            let parsed = arr
+                .iter()
+                .map(|v| {
+                    v.as_u64()
+                        .and_then(|n| u8::try_from(n).ok())
+                        .ok_or_else(|| ToteError::InvalidInput("Invalid image byte".to_string()))
+                })
+                .collect::<ToteResult<Vec<u8>>>()?;
+            (parsed, ext, name)
+        }
+    };
     if bytes.is_empty() {
         return Err(ToteError::InvalidInput("Image bytes are empty".to_string()));
     }

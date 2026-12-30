@@ -15,8 +15,14 @@ describe('parseColorFormats', () => {
     })
   })
 
-  it('parses rgb() and returns null for invalid input', () => {
+  it('parses rgb() and alpha formats and returns null for invalid input', () => {
     expect(parseColorFormats('rgb(0, 0, 0)')?.hex).toBe('#000000')
+    expect(parseColorFormats('#264b88', 0.5)).toEqual({
+      hex: '#264b8880',
+      rgb: 'rgba(38, 75, 136, 0.5)',
+      hsl: 'hsla(217, 56%, 34%, 0.5)',
+    })
+    expect(parseColorFormats('rgba(38, 75, 136, 0.5)')?.hex).toBe('#264b8880')
     expect(parseColorFormats('not-a-color')).toBeNull()
   })
 })

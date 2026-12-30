@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { DropdownMenuItem } from '@nuxt/ui'
+
 const ToteMarkdownPreview = defineAsyncComponent(() => import('~/components/ToteMarkdownPreview.vue'))
 
 export interface AiRefineOption {
@@ -66,6 +68,29 @@ const canRenderMarkdown = computed(() => props.output.length <= 100_000)
 const showMarkdownPreview = computed(() =>
   canApply.value && canRenderMarkdown.value && viewMode.value === 'preview',
 )
+
+const moreActionItems = computed<DropdownMenuItem[][]>(() => {
+  const items: DropdownMenuItem[] = [
+    {
+      label: 'Save as new clip',
+      icon: 'i-coolicons-circle-plus-round',
+      onSelect: () => emit('saveAsClip'),
+    },
+    {
+      label: 'Open in Scratchpad',
+      icon: 'i-coolicons-note-edit-round',
+      onSelect: () => emit('openInScratchpad'),
+    },
+  ]
+  if (props.canReplace && effectivePrimary.value === 'copy') {
+    items.unshift({
+      label: props.replaceLabel || 'Replace clip',
+      icon: 'i-coolicons-check-round',
+      onSelect: () => emit('replace'),
+    })
+  }
+  return [items]
+})
 
 function handleKeydown(event: KeyboardEvent) {
   if (!props.open || !canApply.value || event.altKey) return
@@ -205,8 +230,8 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--tote-border)] px-5 py-3">
-          <div class="flex items-center gap-1.5">
+        <div class="flex items-center justify-between gap-3 border-t border-[var(--tote-border)] px-5 py-3">
+          <div class="flex shrink-0 items-center gap-1.5">
             <UButton
               v-if="running"
               size="xs"
@@ -229,83 +254,69 @@ onBeforeUnmount(() => {
             </UButton>
           </div>
 
-          <div class="flex flex-wrap items-center gap-1.5">
-            <UButton
-              size="xs"
-              color="neutral"
-              variant="ghost"
-              icon="i-coolicons-note-edit-round"
-              :disabled="!canApply"
-              @click="emit('openInScratchpad')"
-            >
-              Open in Scratchpad
-            </UButton>
-            <UButton
-              size="xs"
-              color="neutral"
-              variant="soft"
-              icon="i-coolicons-circle-plus-round"
-              :disabled="!canApply"
-              @click="emit('saveAsClip')"
-            >
-              Save as new clip
-            </UButton>
-            <UButton
-              v-if="canReplace && effectivePrimary === 'copy'"
-              size="xs"
-              color="neutral"
-              variant="ghost"
-              icon="i-coolicons-check-round"
-              :disabled="!canApply"
-              @click="emit('replace')"
-            >
-              {{ replaceLabel || 'Replace clip' }}
-            </UButton>
+          <div class="flex shrink-0 items-center gap-2">
             <UButton
               v-if="effectivePrimary === 'replace'"
               size="xs"
               color="neutral"
-              variant="soft"
+              variant="outline"
               icon="i-coolicons-copy-round"
               :disabled="!canApply"
               @click="emit('copy')"
             >
               Copy
             </UButton>
-            <UButton
-              v-if="effectivePrimary === 'copy'"
-              size="xs"
-              color="primary"
-              variant="solid"
-              icon="i-coolicons-copy-round"
-              :disabled="!canApply"
-              @click="emit('copy')"
-            >
-              Copy
-              <template #trailing>
-                <span class="inline-flex items-center gap-0.5">
-                  <UKbd value="Ctrl" size="sm" />
-                  <UKbd value="Enter" size="sm" />
-                </span>
-              </template>
-            </UButton>
-            <UButton
-              v-else-if="canReplace"
-              size="xs"
-              color="primary"
-              variant="solid"
-              icon="i-coolicons-check-round"
-              :disabled="!canApply"
-              @click="emit('replace')"
-            >
-              {{ replaceLabel || 'Replace and copy' }}
-              <template #trailing>
-                <span class="inline-flex items-center gap-0.5">
-                  <UKbd value="Ctrl" size="sm" />
-                  <UKbd value="Enter" size="sm" />
-                </span>
-              </template>
-            </UButton>
+
+            <UFieldGroup size="xs" class="items-stretch">
+              <UTooltip :text="effectivePrimary === 'copy' ? 'Copy (Ctrl+Enter)' : `${replaceLabel || 'Replace and copy'} (Ctrl+Enter)`">
+                <UButton
+                  v-if="effectivePrimary === 'copy'"
+                  size="xs"
+                  color="primary"
+                  variant="solid"
+                  icon="i-coolicons-copy-round"
+                  :disabled="!canApply"
+                  @click="emit('copy')"
+                >
+                  Copy
+                  <template #trailing>
+                    <span class="inline-flex items-center gap-0.5">
+                      <UKbd value="Ctrl" size="sm" />
+                      <UKbd value="Enter" size="sm" />
+                    </span>
+                  </template>
+                </UButton>
+                <UButton
+                  v-else-if="canReplace"
+                  size="xs"
+                  color="primary"
+                  variant="solid"
+                  icon="i-coolicons-check-round"
+                  :disabled="!canApply"
+                  @click="emit('replace')"
+                >
+                  {{ replaceLabel || 'Replace and copy' }}
+                  <template #trailing>
+                    <span class="inline-flex items-center gap-0.5">
+                      <UKbd value="Ctrl" size="sm" />
+                      <UKbd value="Enter" size="sm" />
+                    </span>
+                  </template>
+                </UButton>
+              </UTooltip>
+
+              <UDropdownMenu :items="moreActionItems" :content="{ align: 'end', sideOffset: 6 }">
+                <UButton
+                  size="xs"
+                  color="primary"
+                  variant="solid"
+                  icon="i-coolicons-chevron-down-round"
+                  class="border-l border-black/15"
+                  :disabled="!canApply"
+                  aria-label="More output actions"
+                />
+              </UDropdownMenu>
+            </UFieldGroup>
           </div>
         </div>
       </div>

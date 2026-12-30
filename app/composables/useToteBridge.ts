@@ -138,6 +138,11 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
   return invoke<T>(cmd, args)
 }
 
+async function tauriInvokeRaw<T>(cmd: string, body: Uint8Array, headers?: Record<string, string>): Promise<T> {
+  const { invoke } = await loadTauriCore()
+  return invoke<T>(cmd, body, headers ? { headers } : undefined)
+}
+
 export async function writeSystemClipboard(text: string): Promise<void> {
   if (isTauri()) {
     await tauriInvoke<void>('copy_text', { text })
@@ -750,7 +755,7 @@ export function useToteBridge() {
 
   async function readClipImageBytes(clipId: string, original = false): Promise<Uint8Array | null> {
     if (!isTauri()) return null
-    const raw = await tauriInvoke<number[]>('read_clip_image_bytes', { clipId, original })
+    const raw = await tauriInvoke<ArrayBuffer | number[]>('read_clip_image_bytes', { clipId, original })
     return new Uint8Array(raw)
   }
 
@@ -831,7 +836,7 @@ export function useToteBridge() {
 
   async function copyImageBytes(pngBytes: Uint8Array): Promise<void> {
     if (isTauri()) {
-      await tauriInvoke<void>('copy_image_bytes', { pngBytes: Array.from(pngBytes) })
+      await tauriInvokeRaw<void>('copy_image_bytes', pngBytes)
       return
     }
     if (typeof navigator !== 'undefined' && navigator.clipboard && 'write' in navigator.clipboard && typeof ClipboardItem !== 'undefined') {
@@ -846,11 +851,11 @@ export function useToteBridge() {
     suggestedName?: string
   }): Promise<string | null> {
     if (isTauri()) {
-      return tauriInvoke<string | null>('save_exported_image_file', {
-        bytes: Array.from(params.bytes),
-        extension: params.extension,
-        suggestedName: params.suggestedName ?? null,
-      })
+      const headers: Record<string, string> = { 'x-tote-ext': params.extension }
+      if (params.suggestedName) {
+        headers['x-tote-name'] = params.suggestedName.replace(/[^\x20-\x7E]/g, '')
+      }
+      return tauriInvokeRaw<string | null>('save_exported_image_file', params.bytes, headers)
     }
     const mime = params.extension === 'webp' ? 'image/webp' : params.extension === 'jpg' ? 'image/jpeg' : 'image/png'
     const blob = new Blob([new Uint8Array(params.bytes)], { type: mime })

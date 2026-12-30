@@ -129,21 +129,44 @@ const WRAP_COLUMN_HINT = 60
 const SHELL_COMMAND_PREFIX_RE = /^(?:\$\s+|sudo\s+|apt(?:-get)?\s+|dpkg\s+|git\s+|gh\s+|docker\s+|podman\s+|kubectl\s+|cargo\s+|rustc\s+|pnpm\s+|npm\s+|yarn\s+|bun\s+|npx\s+|uv\s+|pip3?\s+|python3?\s+|ssh\s+|scp\s+|rsync\s+|curl\s+|wget\s+|tar\s+|chmod\s+|chown\s+|systemctl\s+|journalctl\s+|brew\s+|pacman\s+|dnf\s+|nix\s+|make\s+|cmake\s+|go\s+|rg\s+|fd\s+|find\s+|grep\s+|sed\s+|awk\s+|cat\s+|cp\s+|mv\s+|rm\s+|mkdir\s+|cd\s+|\.\/|\/[a-z])/i
 const CODE_STATEMENT_PREFIX_RE = /^\s*(?:import|export|function|class|interface|type|const|let|var|def|fn|pub|struct|enum|impl|if|else|elif|for|while|switch|case|return|try|catch|except|finally)\b/
 const YAML_KEY_LINE_RE = /^\s*[A-Za-z0-9_.-]+:(?:\s|$)/
+const LIST_ITEM_PREFIX_RE = /^(?:\d+[.)]|[-*+•◦○●▪▸▹‣⁃])\s+/
+const HEADING_OR_QUOTE_PREFIX_RE = /^(?:#{1,6}\s+|>\s?)/
+const HORIZONTAL_RULE_RE = /^(?:---+|\*\*\*+|___+|[─━═┄┈]{3,})$/
+const FENCE_DELIMITER_RE = /^(?:`{3,}|~{3,})/
 
 function isShellLineContinuation(prevRaw: string): boolean {
   return /(?:^|\s)\\$/.test(prevRaw)
+}
+
+function startsNewBlockLine(trimmed: string): boolean {
+  return (
+    LIST_ITEM_PREFIX_RE.test(trimmed)
+    || HEADING_OR_QUOTE_PREFIX_RE.test(trimmed)
+    || HORIZONTAL_RULE_RE.test(trimmed)
+  )
+}
+
+function endsOwnBlockLine(trimmed: string): boolean {
+  return /^#{1,6}\s+/.test(trimmed) || HORIZONTAL_RULE_RE.test(trimmed)
 }
 
 function isMidTokenBreak(prevRaw: string, nextTrimmed: string): boolean {
   const prevTrimmed = prevRaw.trim()
   if (!prevTrimmed || !nextTrimmed) return false
   if (isShellLineContinuation(prevRaw)) return false
+  if (startsNewBlockLine(nextTrimmed)) return false
 
   if (/[/=~_]$/.test(prevTrimmed)) return true
   if (/\S-$/.test(prevTrimmed)) return true
-  if (/\S\.$/.test(prevTrimmed) && /^[a-z0-9]/.test(nextTrimmed)) return true
 
   const lastToken = prevTrimmed.split(/\s+/).pop() ?? ''
+  if (/\S\.$/.test(prevTrimmed) && /^[a-z0-9]/.test(nextTrimmed)) {
+    const looksIdentifierOrPath = !prevTrimmed.includes(' ')
+      || /[/_:=]/.test(lastToken)
+      || /\.\S+\.$/.test(lastToken)
+    if (looksIdentifierOrPath) return true
+  }
+
   if (prevRaw.length >= WRAP_COLUMN_HINT) {
     if (/^https?:\/\//i.test(lastToken) && nextTrimmed.startsWith('/')) return true
     const startsNewArg = /^(?:\/|\.\.?\/|-)/.test(nextTrimmed)
@@ -159,43 +182,128 @@ function looksCommandLike(line: string): boolean {
   return SHELL_COMMAND_PREFIX_RE.test(trimmed) || /\s(?:--[a-z0-9-]|\||&&)/i.test(trimmed)
 }
 
-/** Rejoins terminal-wrapped lines, strips ANSI escapes, and keeps blank-line breaks. */
+function dedentCommonMargin(lines: string[]): string[] {
+  let minIndent = Number.POSITIVE_INFINITY
+  for (const line of lines) {
+    if (line.trim().length === 0) continue
+    const match = /^[ \t]*/.exec(line)
+    const indent = match ? match[0].length : 0
+    if (indent < minIndent) minIndent = indent
+  }
+  if (!Number.isFinite(minIndent) || minIndent === 0) return lines
+  return lines.map(line => (line.trim().length === 0 ? '' : line.slice(minIndent)))
+}
+
+/**
+ * Rejoins terminal-wrapped lines, strips ANSI escapes, and preserves blank-line
+ * paragraph breaks, list items, headings, blockquotes, and fenced code blocks.
+ */
 export function fixWrappedLines(input: string): string {
-  const cleaned = stripAnsi(input).replace(/\r\n/g, '\n').trim()
-  if (!cleaned) return ''
+  const rawLines = stripAnsi(input)
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map(line => line.replace(/[ \t]+$/, ''))
 
-  const paragraphs = cleaned.split(/\n[ \t]*\n+/)
-  const joined: string[] = []
+  let start = 0
+  let end = rawLines.length
+  while (start < end && rawLines[start]!.trim().length === 0) start += 1
+  while (end > start && rawLines[end - 1]!.trim().length === 0) end -= 1
+  if (start >= end) return ''
 
-  for (const paragraph of paragraphs) {
-    const lines = paragraph
-      .split('\n')
-      .map(line => line.replace(/[ \t]+$/, ''))
-      .filter(line => line.trim().length > 0)
-    if (lines.length === 0) continue
+  const trimmedLines = rawLines.slice(start, end)
+  const out: string[] = []
+  let fenceMarker: string | null = null
+  let block: string[] = []
 
-    let acc = lines[0]!.trim()
-    let prevRaw = lines[0]!
+  const flushBlock = () => {
+    if (block.length === 0) return
+    const dedented = dedentCommonMargin(block)
+    block = []
+    let activeLine: string | null = null
+    let prevRaw = ''
 
-    for (let i = 1; i < lines.length; i += 1) {
-      const nextRaw = lines[i]!
-      const nextTrimmed = nextRaw.trim()
-      if (isShellLineContinuation(prevRaw)) {
-        acc = `${acc.replace(/\s*\\$/, '')} ${nextTrimmed}`
+    const flushActive = () => {
+      if (activeLine !== null) {
+        out.push(activeLine)
+        activeLine = null
+        prevRaw = ''
       }
-      else if (isMidTokenBreak(prevRaw, nextTrimmed)) {
-        acc += nextTrimmed
-      }
-      else {
-        acc += ` ${nextTrimmed}`
-      }
-      prevRaw = nextRaw
     }
 
-    joined.push(acc)
+    for (const line of dedented) {
+      const trimmed = line.trim()
+      if (activeLine === null) {
+        activeLine = startsNewBlockLine(trimmed) ? line : trimmed
+        prevRaw = line
+        continue
+      }
+
+      if (isShellLineContinuation(prevRaw)) {
+        activeLine = `${activeLine.replace(/\s*\\$/, '')} ${trimmed}`
+        prevRaw = line
+        continue
+      }
+
+      if (startsNewBlockLine(trimmed) || endsOwnBlockLine(prevRaw.trim())) {
+        flushActive()
+        activeLine = startsNewBlockLine(trimmed) ? line : trimmed
+        prevRaw = line
+        continue
+      }
+
+      if (isMidTokenBreak(prevRaw, trimmed)) {
+        activeLine += trimmed
+      }
+      else {
+        activeLine += ` ${trimmed}`
+      }
+      prevRaw = line
+    }
+
+    flushActive()
   }
 
-  return joined.join('\n\n')
+  let pendingBlank = false
+
+  for (const line of trimmedLines) {
+    const trimmed = line.trim()
+
+    if (fenceMarker !== null) {
+      out.push(line)
+      if (trimmed.startsWith(fenceMarker) && trimmed.slice(fenceMarker.length).trim().length === 0) {
+        fenceMarker = null
+      }
+      continue
+    }
+
+    if (trimmed.length === 0) {
+      flushBlock()
+      if (out.length > 0) pendingBlank = true
+      continue
+    }
+
+    const fenceMatch = FENCE_DELIMITER_RE.exec(trimmed)
+    if (fenceMatch) {
+      flushBlock()
+      if (pendingBlank) {
+        out.push('')
+        pendingBlank = false
+      }
+      fenceMarker = fenceMatch[0]![0]!.repeat(3)
+      out.push(line)
+      continue
+    }
+
+    if (pendingBlank) {
+      out.push('')
+      pendingBlank = false
+    }
+
+    block.push(line)
+  }
+
+  flushBlock()
+  return out.join('\n')
 }
 
 /**
@@ -235,6 +343,7 @@ export function looksWrappedTerminalText(input: string): boolean {
       const nextTrimmed = next.trim()
 
       if (isShellLineContinuation(prev) || isMidTokenBreak(prev, nextTrimmed)) return true
+      if (startsNewBlockLine(nextTrimmed)) continue
 
       const isIndented = /^[ \t]{2,}\S/.test(next)
       if (isIndented && !/[:{([\],;]$/.test(prev)) {

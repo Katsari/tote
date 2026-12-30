@@ -1,6 +1,7 @@
 import type { Clip } from '~/types/tote'
 
 const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
+const SHORT_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 
 export function formatRelativeAge(timestampMs: number, nowMs = Date.now()): string {
   const diffSec = Math.max(0, Math.floor((nowMs - timestampMs) / 1000))
@@ -108,9 +109,12 @@ const UUID_FILENAME_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 
 /**
  * Builds a caption for an image clip from filename (non-UUID), first short OCR line,
- * source app, or "Screenshot".
+ * timestamped screenshot label, or "Screenshot".
  */
-export function imageClipLabel(clip: Pick<Clip, 'imagePath' | 'ocrText' | 'sourceApp'>): string {
+export function imageClipLabel(
+  clip: Pick<Clip, 'imagePath' | 'ocrText' | 'sourceApp'> & { createdAt?: number | null },
+  nowMs = Date.now(),
+): string {
   const path = clip.imagePath?.trim()
   if (path && !path.startsWith('data:') && !path.startsWith('http://') && !path.startsWith('https://')) {
     const base = path.split(/[\\/]/).pop()?.trim() ?? ''
@@ -125,8 +129,16 @@ export function imageClipLabel(clip: Pick<Clip, 'imagePath' | 'ocrText' | 'sourc
   if (ocrLine) {
     return ocrLine.length > 42 ? `${ocrLine.slice(0, 41)}…` : ocrLine
   }
-  if (clip.sourceApp?.trim()) {
-    return clip.sourceApp.trim()
+  if (typeof clip.createdAt === 'number' && Number.isFinite(clip.createdAt) && clip.createdAt > 0) {
+    const shotDate = new Date(clip.createdAt)
+    const nowDate = new Date(nowMs)
+    const timeStr = SHORT_TIME_FORMATTER.format(shotDate)
+    const sameDay = shotDate.getFullYear() === nowDate.getFullYear()
+      && shotDate.getMonth() === nowDate.getMonth()
+      && shotDate.getDate() === nowDate.getDate()
+    return sameDay
+      ? `Screenshot, ${timeStr}`
+      : `Screenshot, ${SHORT_DATE_FORMATTER.format(shotDate)} ${timeStr}`
   }
   return 'Screenshot'
 }

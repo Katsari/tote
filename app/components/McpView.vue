@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import type { TabsItem } from '@nuxt/ui'
+import type { SelectItem, TabsItem } from '@nuxt/ui'
 import type { Clip, McpClient, McpClientPermissions } from '~/types/tote'
 import { resolveImageSrc, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
-import { formatCollectionBreadcrumb } from '~/utils/collections'
+import {
+  ALL_COLLECTIONS_SENTINEL,
+  buildCollectionTree,
+  formatCollectionBreadcrumb,
+  resolveAllowedCollectionsSelection,
+} from '~/utils/collections'
 import { clipTypeIcon, clipTypeLabel, formatBytes, formatRelativeAge, formatUserError, lineCount } from '~/utils/format'
 
 const INITIAL_SECTION_LIMIT = 5
@@ -17,7 +22,6 @@ const expandedId = ref<string | null>(null)
 const hydratedClips = ref<Record<string, Clip>>({})
 const hydratingClipId = ref<string | null>(null)
 const brokenImageIds = ref<Record<string, boolean>>({})
-const collectionDrafts = ref<Record<string, string>>({})
 
 const showAllAgent = ref(false)
 const showAllShared = ref(false)
@@ -125,14 +129,6 @@ function clientPermissionsOf(client: McpClient): McpClientPermissions {
 
 const permissionQueues = new Map<string, Promise<void>>()
 
-function parseAllowedCollections(raw: string): string[] | null {
-  const parsed = raw
-    .split(',')
-    .map(s => s.trim())
-    .filter(Boolean)
-  return parsed.length > 0 ? parsed : null
-}
-
 function updateClientScope(
   client: McpClient,
   patch: Partial<McpClientPermissions>,
@@ -140,12 +136,8 @@ function updateClientScope(
   const prev = permissionQueues.get(client.id) ?? Promise.resolve()
   const next = prev.then(async () => {
     const latest = store.mcpClients.value.find(c => c.id === client.id) ?? client
-    const pendingDraft = Object.prototype.hasOwnProperty.call(collectionDrafts.value, client.id)
-      ? parseAllowedCollections(collectionDrafts.value[client.id] ?? '')
-      : latest.allowedCollections
     await store.setMcpClientPermissions(client.id, {
       ...clientPermissionsOf(latest),
-      allowedCollections: pendingDraft,
       ...patch,
     })
   })
@@ -153,27 +145,37 @@ function updateClientScope(
   return next
 }
 
-function collectionInputValue(client: McpClient): string {
-  if (Object.prototype.hasOwnProperty.call(collectionDrafts.value, client.id)) {
-    return collectionDrafts.value[client.id] ?? ''
-  }
-  return (client.allowedCollections ?? []).join(', ')
+function selectedClientCollections(client: McpClient): string[] {
+  return client.allowedCollections && client.allowedCollections.length > 0
+    ? client.allowedCollections
+    : [ALL_COLLECTIONS_SENTINEL]
 }
 
-async function commitAllowedCollections(client: McpClient) {
-  const raw = collectionInputValue(client)
-  const nextList = parseAllowedCollections(raw)
-  const prevJoined = (client.allowedCollections ?? []).join(', ')
-  const nextJoined = (nextList ?? []).join(', ')
+function clientCollectionItems(client: McpClient): SelectItem[][] {
+  const allOption: SelectItem[] = [{ label: 'All', value: ALL_COLLECTIONS_SENTINEL }]
+  const merged = [...store.collections.value, ...(client.allowedCollections ?? [])]
+  const tree = buildCollectionTree(merged, store.collectionOrder.value)
+  if (tree.length === 0) return [allOption]
+  return [
+    allOption,
+    tree.map(node => ({
+      label: formatCollectionBreadcrumb(node.path),
+      value: node.path,
+    })),
+  ]
+}
+
+async function onClientCollectionsChange(client: McpClient, rawValue: unknown) {
+  const nextSelection = Array.isArray(rawValue)
+    ? rawValue.map(v => String(v))
+    : rawValue != null
+      ? [String(rawValue)]
+      : []
+  const nextAllowed = resolveAllowedCollectionsSelection(client.allowedCollections, nextSelection)
+  const prevJoined = (client.allowedCollections ?? []).join('\0')
+  const nextJoined = (nextAllowed ?? []).join('\0')
   if (prevJoined !== nextJoined) {
-    collectionDrafts.value[client.id] = nextJoined
-    await updateClientScope(client, { allowedCollections: nextList })
-    if (collectionDrafts.value[client.id] === nextJoined) {
-      delete collectionDrafts.value[client.id]
-    }
-  }
-  else {
-    delete collectionDrafts.value[client.id]
+    await updateClientScope(client, { allowedCollections: nextAllowed })
   }
 }
 
@@ -216,6 +218,7 @@ onBeforeUnmount(() => {
 
 onMounted(() => {
   void store.refreshMcpData({ verifyChain: true })
+  void store.refreshCollections()
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibilityChange)
   }
@@ -303,21 +306,16 @@ async function copyConfigSnippet() {
     <div class="flex flex-col gap-7 px-5 py-5">
       <section>
         <div class="mb-2.5 flex items-baseline justify-between gap-2">
-          <div class="min-w-0">
-            <h2 class="text-[13px] font-semibold text-[var(--tote-text)]">
-              From agent
-            </h2>
-            <p class="mt-0.5 text-xs text-[var(--tote-text-muted)]">
-              Sent to Tote by an MCP client.
-            </p>
-          </div>
+          <h2 class="text-[13px] font-semibold text-[var(--tote-text)]">
+            From agent
+          </h2>
           <span class="tote-meta-mono shrink-0 font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
             {{ store.allAgentClips.value.length }}
           </span>
         </div>
 
         <p v-if="store.allAgentClips.value.length === 0" class="py-1 text-xs text-[var(--tote-text-dimmed)]">
-          None yet. Items pushed by an agent appear here.
+          Nothing pushed by an agent yet.
         </p>
 
         <div v-else class="flex flex-col gap-0.5">
@@ -485,14 +483,9 @@ async function copyConfigSnippet() {
 
       <section>
         <div class="mb-2.5 flex items-baseline justify-between gap-2">
-          <div class="min-w-0">
-            <h2 class="text-[13px] font-semibold text-[var(--tote-text)]">
-              Shared with agents
-            </h2>
-            <p class="mt-0.5 text-xs text-[var(--tote-text-muted)]">
-              Clips and Context Bundles marked Share with agents.
-            </p>
-          </div>
+          <h2 class="text-[13px] font-semibold text-[var(--tote-text)]">
+            Shared with agents
+          </h2>
           <span class="tote-meta-mono shrink-0 font-mono text-[11px] tabular-nums text-[var(--tote-text-muted)]">
             {{ store.allMcpSharedClips.value.length }}
           </span>
@@ -502,7 +495,7 @@ async function copyConfigSnippet() {
           v-if="store.allMcpSharedClips.value.length === 0"
           class="py-1 text-xs text-[var(--tote-text-muted)]"
         >
-          Nothing shared yet. Right-click a clip or Context Bundle and choose Share with agents.
+          Nothing shared yet. Right-click a clip or Context Bundle to share it.
         </p>
 
         <div v-else class="flex flex-col gap-0.5">
@@ -685,11 +678,11 @@ async function copyConfigSnippet() {
         <p v-if="store.mcpClients.value.length === 0" class="py-1 text-xs text-[var(--tote-text-muted)]">
           No MCP clients connected yet. New clients show up here the first time they connect and wait for your approval.
         </p>
-        <div v-else class="flex flex-col gap-1.5">
+        <div v-else class="flex flex-col divide-y divide-[var(--tote-border)]">
           <div
             v-for="client in store.mcpClients.value"
             :key="client.id"
-            class="-mx-2 flex flex-col gap-2 rounded-md px-2 py-2 text-[13px] transition-colors duration-150 hover:bg-[var(--tote-surface-hover)]"
+            class="flex flex-col gap-2.5 py-2.5 text-[13px] first:pt-0 last:pb-0"
           >
             <div class="flex items-center justify-between gap-3">
               <span class="min-w-0 truncate font-medium text-[var(--tote-text)]">{{ client.name }}</span>
@@ -706,7 +699,7 @@ async function copyConfigSnippet() {
 
             <div
               v-if="client.approved"
-              class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[var(--tote-border)] pt-2 text-[11px] text-[var(--tote-text-muted)]"
+              class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-[var(--tote-text-muted)]"
             >
               <label class="inline-flex cursor-pointer items-center gap-1.5">
                 <USwitch
@@ -735,19 +728,20 @@ async function copyConfigSnippet() {
                 />
                 <span>Write scratchpads</span>
               </label>
-              <label class="flex min-w-[180px] flex-1 items-center gap-1.5">
+              <div class="flex min-w-[180px] flex-1 items-center gap-1.5">
                 <span class="shrink-0">Collections</span>
-                <UInput
-                  :model-value="collectionInputValue(client)"
+                <USelect
+                  :model-value="selectedClientCollections(client)"
+                  :items="clientCollectionItems(client)"
+                  multiple
                   size="xs"
-                  placeholder="All (or Work, Notes)"
-                  autocomplete="off"
-                  class="w-full font-mono"
-                  @update:model-value="(val) => { collectionDrafts[client.id] = String(val) }"
-                  @blur="void commitAllowedCollections(client)"
-                  @keydown.enter.prevent="void commitAllowedCollections(client)"
+                  value-key="value"
+                  label-key="label"
+                  :aria-label="`Allowed collections for ${client.name}`"
+                  class="w-full"
+                  @update:model-value="(val) => void onClientCollectionsChange(client, val)"
                 />
-              </label>
+              </div>
             </div>
           </div>
         </div>

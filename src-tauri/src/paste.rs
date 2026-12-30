@@ -153,27 +153,37 @@ impl PasteBackend for SystemPasteBackend {
         self.suppressor.suppress_for_ms(SUPPRESS_PASTE_MS);
 
         #[cfg(target_os = "linux")]
-        if crate::clipboard::is_wayland_session() {
+        {
             let is_png = image_path
                 .extension()
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| e.eq_ignore_ascii_case("png"));
-            let png_bytes = if is_png {
-                std::fs::read(image_path).map_err(|e| ToteError::Clipboard(e.to_string()))?
-            } else {
-                let image = RustImageData::from_path(path_str)
-                    .map_err(|e| ToteError::Clipboard(e.to_string()))?;
-                image
-                    .to_png()
-                    .map_err(|e| ToteError::Clipboard(e.to_string()))?
-                    .get_bytes()
-                    .to_vec()
-            };
-            if let Some(res) = try_wayland_copy(
-                png_bytes,
-                wl_clipboard_rs::copy::MimeType::Specific("image/png".to_string()),
-            ) {
-                return res;
+
+            if crate::clipboard::is_wayland_session() {
+                let png_bytes = if is_png {
+                    std::fs::read(image_path).map_err(|e| ToteError::Clipboard(e.to_string()))?
+                } else {
+                    let image = RustImageData::from_path(path_str)
+                        .map_err(|e| ToteError::Clipboard(e.to_string()))?;
+                    image
+                        .to_png()
+                        .map_err(|e| ToteError::Clipboard(e.to_string()))?
+                        .get_bytes()
+                        .to_vec()
+                };
+                if let Some(res) = try_wayland_copy(
+                    png_bytes,
+                    wl_clipboard_rs::copy::MimeType::Specific("image/png".to_string()),
+                ) {
+                    return res;
+                }
+            } else if is_png
+                && let Ok(png_bytes) = std::fs::read(image_path)
+                && self
+                    .with_clipboard_context(|ctx| ctx.set_buffer("image/png", png_bytes.clone()))
+                    .is_ok()
+            {
+                return Ok(());
             }
         }
 
@@ -190,11 +200,20 @@ impl PasteBackend for SystemPasteBackend {
         self.suppressor.suppress_for_ms(SUPPRESS_PASTE_MS);
 
         #[cfg(target_os = "linux")]
-        if let Some(res) = try_wayland_copy(
-            png_bytes.to_vec(),
-            wl_clipboard_rs::copy::MimeType::Specific("image/png".to_string()),
-        ) {
-            return res;
+        {
+            if let Some(res) = try_wayland_copy(
+                png_bytes.to_vec(),
+                wl_clipboard_rs::copy::MimeType::Specific("image/png".to_string()),
+            ) {
+                return res;
+            }
+            // Write PNG directly to the X11 image/png atom without decoding to RGBA and re-encoding.
+            if self
+                .with_clipboard_context(|ctx| ctx.set_buffer("image/png", png_bytes.to_vec()))
+                .is_ok()
+            {
+                return Ok(());
+            }
         }
 
         self.with_clipboard_context(|ctx| {

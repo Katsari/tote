@@ -28,6 +28,13 @@ import {
   resolveTextFontSize,
 } from './types'
 
+export interface EyedropperLoupeState {
+  imgX: number
+  imgY: number
+  sampledHex: string
+  currentHex: string
+}
+
 export interface InteractiveOverlayState {
   selectedIds: ReadonlySet<string>
   editingTextId?: string | null
@@ -35,6 +42,7 @@ export interface InteractiveOverlayState {
   editingCrop?: boolean
   draftCrop?: CropRect | null
   draftTextBox?: CropRect | null
+  eyedropperLoupe?: EyedropperLoupeState | null
   accentColor: string
   displayScale: number
   isDarkTheme: boolean
@@ -1001,6 +1009,12 @@ function drawVectorAnnotation(
 ) {
   if (item.kind === 'redact' || item.kind === 'spotlight' || item.kind === 'magnifier') return
   ctx.save()
+  const itemOpacity = typeof item.opacity === 'number' && Number.isFinite(item.opacity)
+    ? Math.max(0.1, Math.min(1, item.opacity))
+    : 1
+  if (itemOpacity < 1) {
+    ctx.globalAlpha = itemOpacity
+  }
 
   if (item.kind === 'pen' || item.kind === 'highlighter') {
     if (!getStrokeFn) {
@@ -1012,7 +1026,7 @@ function drawVectorAnnotation(
       if (item.kind === 'highlighter') {
         // Use clean translucent source-over so highlights remain visible on both dark terminals
         // and light pages (including white/amber markers) without turning dark screenshots black.
-        ctx.globalAlpha = 0.36
+        ctx.globalAlpha = 0.36 * itemOpacity
       }
       ctx.fillStyle = item.color
       ctx.fill(path)
@@ -1344,6 +1358,147 @@ function drawInteractiveChrome(
   ctx.restore()
 }
 
+function drawEyedropperLoupe(
+  ctx: CanvasRenderingContext2D,
+  sampleSource: HTMLCanvasElement,
+  layout: RenderLayoutMetrics,
+  loupe: EyedropperLoupeState,
+  displayScale: number,
+) {
+  const inv = 1 / Math.max(0.08, displayScale)
+  const rawCx = loupe.imgX - layout.cropOffsetX + layout.backdropPadX
+  const rawCy = loupe.imgY - layout.cropOffsetY + layout.backdropPadY
+
+  const innerR = 34 * inv
+  const ringW = 8 * inv
+  const outerR = innerR + ringW
+  const margin = 8 * inv
+  const pillH = 18 * inv
+  const pillGap = 5 * inv
+
+  const cx = Math.max(outerR + margin, Math.min(layout.canvasWidth - outerR - margin, rawCx))
+  const cy = Math.max(outerR + margin, Math.min(layout.canvasHeight - outerR - pillH - pillGap - margin, rawCy))
+
+  ctx.save()
+
+  // Soft elevation shadow behind the circular loupe.
+  ctx.save()
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.48)'
+  ctx.shadowBlur = 14 * inv
+  ctx.shadowOffsetY = 4 * inv
+  ctx.beginPath()
+  ctx.arc(cx, cy, outerR, 0, Math.PI * 2)
+  ctx.fillStyle = '#18191b'
+  ctx.fill()
+  ctx.restore()
+
+  // Zoomed 9x9 pixel grid inside the inner circle.
+  const gridN = 9
+  const half = Math.floor(gridN / 2)
+  const cell = (innerR * 2) / gridN
+  const samplePx = Math.max(0, Math.min(sampleSource.width - 1, Math.round(loupe.imgX)))
+  const samplePy = Math.max(0, Math.min(sampleSource.height - 1, Math.round(loupe.imgY)))
+
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(cx, cy, innerR, 0, Math.PI * 2)
+  ctx.clip()
+  ctx.fillStyle = '#111214'
+  ctx.fillRect(cx - innerR, cy - innerR, innerR * 2, innerR * 2)
+
+  const rawSx = samplePx - half
+  const rawSy = samplePy - half
+  const sx = Math.max(0, rawSx)
+  const sy = Math.max(0, rawSy)
+  const sRight = Math.min(sampleSource.width, rawSx + gridN)
+  const sBottom = Math.min(sampleSource.height, rawSy + gridN)
+  const sw = sRight - sx
+  const sh = sBottom - sy
+  if (sw > 0 && sh > 0) {
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(
+      sampleSource,
+      sx,
+      sy,
+      sw,
+      sh,
+      cx - innerR + (sx - rawSx) * cell,
+      cy - innerR + (sy - rawSy) * cell,
+      sw * cell,
+      sh * cell,
+    )
+  }
+
+  // Subtle pixel gridlines.
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
+  ctx.lineWidth = Math.max(0.5, 0.75 * inv)
+  for (let i = 1; i < gridN; i++) {
+    ctx.beginPath()
+    ctx.moveTo(cx - innerR + i * cell, cy - innerR)
+    ctx.lineTo(cx - innerR + i * cell, cy + innerR)
+    ctx.moveTo(cx - innerR, cy - innerR + i * cell)
+    ctx.lineTo(cx + innerR, cy - innerR + i * cell)
+    ctx.stroke()
+  }
+
+  // Dual-contrast center target pixel square.
+  ctx.strokeStyle = '#ffffff'
+  ctx.lineWidth = 1.5 * inv
+  ctx.strokeRect(cx - cell / 2, cy - cell / 2, cell, cell)
+  ctx.strokeStyle = 'rgba(18, 20, 24, 0.85)'
+  ctx.lineWidth = 0.75 * inv
+  ctx.strokeRect(cx - cell / 2 - 1 * inv, cy - cell / 2 - 1 * inv, cell + 2 * inv, cell + 2 * inv)
+  ctx.restore()
+
+  // Split comparison ring: top half = live sampled pixel, bottom half = current active color.
+  ctx.lineWidth = ringW
+  ctx.beginPath()
+  ctx.arc(cx, cy, innerR + ringW / 2, Math.PI, Math.PI * 2)
+  ctx.strokeStyle = loupe.sampledHex
+  ctx.stroke()
+
+  ctx.beginPath()
+  ctx.arc(cx, cy, innerR + ringW / 2, 0, Math.PI)
+  ctx.strokeStyle = loupe.currentHex
+  ctx.stroke()
+
+  // Outer white + inner dark hairlines for contrast on both light and dark screenshots.
+  ctx.lineWidth = 1.25 * inv
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)'
+  ctx.beginPath()
+  ctx.arc(cx, cy, outerR, 0, Math.PI * 2)
+  ctx.stroke()
+
+  ctx.lineWidth = 1 * inv
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)'
+  ctx.beginPath()
+  ctx.arc(cx, cy, innerR, 0, Math.PI * 2)
+  ctx.stroke()
+
+  // Compact hex label below the ring.
+  const label = loupe.sampledHex.toUpperCase()
+  const fontSize = Math.round(11 * inv)
+  ctx.font = `600 ${fontSize}px "JetBrains Mono", ui-monospace, SFMono-Regular, monospace`
+  const pillW = Math.max(62 * inv, ctx.measureText(label).width + 14 * inv)
+  const pillX = cx - pillW / 2
+  const pillY = cy + outerR + pillGap
+
+  ctx.fillStyle = 'rgba(18, 20, 24, 0.92)'
+  ctx.beginPath()
+  ctx.roundRect(pillX, pillY, pillW, pillH, 4 * inv)
+  ctx.fill()
+  ctx.lineWidth = 1 * inv
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)'
+  ctx.stroke()
+
+  ctx.fillStyle = '#f0f1f2'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(label, cx, pillY + pillH / 2 + 0.5 * inv)
+
+  ctx.restore()
+}
+
 /**
  * Single rendering pipeline shared between live HiDPI canvas display and PNG/WebP/JPEG export.
  * Passing `overlay` draws zoom-invariant interactive chrome; omitting it produces clean exports.
@@ -1471,6 +1626,9 @@ export function renderDocumentToCanvas(
   // Step 3: Interactive overlay chrome (never emitted on export).
   if (overlay) {
     drawInteractiveChrome(outCtx, doc, naturalW, naturalH, layout, overlay)
+    if (overlay.eyedropperLoupe) {
+      drawEyedropperLoupe(outCtx, redactedBase, layout, overlay.eyedropperLoupe, overlay.displayScale)
+    }
   }
 
   return layout
@@ -1482,12 +1640,13 @@ export async function exportDocumentBytes(
   getStrokeFn: FreehandStrokeFn | null,
   format: ExportImageFormat = 'png',
   quality = 0.92,
+  reuseCache?: EditorRendererCache,
 ): Promise<{ bytes: Uint8Array, width: number, height: number, mime: string }> {
   if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
     throw new Error('Image is not loaded yet')
   }
   const exportCanvas = document.createElement('canvas')
-  const cache = new EditorRendererCache()
+  const cache = reuseCache ?? new EditorRendererCache()
   // JPEG does not support alpha; composite transparent screenshots onto a clean white surface.
   const opaqueBg = format === 'jpg' ? '#ffffff' : undefined
   const layout = renderDocumentToCanvas(exportCanvas, img, doc, getStrokeFn, cache, undefined, opaqueBg)
@@ -1513,7 +1672,9 @@ export async function exportDocumentBytes(
     }
   }
   finally {
-    cache.clear()
+    if (!reuseCache) {
+      cache.clear()
+    }
     releaseCanvas(exportCanvas)
   }
 }

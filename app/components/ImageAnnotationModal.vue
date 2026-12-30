@@ -44,12 +44,16 @@ const hydratedClip = ref<Clip | null>(null)
 const loadingImage = ref(false)
 const loadError = ref<string | null>(null)
 const saving = ref(false)
+const copying = ref(false)
+const copied = ref(false)
+const exporting = ref(false)
 const stageReady = ref(false)
 const confirmDiscardOpen = ref(false)
 const confirmFlattenOpen = ref(false)
 
 let closingModal = false
 let closeTimer: ReturnType<typeof setTimeout> | null = null
+let copiedTimer: ReturnType<typeof setTimeout> | null = null
 let windowExpanded = false
 let loadToken = 0
 let ownsObjectUrl = false
@@ -300,6 +304,7 @@ const pendingTextOverlayStyle = computed(() => {
     backgroundColor: styleDef.hasBacking
       ? (darkBacking ? 'rgba(18, 20, 24, 0.90)' : 'rgba(255, 255, 255, 0.94)')
       : 'transparent',
+    opacity: String(editor.activeOpacity.value),
     padding: `${padYPx}px ${padXPx}px`,
     borderRadius: styleDef.hasBacking ? `${Math.max(4, Math.round(8 * scale))}px` : '2px',
   }
@@ -330,13 +335,41 @@ function handleTextBlur() {
   editor.commitPendingText()
 }
 
+function clearCopiedTimer() {
+  if (copiedTimer) {
+    clearTimeout(copiedTimer)
+    copiedTimer = null
+  }
+}
+
+function nextPaintFrame(): Promise<void> {
+  if (typeof requestAnimationFrame === 'undefined') return Promise.resolve()
+  return new Promise(resolve => requestAnimationFrame(() => resolve()))
+}
+
 async function copyFlattenedToClipboard() {
-  if (!imageElRef.value || saving.value) return
+  if (!imageElRef.value || saving.value || copying.value || exporting.value) return
   if (editor.pendingText.value) editor.commitPendingText()
+  copying.value = true
+  copied.value = false
+  clearCopiedTimer()
   try {
+    await nextPaintFrame()
     const strokeFn = await editor.ensureFreehandLoaded()
-    const rendered = await exportDocumentBytes(imageElRef.value, editor.doc.value, strokeFn, 'png')
+    const rendered = await exportDocumentBytes(
+      imageElRef.value,
+      editor.doc.value,
+      strokeFn,
+      'png',
+      0.92,
+      editor.getRendererCache(),
+    )
     await bridge.copyImageBytes(rendered.bytes)
+    copied.value = true
+    copiedTimer = setTimeout(() => {
+      copied.value = false
+      copiedTimer = null
+    }, 1400)
     toast.add({ title: 'Copied flattened image to clipboard' })
   }
   catch (err) {
@@ -346,14 +379,26 @@ async function copyFlattenedToClipboard() {
       color: 'error',
     })
   }
+  finally {
+    copying.value = false
+  }
 }
 
 async function exportImageFile(format: ExportImageFormat) {
-  if (!imageElRef.value || saving.value) return
+  if (!imageElRef.value || saving.value || exporting.value) return
   if (editor.pendingText.value) editor.commitPendingText()
+  exporting.value = true
   try {
+    await nextPaintFrame()
     const strokeFn = await editor.ensureFreehandLoaded()
-    const rendered = await exportDocumentBytes(imageElRef.value, editor.doc.value, strokeFn, format)
+    const rendered = await exportDocumentBytes(
+      imageElRef.value,
+      editor.doc.value,
+      strokeFn,
+      format,
+      0.92,
+      editor.getRendererCache(),
+    )
     const savedPath = await bridge.saveExportedImageFile({
       bytes: rendered.bytes,
       extension: format,
@@ -369,15 +414,27 @@ async function exportImageFile(format: ExportImageFormat) {
       color: 'error',
     })
   }
+  finally {
+    exporting.value = false
+  }
 }
 
 async function saveAnnotated(mode: 'save' | 'copy-paste' | 'new-clip' | 'flatten') {
-  if (!props.clip || !imageElRef.value || saving.value) return
+  if (!props.clip || !imageElRef.value || saving.value || exporting.value) return
   if (editor.pendingText.value) editor.commitPendingText()
   saving.value = true
+  const saveStartedAt = Date.now()
   try {
+    await nextPaintFrame()
     const strokeFn = await editor.ensureFreehandLoaded()
-    const rendered = await exportDocumentBytes(imageElRef.value, editor.doc.value, strokeFn, 'png')
+    const rendered = await exportDocumentBytes(
+      imageElRef.value,
+      editor.doc.value,
+      strokeFn,
+      'png',
+      0.92,
+      editor.getRendererCache(),
+    )
     const flattenPermanently = mode === 'flatten'
     const saveAsNewClip = mode === 'new-clip'
     const annotationsJson = flattenPermanently || saveAsNewClip
@@ -398,10 +455,11 @@ async function saveAnnotated(mode: 'save' | 'copy-paste' | 'new-clip' | 'flatten
     emit('saved', updated)
     editor.markSavedBaseline()
 
+    const alreadyInHistory = saveAsNewClip && (updated.id === props.clip.id || updated.createdAt < saveStartedAt - 2000)
     const title = mode === 'copy-paste'
       ? 'Saved and pasted'
-      : mode === 'new-clip'
-        ? 'Saved as new clip'
+      : saveAsNewClip
+        ? (alreadyInHistory ? 'Already in history' : 'Saved as new clip')
         : mode === 'flatten'
           ? 'Flattened permanently'
           : 'Saved changes'
@@ -462,6 +520,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearCloseTimer()
+  clearCopiedTimer()
   window.removeEventListener('keydown', onWindowKeydown, true)
   window.removeEventListener('keyup', onWindowKeyup, true)
   window.removeEventListener('blur', onWindowBlur)
@@ -497,6 +556,9 @@ onBeforeUnmount(() => {
           :has-saved-original="hasSavedOriginal"
           :has-unsaved-changes="editor.hasUnsavedChanges.value"
           :saving="saving"
+          :copying="copying"
+          :copied="copied"
+          :exporting="exporting"
           :disabled="!imageObjUrl || editor.naturalWidth.value <= 0"
           :save-menu-open="editor.saveMenuOpen.value"
           @close="handleRequestClose()"
@@ -555,6 +617,7 @@ onBeforeUnmount(() => {
               @pointerdown="editor.handleCanvasPointerDown"
               @pointermove="editor.handleCanvasPointerMove"
               @pointerup="editor.handleCanvasPointerUp"
+              @pointerleave="editor.handleCanvasPointerLeave"
               @pointercancel="editor.cancelInteraction()"
               @dblclick="editor.handleCanvasDblClick"
             />
@@ -626,6 +689,9 @@ onBeforeUnmount(() => {
             :active-tool="editor.activeTool.value"
             :last-focus-tool="editor.lastFocusTool.value"
             :active-color="editor.activeColor.value"
+            :active-opacity="editor.activeOpacity.value"
+            :previous-color="editor.previousColor.value"
+            :recent-colors="editor.recentColors.value"
             :active-stroke-size="editor.activeStrokeSize.value"
             :active-text-size="editor.activeTextSize.value"
             :active-text-style="editor.activeTextStyle.value"
@@ -651,6 +717,10 @@ onBeforeUnmount(() => {
             @select-tool="tool => editor.selectTool(tool)"
             @set-color="hex => editor.setColor(hex, false)"
             @set-color-live="hex => editor.setColor(hex, true)"
+            @commit-recent-color="hex => editor.recordRecentColor(hex)"
+            @restore-previous-color="editor.restorePreviousColor()"
+            @set-opacity="val => editor.setOpacity(val, false)"
+            @set-opacity-live="val => editor.setOpacity(val, true)"
             @toggle-eyedropper="editor.toggleEyedropper()"
             @set-stroke-size="sz => editor.setStrokeSize(sz)"
             @set-text-size="sz => editor.setTextSize(sz)"
@@ -678,42 +748,62 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Unsaved Changes Guard -->
-      <UModal v-model:open="confirmDiscardOpen" title="Discard unsaved edits?">
-        <template #body>
-          <p class="text-xs text-[var(--tote-text-muted)]">
-            Your latest changes have not been saved to this clip yet.
-          </p>
-        </template>
-        <template #footer>
-          <div class="flex w-full items-center justify-end gap-2">
-            <UButton size="xs" color="neutral" variant="ghost" @click="confirmDiscardOpen = false">
-              Keep editing
-            </UButton>
-            <UButton size="xs" color="error" variant="soft" @click="performClose()">
-              Discard
-            </UButton>
-            <UButton size="xs" color="primary" variant="solid" @click="confirmDiscardOpen = false; void saveAnnotated('save')">
-              Save &amp; close
-            </UButton>
+      <UModal
+        v-model:open="confirmDiscardOpen"
+        title="Discard unsaved edits?"
+        description="Your latest changes have not been saved to this clip yet."
+        :ui="{ content: 'max-w-sm overflow-hidden rounded-lg border border-[var(--tote-border-strong)] bg-[var(--tote-surface)] p-5 shadow-none' }"
+      >
+        <template #content>
+          <div class="flex flex-col gap-4 text-[var(--tote-text)]">
+            <div class="flex flex-col gap-1">
+              <h3 class="text-sm font-semibold tracking-[-0.01em]">
+                Discard unsaved edits?
+              </h3>
+              <p class="text-xs leading-relaxed text-[var(--tote-text-muted)]">
+                Your latest changes have not been saved to this clip yet.
+              </p>
+            </div>
+            <div class="flex items-center justify-end gap-2">
+              <UButton size="xs" color="neutral" variant="ghost" @click="confirmDiscardOpen = false">
+                Keep editing
+              </UButton>
+              <UButton size="xs" color="error" variant="soft" @click="performClose()">
+                Discard
+              </UButton>
+              <UButton size="xs" color="primary" variant="solid" @click="confirmDiscardOpen = false; void saveAnnotated('save')">
+                Save &amp; close
+              </UButton>
+            </div>
           </div>
         </template>
       </UModal>
 
       <!-- Flatten Permanently Confirmation -->
-      <UModal v-model:open="confirmFlattenOpen" title="Flatten permanently?">
-        <template #body>
-          <p class="text-xs text-[var(--tote-text-muted)]">
-            Flattening merges every annotation and redaction into the image file and deletes the saved original from Tote. You cannot move shapes or revert to the original afterward.
-          </p>
-        </template>
-        <template #footer>
-          <div class="flex w-full items-center justify-end gap-2">
-            <UButton size="xs" color="neutral" variant="ghost" @click="confirmFlattenOpen = false">
-              Cancel
-            </UButton>
-            <UButton size="xs" color="error" variant="solid" :loading="saving" @click="confirmFlattenOpen = false; void saveAnnotated('flatten')">
-              Flatten permanently
-            </UButton>
+      <UModal
+        v-model:open="confirmFlattenOpen"
+        title="Flatten permanently?"
+        description="Flattening merges every annotation and redaction into the image file and deletes the saved original from Tote."
+        :ui="{ content: 'max-w-sm overflow-hidden rounded-lg border border-[var(--tote-border-strong)] bg-[var(--tote-surface)] p-5 shadow-none' }"
+      >
+        <template #content>
+          <div class="flex flex-col gap-4 text-[var(--tote-text)]">
+            <div class="flex flex-col gap-1">
+              <h3 class="text-sm font-semibold tracking-[-0.01em]">
+                Flatten permanently?
+              </h3>
+              <p class="text-xs leading-relaxed text-[var(--tote-text-muted)]">
+                Flattening merges every annotation and redaction into the image file and deletes the saved original from Tote. You cannot move shapes or revert to the original afterward.
+              </p>
+            </div>
+            <div class="flex items-center justify-end gap-2">
+              <UButton size="xs" color="neutral" variant="ghost" @click="confirmFlattenOpen = false">
+                Cancel
+              </UButton>
+              <UButton size="xs" color="error" variant="solid" :loading="saving" @click="confirmFlattenOpen = false; void saveAnnotated('flatten')">
+                Flatten permanently
+              </UButton>
+            </div>
           </div>
         </template>
       </UModal>

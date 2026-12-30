@@ -9,9 +9,11 @@ import {
   type CropRect,
   DEFAULT_BACKDROP,
   DEFAULT_TEXT_FONT_SIZE,
+  EDITOR_COLOR_PRESETS,
   type EditorDocumentState,
   type EditorHistory,
   EditorRendererCache,
+  type EyedropperLoupeState,
   type FreehandStrokeFn,
   type MagnifierZoom,
   type RedactMode,
@@ -19,6 +21,7 @@ import {
   type StepStyleId,
   type TextStyleId,
   clampCropRect,
+  clampOpacity,
   clampTextFontSize,
   computeRenderLayout,
   constrainLineToAngle,
@@ -59,6 +62,7 @@ export interface PendingTextState {
 export interface EditorToolPrefs {
   tool: AnnotationTool
   color: string
+  opacity: number
   strokeSize: number
   textSize: number
   textStyle: TextStyleId
@@ -119,7 +123,8 @@ export function useImageEditor(options: {
 }) {
   const prefs = useLocalStorage<EditorToolPrefs>('tote:image-editor-prefs:v2', {
     tool: 'arrow',
-    color: '#a985e6',
+    color: '#ef4444',
+    opacity: 1,
     strokeSize: 6,
     textSize: DEFAULT_TEXT_FONT_SIZE,
     textStyle: 'clean',
@@ -132,6 +137,7 @@ export function useImageEditor(options: {
     spotlightShape: 'rect',
     magnifierZoom: 2,
   })
+  const recentColors = useLocalStorage<string[]>('tote:image-editor-recent-colors:v1', [])
 
   const activeTool = computed<AnnotationTool>({
     get: () => prefs.value.tool,
@@ -140,6 +146,10 @@ export function useImageEditor(options: {
   const activeColor = computed<string>({
     get: () => prefs.value.color,
     set: (v) => { prefs.value.color = v },
+  })
+  const activeOpacity = computed<number>({
+    get: () => clampOpacity(prefs.value.opacity ?? 1),
+    set: (v) => { prefs.value.opacity = clampOpacity(v) },
   })
   const activeStrokeSize = computed<number>({
     get: () => prefs.value.strokeSize,
@@ -193,6 +203,8 @@ export function useImageEditor(options: {
   const colorPopoverOpen = ref(false)
   const saveMenuOpen = ref(false)
   const eyedropperActive = ref(false)
+  const eyedropperHover = ref<{ imgX: number, imgY: number, sampledHex: string } | null>(null)
+  const previousColor = ref<string>(prefs.value.color.toLowerCase() === '#a985e6' ? '#ef4444' : '#a985e6')
   const spaceHeld = ref(false)
 
   const history = ref<EditorHistory>(createHistory())
@@ -313,6 +325,14 @@ export function useImageEditor(options: {
       : doc.value
 
     const { accent, isDark } = resolveThemeAccent()
+    const eyedropperLoupe: EyedropperLoupeState | null = eyedropperActive.value && eyedropperHover.value
+      ? {
+          imgX: eyedropperHover.value.imgX,
+          imgY: eyedropperHover.value.imgY,
+          sampledHex: eyedropperHover.value.sampledHex,
+          currentHex: activeColor.value,
+        }
+      : null
     renderDocumentToCanvas(canvas, img, renderDoc, getStrokeFn, rendererCache, {
       selectedIds: selectedIds.value,
       editingTextId: pendingText.value?.id ?? null,
@@ -320,6 +340,7 @@ export function useImageEditor(options: {
       editingCrop: editingCrop.value,
       draftCrop: draftCrop.value,
       draftTextBox: draftTextBox.value,
+      eyedropperLoupe,
       accentColor: accent,
       displayScale: displayScale.value,
       isDarkTheme: isDark,
@@ -382,6 +403,7 @@ export function useImageEditor(options: {
     colorPopoverOpen.value = false
     saveMenuOpen.value = false
     eyedropperActive.value = false
+    eyedropperHover.value = null
     spaceHeld.value = false
     zoomMode.value = 'fit'
     customZoom.value = 1
@@ -400,6 +422,7 @@ export function useImageEditor(options: {
   function selectTool(tool: AnnotationTool) {
     if (pendingText.value) commitPendingText()
     eyedropperActive.value = false
+    eyedropperHover.value = null
     colorPopoverOpen.value = false
     saveMenuOpen.value = false
     activeTool.value = tool
@@ -416,7 +439,11 @@ export function useImageEditor(options: {
   function toggleEyedropper() {
     colorPopoverOpen.value = false
     eyedropperActive.value = !eyedropperActive.value
+    if (!eyedropperActive.value) {
+      eyedropperHover.value = null
+    }
     updateRestCursor()
+    scheduleRender()
   }
 
   function stepNextBadge(delta: 1 | -1) {
@@ -497,6 +524,12 @@ export function useImageEditor(options: {
     if ('color' in item && item.color) {
       activeColor.value = item.color
     }
+    if ('opacity' in item) {
+      activeOpacity.value = clampOpacity(item.opacity ?? 1)
+    }
+    else if (item.kind !== 'redact' && item.kind !== 'spotlight' && item.kind !== 'magnifier') {
+      activeOpacity.value = 1
+    }
     if (item.kind === 'text') {
       activeTextSize.value = resolveTextFontSize(item)
       activeTextStyle.value = item.textStyle ?? 'clean'
@@ -547,16 +580,50 @@ export function useImageEditor(options: {
     }
   }
 
+  function recordRecentColor(hex: string) {
+    const normalized = hex.trim().toLowerCase()
+    if (!/^#[0-9a-f]{6}$/.test(normalized)) return
+    if (EDITOR_COLOR_PRESETS.some(p => p.toLowerCase() === normalized)) return
+    recentColors.value = [normalized, ...recentColors.value.filter(c => c.toLowerCase() !== normalized)].slice(0, 6)
+  }
+
   function setColor(hex: string, coalesce = false) {
-    activeColor.value = hex
+    const normalized = hex.trim().toLowerCase()
+    if (!/^#[0-9a-f]{6}$/.test(normalized)) return
+    const prev = activeColor.value.toLowerCase()
+    const isOngoingLiveDrag = coalesce && lastCoalesceKey === 'color-picker' && Date.now() - lastCoalesceAt <= COALESCE_WINDOW_MS
+    if (normalized !== prev && !isOngoingLiveDrag) {
+      previousColor.value = activeColor.value
+    }
+    activeColor.value = normalized
+    if (!coalesce) {
+      recordRecentColor(normalized)
+    }
     applySelectedUpdate((it) => {
       if (it.kind === 'redact') {
-        return it.mode === 'solid' ? { ...it, color: hex } : it
+        return it.mode === 'solid' ? { ...it, color: normalized } : it
       }
       if (it.kind === 'spotlight') return it
-      if (it.kind === 'magnifier') return { ...it, borderColor: hex }
-      return { ...it, color: hex }
+      if (it.kind === 'magnifier') return { ...it, borderColor: normalized }
+      return { ...it, color: normalized }
     }, coalesce ? 'color-picker' : undefined)
+  }
+
+  function restorePreviousColor() {
+    setColor(previousColor.value, false)
+  }
+
+  function setOpacity(value: number, coalesce = false) {
+    const clamped = clampOpacity(value)
+    activeOpacity.value = clamped
+    applySelectedUpdate((it) => {
+      if (it.kind === 'redact' || it.kind === 'spotlight' || it.kind === 'magnifier') return it
+      if (clamped >= 1) {
+        const { opacity: _opacity, ...rest } = it
+        return rest
+      }
+      return { ...it, opacity: clamped }
+    }, coalesce ? 'opacity-slider' : undefined)
   }
 
   function setStrokeSize(size: number) {
@@ -761,6 +828,7 @@ export function useImageEditor(options: {
         && existing.kind === 'text'
         && existing.text === trimmed
         && existing.color === activeColor.value
+        && clampOpacity(existing.opacity ?? 1) === activeOpacity.value
         && resolveTextFontSize(existing) === activeTextSize.value
         && (existing.textStyle ?? 'clean') === activeTextStyle.value
       ) {
@@ -774,6 +842,7 @@ export function useImageEditor(options: {
               ...it,
               text: trimmed,
               color: activeColor.value,
+              ...(activeOpacity.value < 1 ? { opacity: activeOpacity.value } : { opacity: undefined }),
               fontSize: activeTextSize.value,
               textStyle: activeTextStyle.value,
             }
@@ -793,6 +862,7 @@ export function useImageEditor(options: {
       kind: 'text',
       color: activeColor.value,
       size: activeStrokeSize.value,
+      ...(activeOpacity.value < 1 ? { opacity: activeOpacity.value } : {}),
       fontSize: activeTextSize.value,
       textStyle: activeTextStyle.value,
       x: current.x,
@@ -928,10 +998,12 @@ export function useImageEditor(options: {
     // Eyedropper color sampling from screenshot.
     if (eyedropperActive.value && options.imageElRef.value) {
       event.preventDefault()
-      const sampled = samplePixelColorFromImage(options.imageElRef.value, pt.x, pt.y)
-      if (sampled) setColor(sampled)
+      const sampled = eyedropperHover.value?.sampledHex ?? samplePixelColorFromImage(options.imageElRef.value, pt.x, pt.y)
+      if (sampled) setColor(sampled, false)
       eyedropperActive.value = false
+      eyedropperHover.value = null
       updateRestCursor()
+      scheduleRender()
       return
     }
 
@@ -1041,6 +1113,7 @@ export function useImageEditor(options: {
         kind: 'step',
         color: activeColor.value,
         size: activeStrokeSize.value,
+        ...(activeOpacity.value < 1 ? { opacity: activeOpacity.value } : {}),
         x: pt.x,
         y: pt.y,
         number: nextStepBadge.value,
@@ -1068,12 +1141,15 @@ export function useImageEditor(options: {
     options.canvasRef.value?.setPointerCapture?.(event.pointerId)
     interaction = { kind: 'draw', originX: pt.x, originY: pt.y }
 
+    const opacityProp = activeOpacity.value < 1 ? { opacity: activeOpacity.value } : {}
+
     if (activeTool.value === 'pen' || activeTool.value === 'highlighter') {
       draftItem.value = {
         id: nextId(),
         kind: activeTool.value,
         color: activeColor.value,
         size: activeStrokeSize.value,
+        ...opacityProp,
         points: [[pt.x, pt.y, event.pressure || 0.5]],
       }
     }
@@ -1083,6 +1159,7 @@ export function useImageEditor(options: {
         kind: activeTool.value,
         color: activeColor.value,
         size: activeStrokeSize.value,
+        ...opacityProp,
         x1: pt.x,
         y1: pt.y,
         x2: pt.x,
@@ -1096,6 +1173,7 @@ export function useImageEditor(options: {
         kind: activeTool.value,
         color: activeColor.value,
         size: activeStrokeSize.value,
+        ...opacityProp,
         x: pt.x,
         y: pt.y,
         w: 0,
@@ -1506,9 +1584,26 @@ export function useImageEditor(options: {
     }
   }
 
+  function handleCanvasPointerLeave() {
+    if (eyedropperHover.value) {
+      eyedropperHover.value = null
+      updateRestCursor()
+      scheduleRender()
+    }
+  }
+
   function updateHoverCursor(event: PointerEvent) {
     if (eyedropperActive.value) {
-      activeCursor.value = 'crosshair'
+      const pt = clientToImageCoords(event.clientX, event.clientY)
+      if (pt && options.imageElRef.value) {
+        const sampledHex = samplePixelColorFromImage(options.imageElRef.value, pt.x, pt.y) ?? activeColor.value
+        eyedropperHover.value = { imgX: pt.x, imgY: pt.y, sampledHex }
+        activeCursor.value = 'none'
+        scheduleRender()
+      }
+      else {
+        activeCursor.value = 'crosshair'
+      }
       return
     }
     if (spaceHeld.value) {
@@ -1619,7 +1714,9 @@ export function useImageEditor(options: {
       }
       if (eyedropperActive.value) {
         eyedropperActive.value = false
+        eyedropperHover.value = null
         updateRestCursor()
+        scheduleRender()
         return
       }
       if (colorPopoverOpen.value) {
@@ -1766,9 +1863,16 @@ export function useImageEditor(options: {
     return getStrokeFn
   }
 
+  function getRendererCache(): EditorRendererCache {
+    return rendererCache
+  }
+
   return {
     activeTool,
     activeColor,
+    activeOpacity,
+    previousColor,
+    recentColors,
     activeStrokeSize,
     activeTextSize,
     activeTextStyle,
@@ -1812,6 +1916,7 @@ export function useImageEditor(options: {
     activeCursor,
     ensureFreehandLoaded,
     getStrokeEngine,
+    getRendererCache,
     scheduleRender,
     renderNow,
     resetWithState,
@@ -1824,6 +1929,9 @@ export function useImageEditor(options: {
     handleStageWheel,
     imageToStageOverlayPosition,
     setColor,
+    setOpacity,
+    recordRecentColor,
+    restorePreviousColor,
     setStrokeSize,
     setTextSize,
     setTextStyle,
@@ -1848,6 +1956,7 @@ export function useImageEditor(options: {
     handleCanvasPointerDown,
     handleCanvasPointerMove,
     handleCanvasPointerUp,
+    handleCanvasPointerLeave,
     handleCanvasDblClick,
     cancelInteraction,
     handleWindowBlur,

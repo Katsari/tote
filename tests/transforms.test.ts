@@ -362,6 +362,90 @@ describe('fixWrappedLines and looksWrappedTerminalText', () => {
     )
   })
 
+  it('preserves numbered lists, nested bullets, headings, and fenced code when unwrapping terminal output', () => {
+    const terminalList = [
+      '  Qué hacer ahora mismo',
+      '',
+      '  1. Avisa en el foro explicando que ya descartaste a cavymaster (y si quedó herido, ofrézcanle',
+      '  vendaje/disculpa para que no te denuncien) y que por el Anuario de las 16:23 es 100% seguro',
+      '  RemusEverlost o Zeranual.',
+      '  2. Que alguien sano del pueblo con 5 PA ataque a RemusEverlost HOY (antes del ataque nocturno, para',
+      '  que mañana Día 8 no devore a nadie):',
+      '      • Si muere: listo, caso cerrado, era RemusEverlost.',
+      '      • Si sobrevive: queda confirmado al 100% por descarte que es Zeranual, y otro ciudadano lo remata',
+      '      con 5 PA hoy mismo.',
+    ].join('\n')
+
+    const unwrapped = fixWrappedLines(terminalList)
+    expect(unwrapped).toBe([
+      'Qué hacer ahora mismo',
+      '',
+      '1. Avisa en el foro explicando que ya descartaste a cavymaster (y si quedó herido, ofrézcanle vendaje/disculpa para que no te denuncien) y que por el Anuario de las 16:23 es 100% seguro RemusEverlost o Zeranual.',
+      '2. Que alguien sano del pueblo con 5 PA ataque a RemusEverlost HOY (antes del ataque nocturno, para que mañana Día 8 no devore a nadie):',
+      '    • Si muere: listo, caso cerrado, era RemusEverlost.',
+      '    • Si sobrevive: queda confirmado al 100% por descarte que es Zeranual, y otro ciudadano lo remata con 5 PA hoy mismo.',
+    ].join('\n'))
+    expect(looksWrappedTerminalText(terminalList)).toBe(true)
+    expect(looksWrappedTerminalText(unwrapped)).toBe(false)
+  })
+
+  it('preserves multi-level nested bullets, box-drawing rules, and TUI status lines', () => {
+    const sample = [
+      '  1. #1 cavymaster (apenas entre al pueblo):',
+      '      • Sigue siendo el perfil más fuerte: 505 canibalismos, Vodka, 2 denuncias ("Juega siempre solo"),',
+      '      online exacto a las 16:20.',
+      '',
+      '  ──────',
+      '  En resumen',
+      '',
+      '  No gastes tus PA todavía. Guarda 5 PA, coordina en el foro para tener respaldo, vigila si cavymaster',
+      '  entra al pueblo.',
+      '',
+      '────────────────────────────────────────────────────────────',
+      '> perfecto. otra cosa, hay dos ghoul, no? Alostsoul11 murio hoy o ayer?',
+      '  ▸ 📎 3 image(s) (107 KB)  (ctrl+o to expand)',
+      '',
+      '○ Thought for 18.3s (Initial hypothesis...)',
+      '● Explored 1 file (LogController.php) (ctrl+o to expand)',
+      '',
+      '  1. Alostsoul11 murió HOY (Día 7) a las 2:08 en [-1/3].',
+      '      • En el Optimizer aparece bajo "DÍA 6" porque ese listado muestra los días sobrevividos (Día',
+      '      actual - 1 = 6). Las 3 muertes de esa lista ocurrieron hoy Día 7:',
+      '          • 2:08 — Alostsoul11 devorado en [-1/3].',
+      '          • 5:08 — OreoMcflurry ejecutado como ghoul por cavymaster en el pueblo.',
+    ].join('\n')
+
+    expect(fixWrappedLines(sample)).toBe([
+      '1. #1 cavymaster (apenas entre al pueblo):',
+      '    • Sigue siendo el perfil más fuerte: 505 canibalismos, Vodka, 2 denuncias ("Juega siempre solo"), online exacto a las 16:20.',
+      '',
+      '──────',
+      'En resumen',
+      '',
+      'No gastes tus PA todavía. Guarda 5 PA, coordina en el foro para tener respaldo, vigila si cavymaster entra al pueblo.',
+      '',
+      '────────────────────────────────────────────────────────────',
+      '> perfecto. otra cosa, hay dos ghoul, no? Alostsoul11 murio hoy o ayer?',
+      '  ▸ 📎 3 image(s) (107 KB)  (ctrl+o to expand)',
+      '',
+      '○ Thought for 18.3s (Initial hypothesis...)',
+      '● Explored 1 file (LogController.php) (ctrl+o to expand)',
+      '',
+      '1. Alostsoul11 murió HOY (Día 7) a las 2:08 en [-1/3].',
+      '    • En el Optimizer aparece bajo "DÍA 6" porque ese listado muestra los días sobrevividos (Día actual - 1 = 6). Las 3 muertes de esa lista ocurrieron hoy Día 7:',
+      '        • 2:08 — Alostsoul11 devorado en [-1/3].',
+      '        • 5:08 — OreoMcflurry ejecutado como ghoul por cavymaster en el pueblo.',
+    ].join('\n'))
+  })
+
+  it('keeps spaces after sentence periods before numbers while still joining broken file extensions', () => {
+    expect(fixWrappedLines('Finished in 2025.\n2026 started well.')).toBe('Finished in 2025. 2026 started well.')
+    expect(fixWrappedLines('Tote_0.1.0.\ndeb')).toBe('Tote_0.1.0.deb')
+    expect(fixWrappedLines('# Title\nFirst paragraph\nline two\n```sh\necho one\necho two\n```')).toBe(
+      '# Title\nFirst paragraph line two\n```sh\necho one\necho two\n```',
+    )
+  })
+
   it('detects terminal-wrapped text and rejects single lines, JSON, YAML, and code', () => {
     expect(looksWrappedTerminalText('foo/\n    bar')).toBe(true)
     expect(

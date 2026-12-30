@@ -6,6 +6,7 @@ import {
   type AnnotationItem,
   clampBackdropPadding,
   clampCropRect,
+  clampOpacity,
   clampTextFontSize,
   computeArrowHead,
   computeBackdropCanvasSize,
@@ -282,6 +283,20 @@ describe('imageEditor helpers', () => {
     expect(corrupted.backdrop.padding).toBe(120)
     expect(corrupted.backdrop.frameRatio).toBe('4:3')
     expect(corrupted.backdrop.grain).toBe(false)
+
+    // Opacity clamps cleanly and omits 100% default on parse.
+    expect(clampOpacity(0.02)).toBe(0.1)
+    expect(clampOpacity(0.65)).toBe(0.65)
+    expect(clampOpacity(1.4)).toBe(1)
+    expect(clampOpacity(Number.NaN)).toBe(1)
+    const withOpacity = parseEditorState(JSON.stringify({
+      annotations: [
+        { id: 'r1', kind: 'rect', color: '#a985e6', size: 4, opacity: 0.45, x: 0, y: 0, w: 40, h: 30 },
+        { id: 'r2', kind: 'rect', color: '#a985e6', size: 4, opacity: 1, x: 0, y: 0, w: 40, h: 30 },
+      ],
+    }))
+    expect(withOpacity.annotations[0]?.kind === 'rect' && withOpacity.annotations[0].opacity).toBe(0.45)
+    expect(withOpacity.annotations[1]?.kind === 'rect' && withOpacity.annotations[1].opacity).toBeUndefined()
   })
 
   it('samples average edge color from image pixel buffers', () => {
