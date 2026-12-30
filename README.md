@@ -25,7 +25,7 @@
 
 **A fast, local-first clipboard manager, screenshot annotator, and scratchpad for Linux and Windows.** Everything stays on your device, with encrypted backups when you switch machines.
 
-https://github.com/user-attachments/assets/1b4e6373-3fcc-403b-9ed2-bdcdc48cea74
+https://github.com/user-attachments/assets/0963d157-8c16-46ae-9fa4-b8d10d49cb60
 
 ## Features
 
