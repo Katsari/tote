@@ -764,22 +764,19 @@ const MAGNIFIER_ZOOMS: MagnifierZoom[] = [2, 2.5, 3]
               </UButton>
             </div>
 
-            <div class="flex flex-col gap-1.5">
-              <span class="text-[11px] text-[var(--tote-text-muted)]">Studio mesh</span>
-              <div class="grid grid-cols-4 gap-1.5">
-                <UTooltip v-for="grad in BACKDROP_GRADIENTS" :key="grad.id" :text="grad.label">
-                  <button
-                    type="button"
-                    class="h-8 w-full cursor-pointer rounded-sm border transition-transform hover:scale-[1.03]"
-                    :class="backdrop.kind === 'gradient' && backdrop.gradientId === grad.id
-                      ? 'border-[var(--tote-accent)] ring-1 ring-[var(--tote-accent)]'
-                      : 'border-[var(--tote-border-strong)]'"
-                    :style="{ background: grad.css }"
-                    :aria-label="grad.label"
-                    @click="emit('update-backdrop', { kind: 'gradient', gradientId: grad.id })"
-                  />
-                </UTooltip>
-              </div>
+            <div class="grid grid-cols-4 gap-1.5">
+              <UTooltip v-for="grad in BACKDROP_GRADIENTS" :key="grad.id" :text="grad.label">
+                <button
+                  type="button"
+                  class="h-8 w-full cursor-pointer rounded-sm border transition-transform hover:scale-[1.03]"
+                  :class="backdrop.kind === 'gradient' && backdrop.gradientId === grad.id
+                    ? 'border-[var(--tote-accent)] ring-1 ring-[var(--tote-accent)]'
+                    : 'border-[var(--tote-border-strong)]'"
+                  :style="{ background: grad.css }"
+                  :aria-label="grad.label"
+                  @click="emit('update-backdrop', { kind: 'gradient', gradientId: grad.id })"
+                />
+              </UTooltip>
             </div>
 
             <div v-if="backdrop.kind === 'solid'" class="pt-0.5">

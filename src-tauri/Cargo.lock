@@ -5600,6 +5600,7 @@ dependencies = [
  "clipboard-rs",
  "flate2",
  "hex",
+ "image",
  "ksni",
  "libc",
  "oar-ocr",

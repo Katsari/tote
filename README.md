@@ -31,7 +31,7 @@ https://github.com/user-attachments/assets/1b4e6373-3fcc-403b-9ed2-bdcdc48cea74
 
 - 🔍 **Search and paste under your cursor:** Opens right at your cursor so you stay where you are working. Search text, code, files, links, and colors (`Enter` to paste, `Ctrl+Enter` to copy, `1` to `9` to quick paste, or drag and drop).
 - 🔤 **Offline OCR:** Reads text from screenshots on your device so you can search and copy text inside images.
-- ✏️ **Screenshot annotation:** Edit any screenshot in your history (`Ctrl+E`) with curved arrows, boxes, ellipses, freehand ink, step badges, multi-line labels, blur/pixelate/solid redactions, spotlight, magnifier, interactive crop, and studio mesh backdrops with adjustable frame width. Edits stay re-editable in Tote history until you flatten or revert, and every copy, paste, or PNG/WebP/JPEG export outputs flattened pixels.
+- ✏️ **Screenshot annotation:** Edit any screenshot in your history (`Ctrl+E`) with curved arrows, boxes, ellipses, freehand ink, step badges, multi-line labels, blur/pixelate/solid redactions, spotlight, magnifier, interactive crop, and gradient backdrops with adjustable frame width. Edits stay re-editable in Tote history until you flatten or revert, and every copy, paste, or PNG/WebP/JPEG export outputs flattened pixels.
 - 🛠️ **Transforms and editing:** Run 10 offline text and code transforms with Undo, and edit code in 12+ languages.
 - ✨ **Optional AI actions:** Run built-in or custom AI prompts on any clip without switching apps, using your own API key (OpenAI, Anthropic, Gemini, OpenRouter, or local Ollama). Tote removes secrets before sending.
 - 📁 **Collections and rules:** Group clips into nested collections (`Work/Notes`) and set rules to sort or expire new clips by app, domain, or regex.

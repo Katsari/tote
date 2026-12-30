@@ -1401,8 +1401,71 @@ pub async fn save_exported_image_file(
     {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(&target, &bytes)?;
+    let output_bytes =
+        tokio::task::spawn_blocking(move || ensure_exported_image_format(bytes, ext))
+            .await
+            .map_err(|err| {
+                ToteError::InvalidInput(format!("Image encoding task failed: {err}"))
+            })??;
+    std::fs::write(&target, &output_bytes)?;
     Ok(Some(target.to_string_lossy().into_owned()))
+}
+
+/// Ensures exported bytes match the requested file extension.
+///
+/// Linux WebKitGTK builds compiled without WebP canvas encoding silently return PNG
+/// bytes from `canvas.toBlob('image/webp')`. When the header does not match `ext`,
+/// transcode on the Rust side so `.webp` and `.jpg` files are always genuine.
+fn ensure_exported_image_format(bytes: Vec<u8>, ext: &str) -> ToteResult<Vec<u8>> {
+    match ext {
+        "png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Ok(bytes),
+        "webp" if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" => {
+            Ok(bytes)
+        }
+        "jpg" if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) => Ok(bytes),
+        "png" | "webp" | "jpg" => {
+            let decoded = image::load_from_memory(&bytes)
+                .map_err(|err| ToteError::InvalidInput(format!("Could not decode image: {err}")))?;
+            let mut out = Vec::new();
+            let mut cursor = std::io::Cursor::new(&mut out);
+            match ext {
+                "png" => {
+                    decoded
+                        .write_to(&mut cursor, image::ImageFormat::Png)
+                        .map_err(|err| {
+                            ToteError::InvalidInput(format!("Could not encode PNG: {err}"))
+                        })?;
+                }
+                "webp" => {
+                    decoded
+                        .write_to(&mut cursor, image::ImageFormat::WebP)
+                        .map_err(|err| {
+                            ToteError::InvalidInput(format!("Could not encode WebP: {err}"))
+                        })?;
+                }
+                "jpg" => {
+                    let rgb = decoded.to_rgb8();
+                    let mut encoder =
+                        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92);
+                    encoder
+                        .encode(
+                            rgb.as_raw(),
+                            rgb.width(),
+                            rgb.height(),
+                            image::ExtendedColorType::Rgb8,
+                        )
+                        .map_err(|err| {
+                            ToteError::InvalidInput(format!("Could not encode JPEG: {err}"))
+                        })?;
+                }
+                _ => unreachable!(),
+            }
+            Ok(out)
+        }
+        other => Err(ToteError::InvalidInput(format!(
+            "Unsupported image format: {other}"
+        ))),
+    }
 }
 
 #[tauri::command]
@@ -1565,6 +1628,33 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ensure_exported_image_format_transcodes_png_fallback_to_webp_and_jpeg() {
+        let mut png_bytes = Vec::new();
+        let img = image::RgbaImage::from_pixel(16, 12, image::Rgba([169, 133, 230, 255]));
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(
+                &mut std::io::Cursor::new(&mut png_bytes),
+                image::ImageFormat::Png,
+            )
+            .expect("encode fixture png");
+
+        let png_out = ensure_exported_image_format(png_bytes.clone(), "png").expect("png");
+        assert_eq!(png_out, png_bytes);
+
+        let webp_out = ensure_exported_image_format(png_bytes.clone(), "webp").expect("webp");
+        assert!(webp_out.len() >= 12);
+        assert_eq!(&webp_out[0..4], b"RIFF");
+        assert_eq!(&webp_out[8..12], b"WEBP");
+        let decoded_webp = image::load_from_memory(&webp_out).expect("decode webp");
+        assert_eq!((decoded_webp.width(), decoded_webp.height()), (16, 12));
+
+        let jpg_out = ensure_exported_image_format(png_bytes, "jpg").expect("jpg");
+        assert!(jpg_out.starts_with(&[0xFF, 0xD8, 0xFF]));
+        let decoded_jpg = image::load_from_memory(&jpg_out).expect("decode jpg");
+        assert_eq!((decoded_jpg.width(), decoded_jpg.height()), (16, 12));
     }
 
     #[test]
