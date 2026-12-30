@@ -71,7 +71,7 @@ const shortcutGroups = computed<ShortcutGroup[]>(() => [
   <UModal
     v-model:open="open"
     title="Help and shortcuts"
-    description="Keyboard shortcuts and three quick workflows for Tote."
+    description="Keyboard shortcuts and quick workflows for Tote."
     :ui="{ content: 'max-w-lg overflow-hidden p-0 bg-[var(--tote-surface)]' }"
   >
     <template #content>
@@ -137,20 +137,24 @@ const shortcutGroups = computed<ShortcutGroup[]>(() => [
 
           <div class="flex flex-col gap-2 border-t border-[var(--tote-border)] pt-4">
             <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">
-              Three quick workflows
+              Quick workflows
             </h3>
-            <ul class="flex flex-col gap-1.5 leading-relaxed text-[var(--tote-text-muted)]">
+            <ul class="flex flex-col gap-2 leading-relaxed text-[var(--tote-text-muted)]">
               <li class="text-pretty">
-                <strong class="font-medium text-[var(--tote-text)]">Transform before pasting:</strong>
-                Press <UKbd value="Ctrl" size="sm" /> <UKbd value="K" size="sm" /> to open transforms (unwrap lines, format JSON, redact secrets, summarize, and more), or <UKbd value="Ctrl" size="sm" /> <UKbd value="M" size="sm" /> to convert copied HTML or tables to Markdown.
+                <strong class="font-medium text-[var(--tote-text)]">Transform or clean up:</strong>
+                Press <span class="whitespace-nowrap"><UKbd value="Ctrl" size="sm" /> <UKbd value="K" size="sm" /></span> to run offline transforms or AI actions on a clip or scratchpad, or <span class="whitespace-nowrap"><UKbd value="Ctrl" size="sm" /> <UKbd value="M" size="sm" /></span> to turn copied HTML and tables into Markdown.
               </li>
               <li class="text-pretty">
-                <strong class="font-medium text-[var(--tote-text)]">Send context to an agent:</strong>
-                Mark 2 or more clips with <UKbd value="Ctrl" size="sm" /> <UKbd value="B" size="sm" /> and click Create bundle to build one redacted Markdown bundle, then paste it or mark it Share with agents so your agent can read it.
+                <strong class="font-medium text-[var(--tote-text)]">Edit screenshots and text:</strong>
+                Press <span class="whitespace-nowrap"><UKbd value="Ctrl" size="sm" /> <UKbd value="E" size="sm" /></span> on a screenshot to add arrows, steps, text, blur, or a backdrop on editable layers, or on a text or code clip to edit it directly.
               </li>
               <li class="text-pretty">
-                <strong class="font-medium text-[var(--tote-text)]">Two-way MCP:</strong>
-                Mark clips or Context Bundles Share with agents so approved clients can search them, and paste items agents send to your From agent list.
+                <strong class="font-medium text-[var(--tote-text)]">Combine clips into a bundle:</strong>
+                Press <span class="whitespace-nowrap"><UKbd value="Ctrl" size="sm" /> <UKbd value="B" size="sm" /></span> on 2 or more clips and click <span class="font-medium text-[var(--tote-text)]">Create bundle</span> to combine them into one Markdown clip.
+              </li>
+              <li class="text-pretty">
+                <strong class="font-medium text-[var(--tote-text)]">Share with coding agents (MCP):</strong>
+                Click <span class="font-medium text-[var(--tote-text)]">Share with agents</span> on clips or bundles so approved MCP clients can read them, and let agents copy clean text straight back to your clipboard.
               </li>
             </ul>
           </div>
