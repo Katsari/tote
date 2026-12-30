@@ -7,13 +7,25 @@ and Tote follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-30
+
+Tote `v0.3.0` rebuilds the screenshot editor with editable layers, new drawing tools, gradient backdrops, an upgraded color picker with a live eyedropper, faster image copy and export, transforms and AI actions in Scratchpad tabs, a redesigned color preview, and cleaner MCP and text unwrap tools.
+
 ### Screenshot editor
 
-- **Unified high-DPI Canvas 2D engine:** Replaced the split SVG overlay and Canvas export path with a single high-DPI Canvas 2D renderer so the editor preview matches copied and exported files pixel for pixel. Added zoom-to-cursor (`Ctrl+Scroll`, `Ctrl+`/`-`/`0`), `Fit` and `100%` zoom controls, `Space` plus drag panning, and true snapshot Undo and Redo across moves, resizes, deletes, crops, and backdrop changes.
-- **Non-destructive re-editing:** Saving an annotated clip now keeps the original image and annotation layers in local SQLite (`original_image_path` and `annotations_json`) so you can reopen any edited screenshot later and move, restyle, or delete shapes. Copying, pasting, dragging, exporting, and MCP image reads always emit flattened pixels, and the **Save** split menu adds **Save as PNG/WebP/JPEG**, **Save as new clip**, **Flatten permanently**, and **Revert to original**.
-- **Expanded toolset:** Added a **Pointer/Select** tool (`V`) with multi-select marquee, `Ctrl+D` duplicate, arrow-key nudge, and freehand stroke selection; **Circle/Ellipse** (`O`); curved **Arrows** (`A`) via a draggable midpoint handle; fill tint, dashed stroke, and corner radius controls; 3 **Step badge** styles (**Tinted**, **Solid**, **Halo**) with auto-renumbering and custom start numbers; multi-line **Text** (`Shift+Enter`) in 4 styles (**Clean**, **Badge**, **Mono**, **Serif**); unified **Redact** (`X`) with **Blur**, **Pixelate**, and **Solid** bars; **Focus** tools (**Spotlight** `S` and offset **Magnifier** `M` at 2x to 3x); an **Eyedropper** (`I`) inside the color picker; and interactive **Crop** (`C`) with 8 resize handles, drag-to-move, thirds guides, and `Free`, `16:9`, `4:3`, and `1:1` presets.
-- **Multi-layer gradient backdrops:** Added 8 layered gradient backdrops (**Mauve Mist**, **Obsidian Studio**, **Archival Linen**, **Twilight Aurora**, **Amber Horizon**, **Botanical Sage**, **Rose Velvet**, and **Nordic Ice**) alongside **Blur**, **Auto**, and **Solid** modes, an adjustable **Frame width** slider (16 to 180px), corner radius, shadow depth, `Auto`, `16:9`, and `4:3` ratios, an optional 1px inner border, and a subtle anti-banding grain toggle.
-- **Window and backend reliability:** Synchronized the editor reveal with window resize settlement to remove X11 open jump, switched image copy to an in-memory clipboard path, added Rust-side WebP and JPEG fallback encoding so Linux WebKitGTK exports always write valid files, kept floating mode from auto-hiding during file save dialogs, cleared stale OCR text after redactions or reverts, preserved originals in encrypted backups, and resolved content-hash collisions when reverting or re-saving clips.
+- **Rebuilt editor with editable layers:** Saved screenshots keep their original image and shapes so you can reopen them later to move, restyle, or delete edits. Preview, copy, and exported files now match pixel for pixel, with cursor zoom (`Ctrl+Scroll`), `Fit` and `100%` views, `Space` + drag pan, and full Undo/Redo.
+- **New tools:** Added **Select** (`V`) with multi-select, duplicate (`Ctrl+D`), and arrow-key nudge; **Circle** (`O`); curved **Arrows** (`A`); dashed strokes, fill tint, and rounded corners; 3 **Step badge** styles with auto-numbering; multi-line **Text** in 4 styles; **Redact** (`X`) with Blur, Pixelate, and Solid bars; **Spotlight** (`S`) and **Magnifier** (`M`); and interactive **Crop** (`C`) with 8 resize handles and aspect presets.
+- **Upgraded color picker and live eyedropper:** Added an opacity slider, editable hex input, recent custom colors, a Signal Red default, and a zoomed live **Eyedropper** (`I`) preview while sampling the image.
+- **Gradient backdrops and flexible export:** Added 8 layered gradient backdrops alongside Blur, Auto, and Solid modes, a **Frame width** slider, `Auto`/`16:9`/`4:3` ratios, corner radius, shadow depth, and grain toggle. The **Save** menu adds **Save as PNG/WebP/JPEG**, **Save as new clip**, **Flatten permanently**, and **Revert to original**.
+- **Faster copy, export, and smoother window behavior:** Made opening, copying, and exporting screenshots much faster across Linux and Windows, added loading and **Copied** feedback on **Copy** and **Save**, made the editor header draggable, simplified confirmation dialogs, and fixed open jump and save-dialog auto-hide issues.
+
+### Scratchpad, Previews, MCP, and Transforms
+
+- **Transforms and AI actions in Scratchpad:** Press `Ctrl+K` or click **Transform** in the header on any Scratchpad tab to run offline transforms in place with Undo, or run built-in and custom AI actions with live preview before replacing the tab.
+- **Redesigned color clip preview:** Paired the color picker and opacity bar with dark and light text readability previews and a single row of `HEX`, `RGB`, and `HSL` copy cards (including transparency).
+- **Cleaner AI Preview and image titles:** Put the AI Preview actions in one clean row with a split primary menu, and named screenshots using their filename, OCR text, or capture time instead of repeating the app name.
+- **MCP tab polish:** Replaced the text box for allowed collections with a multi-select dropdown that includes **All**, removed false hover backgrounds on client rows, and simplified empty-state copy.
+- **Better Unwrap lines:** Kept numbered lists, nested bullets, headings, dividers, and code blocks intact when unwrapping text copied from a terminal.
 
 ## [0.2.2] - 2026-12-29
 
