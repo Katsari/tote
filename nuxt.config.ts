@@ -124,6 +124,26 @@ export default defineNuxtConfig({
     envPrefix: ['VITE_', 'TAURI_ENV_'],
   },
 
+  hooks: {
+    'vite:extendConfig'(config, { isClient }) {
+      if (!isClient) return
+      const stubPath = join(process.cwd(), 'app/utils/asyncHooksStub.ts')
+      const plugin = {
+        name: 'tote-client-async-hooks-stub',
+        enforce: 'pre' as const,
+        resolveId(id: string) {
+          if (id === 'node:async_hooks' || id === 'async_hooks') {
+            return stubPath
+          }
+          return null
+        },
+      }
+      if (Array.isArray(config.plugins)) {
+        config.plugins.unshift(plugin)
+      }
+    },
+  },
+
   typescript: {
     strict: true,
     typeCheck: false,
