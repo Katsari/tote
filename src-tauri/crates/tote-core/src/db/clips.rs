@@ -12,17 +12,18 @@ use super::{DEFAULT_LIMIT, Db, PREVIEW_MAX_CHARS, bool_to_int, now_ms};
 
 const CLIP_COLUMNS: &str = "id, kind, content, preview, language, image_path, width, height,
     byte_size, ocr_text, html_content, source_app, content_hash, pinned, collection,
-    mcp_shared, expires_at, created_at, updated_at";
+    mcp_shared, expires_at, created_at, updated_at, original_image_path, annotations_json";
 
 const CLIP_COLUMNS_PREFIXED: &str = "c.id, c.kind, c.content, c.preview, c.language, c.image_path,
     c.width, c.height, c.byte_size, c.ocr_text, c.html_content, c.source_app, c.content_hash, c.pinned,
-    c.collection, c.mcp_shared, c.expires_at, c.created_at, c.updated_at";
+    c.collection, c.mcp_shared, c.expires_at, c.created_at, c.updated_at, c.original_image_path, c.annotations_json";
 
-/// Projection for MCP queries: omits `html_content` (up to 256 KB/row) which MCP DTOs never return.
+/// Projection for MCP queries: omits `html_content`, `original_image_path`, and `annotations_json`
+/// so MCP never exposes unredacted originals or raw editor layers.
 const CLIP_MCP_COLUMNS_PREFIXED: &str =
     "c.id, c.kind, c.content, c.preview, c.language, c.image_path,
     c.width, c.height, c.byte_size, c.ocr_text, NULL, c.source_app, c.content_hash, c.pinned,
-    c.collection, c.mcp_shared, c.expires_at, c.created_at, c.updated_at";
+    c.collection, c.mcp_shared, c.expires_at, c.created_at, c.updated_at, NULL, NULL";
 
 const CLIP_SUMMARY_COLUMNS_PREFIXED: &str = "c.id, c.kind,
     CASE WHEN c.kind = 'color' THEN c.content ELSE '' END,
@@ -30,7 +31,7 @@ const CLIP_SUMMARY_COLUMNS_PREFIXED: &str = "c.id, c.kind,
     CASE WHEN c.kind = 'image' THEN NULLIF(substr(COALESCE(c.ocr_text, ''), 1, 120), '') ELSE NULL END,
     NULL,
     c.source_app, c.content_hash, c.pinned, c.collection, c.mcp_shared, c.expires_at,
-    c.created_at, c.updated_at";
+    c.created_at, c.updated_at, c.original_image_path, NULL";
 
 /// Row projection without `content` or `ocr_text` to keep list responses small.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,6 +51,10 @@ pub struct Clip {
     pub preview: String,
     pub language: Option<String>,
     pub image_path: Option<String>,
+    #[serde(default)]
+    pub original_image_path: Option<String>,
+    #[serde(default)]
+    pub annotations_json: Option<String>,
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub byte_size: i64,
@@ -309,7 +314,7 @@ impl Db {
                 "INSERT INTO clips ({CLIP_COLUMNS}) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                     ?9, ?10, ?11, ?12, ?13, ?14,
-                    ?15, ?16, ?17, ?18, ?19
+                    ?15, ?16, ?17, ?18, ?19, ?20, ?21
                  )"
             ),
             params![
@@ -332,6 +337,8 @@ impl Db {
                 input.expires_at,
                 ts,
                 ts,
+                Option::<String>::None,
+                Option::<String>::None,
             ],
         )?;
 
@@ -356,7 +363,7 @@ impl Db {
 
         let offset = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut stmt = self.conn.prepare(
-            "SELECT id, image_path
+            "SELECT id, image_path, original_image_path
              FROM clips
              WHERE pinned = 0
                AND mcp_shared = 0
@@ -366,18 +373,27 @@ impl Db {
         )?;
 
         let rows = stmt.query_map(params![offset], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
         })?;
 
         let mut ids_to_delete = Vec::new();
         let mut orphaned_images = Vec::new();
         for row in rows {
-            let (id, image_path) = row?;
+            let (id, image_path, original_image_path) = row?;
             ids_to_delete.push(id);
             if let Some(path) = image_path
                 && !path.trim().is_empty()
             {
                 orphaned_images.push(path);
+            }
+            if let Some(orig) = original_image_path
+                && !orig.trim().is_empty()
+            {
+                orphaned_images.push(orig);
             }
         }
         drop(stmt);
@@ -397,7 +413,13 @@ impl Db {
                 .execute(&sql, rusqlite::params_from_iter(values))?;
         }
 
-        Ok(orphaned_images)
+        // Only return paths no longer referenced by any surviving clip (e.g., pinned/shared).
+        let unreferenced = orphaned_images
+            .into_iter()
+            .filter(|p| !self.is_image_path_referenced(p).unwrap_or(true))
+            .collect();
+
+        Ok(unreferenced)
     }
 
     pub fn get_clip(&self, id: &str) -> ToteResult<Option<Clip>> {
@@ -563,7 +585,7 @@ impl Db {
                 "INSERT INTO clips ({CLIP_COLUMNS}) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                     ?9, ?10, ?11, ?12, ?13, ?14,
-                    ?15, ?16, ?17, ?18, ?19
+                    ?15, ?16, ?17, ?18, ?19, ?20, ?21
                  )"
             ),
             params![
@@ -586,6 +608,8 @@ impl Db {
                 clip.expires_at,
                 clip.created_at,
                 clip.updated_at,
+                clip.original_image_path,
+                clip.annotations_json,
             ],
         )?;
 
@@ -622,10 +646,12 @@ impl Db {
         self.fetch_clip_or_not_found(id)
     }
 
-    /// Returns all non-empty image paths currently referenced by clips in SQLite.
+    /// Returns all non-empty image paths (rendered and unflattened originals) referenced in SQLite.
     pub fn list_referenced_image_paths(&self) -> ToteResult<std::collections::HashSet<String>> {
         let mut stmt = self.conn.prepare(
-            "SELECT image_path FROM clips WHERE image_path IS NOT NULL AND image_path != ''",
+            "SELECT image_path FROM clips WHERE image_path IS NOT NULL AND image_path != ''
+             UNION
+             SELECT original_image_path FROM clips WHERE original_image_path IS NOT NULL AND original_image_path != ''",
         )?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         let mut set = std::collections::HashSet::new();
@@ -635,8 +661,8 @@ impl Db {
         Ok(set)
     }
 
-    /// Checks whether any clip row currently references `path` (matching either
-    /// full path or filename inside `images_dir`, across both `/` and `\` separators).
+    /// Checks whether any clip row currently references `path` as either its rendered
+    /// image or its preserved unflattened original (matching full path or basename).
     pub fn is_image_path_referenced(&self, path: &str) -> ToteResult<bool> {
         let filename = extract_cross_platform_basename(path).unwrap_or(path);
         let slash_suffix = format!("%/{filename}");
@@ -646,43 +672,49 @@ impl Db {
              WHERE image_path = ?1
                 OR image_path = ?2
                 OR image_path LIKE ?3
-                OR image_path LIKE ?4",
+                OR image_path LIKE ?4
+                OR original_image_path = ?1
+                OR original_image_path = ?2
+                OR original_image_path LIKE ?3
+                OR original_image_path LIKE ?4",
             params![path, filename, slash_suffix, backslash_suffix],
             |r| r.get(0),
         )?;
         Ok(count > 0)
     }
 
-    /// Re-roots any image_path pointing outside `images_dir` (or carrying foreign
-    /// path separators) when the matching filename exists inside `images_dir`.
+    /// Re-roots any image_path or original_image_path pointing outside `images_dir`
+    /// when the matching filename exists inside `images_dir`.
     pub fn repair_image_paths(&self, images_dir: &Path) -> ToteResult<usize> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, image_path FROM clips WHERE image_path IS NOT NULL AND image_path != ''",
-        )?;
-        let rows: Vec<(String, String)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
-        drop(stmt);
-
         let mut updated = 0usize;
-        for (id, old_path) in rows {
-            let p = Path::new(&old_path);
-            let has_foreign_sep = cfg!(unix) && old_path.contains('\\');
-            if !has_foreign_sep && p.starts_with(images_dir) && p.is_file() {
-                continue;
-            }
-            let Some(file_name) = extract_cross_platform_basename(&old_path) else {
-                continue;
-            };
-            let candidate = images_dir.join(file_name);
-            if candidate.is_file() {
-                let next_path = candidate.to_string_lossy().into_owned();
-                if next_path != old_path {
-                    self.conn.execute(
-                        "UPDATE clips SET image_path = ?1 WHERE id = ?2",
-                        params![next_path, id],
-                    )?;
-                    updated += 1;
+        for col in ["image_path", "original_image_path"] {
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT id, {col} FROM clips WHERE {col} IS NOT NULL AND {col} != ''"
+            ))?;
+            let rows: Vec<(String, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            drop(stmt);
+
+            for (id, old_path) in rows {
+                let p = Path::new(&old_path);
+                let has_foreign_sep = cfg!(unix) && old_path.contains('\\');
+                if !has_foreign_sep && p.starts_with(images_dir) && p.is_file() {
+                    continue;
+                }
+                let Some(file_name) = extract_cross_platform_basename(&old_path) else {
+                    continue;
+                };
+                let candidate = images_dir.join(file_name);
+                if candidate.is_file() {
+                    let next_path = candidate.to_string_lossy().into_owned();
+                    if next_path != old_path {
+                        self.conn.execute(
+                            &format!("UPDATE clips SET {col} = ?1 WHERE id = ?2"),
+                            params![next_path, id],
+                        )?;
+                        updated += 1;
+                    }
                 }
             }
         }
@@ -773,14 +805,104 @@ impl Db {
         byte_size: i64,
         content_hash: &str,
     ) -> ToteResult<Clip> {
+        let (clip, _) = self.update_clip_annotated_image(
+            id,
+            image_path,
+            width,
+            height,
+            byte_size,
+            content_hash,
+            None,
+            true,
+        )?;
+        Ok(clip)
+    }
+
+    /// Updates an image clip after editing. When `flatten_permanently` is false, preserves the
+    /// initial `image_path` as `original_image_path` and stores `annotations_json` for non-destructive
+    /// re-editing; when true, clears `original_image_path` and `annotations_json` and returns any
+    /// superseded image paths so the caller can remove unreferenced files from disk.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_clip_annotated_image(
+        &self,
+        id: &str,
+        image_path: &str,
+        width: i32,
+        height: i32,
+        byte_size: i64,
+        content_hash: &str,
+        annotations_json: Option<&str>,
+        flatten_permanently: bool,
+    ) -> ToteResult<(Clip, Vec<String>)> {
+        let existing = self.fetch_clip_or_not_found(id)?;
         let preview = format!("Image {width}×{height}");
-        let affected = self.conn.execute(
+        let mut cleanup_candidates = Vec::new();
+
+        let (next_original, next_annotations) = if flatten_permanently {
+            if let Some(prev) = existing.image_path.as_deref()
+                && prev != image_path
+            {
+                cleanup_candidates.push(prev.to_string());
+            }
+            if let Some(orig) = existing.original_image_path.as_deref()
+                && orig != image_path
+            {
+                cleanup_candidates.push(orig.to_string());
+            }
+            (None, None)
+        } else {
+            let preserved_original = existing
+                .original_image_path
+                .clone()
+                .or_else(|| existing.image_path.clone());
+            // Remove any prior intermediate rendered PNG, but keep the preserved original intact.
+            if let Some(prev) = existing.image_path.as_deref()
+                && prev != image_path
+                && preserved_original.as_deref() != Some(prev)
+            {
+                cleanup_candidates.push(prev.to_string());
+            }
+            (preserved_original, annotations_json.map(str::to_string))
+        };
+
+        let tx = self.conn.unchecked_transaction()?;
+        // Remove any other clip holding the same content_hash so the UNIQUE index never fails
+        // on Save, Flatten, or Revert after Save-as-new or re-copying the original screenshot.
+        let mut dup_stmt = tx.prepare(
+            "SELECT id, image_path, original_image_path FROM clips WHERE content_hash = ?1 AND id != ?2",
+        )?;
+        let dup_rows: Vec<(String, Option<String>, Option<String>)> = dup_stmt
+            .query_map(params![content_hash, id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(dup_stmt);
+        for (dup_id, dup_img, dup_orig) in dup_rows {
+            tx.execute("DELETE FROM clips WHERE id = ?1", params![dup_id])?;
+            if let Some(p) = dup_img
+                && p != image_path
+            {
+                cleanup_candidates.push(p);
+            }
+            if let Some(p) = dup_orig
+                && p != image_path
+            {
+                cleanup_candidates.push(p);
+            }
+        }
+
+        // Clear ocr_text so pre-redaction or pre-crop text never leaks into FTS5 search or MCP.
+        let affected = tx.execute(
             "UPDATE clips
-             SET image_path = ?1, width = ?2, height = ?3, byte_size = ?4,
-                 content_hash = ?5, preview = ?6, updated_at = ?7
-             WHERE id = ?8",
+             SET image_path = ?1, original_image_path = ?2, annotations_json = ?3,
+                 ocr_text = NULL,
+                 width = ?4, height = ?5, byte_size = ?6,
+                 content_hash = ?7, preview = ?8, updated_at = ?9
+             WHERE id = ?10",
             params![
                 image_path,
+                next_original,
+                next_annotations,
                 width,
                 height,
                 byte_size,
@@ -793,7 +915,98 @@ impl Db {
         if affected == 0 {
             return Err(ToteError::NotFound(format!("clip {id}")));
         }
-        self.fetch_clip_or_not_found(id)
+        tx.commit()?;
+        Ok((self.fetch_clip_or_not_found(id)?, cleanup_candidates))
+    }
+
+    /// Reverts an annotated clip back to its preserved `original_image_path`, returning the updated
+    /// clip plus the superseded annotated image path for orphan cleanup.
+    pub fn revert_clip_to_original(
+        &self,
+        id: &str,
+        width: Option<i64>,
+        height: Option<i64>,
+        byte_size: i64,
+        content_hash: &str,
+    ) -> ToteResult<(Clip, Vec<String>)> {
+        let existing = self.fetch_clip_or_not_found(id)?;
+        let Some(original_path) = existing.original_image_path.clone() else {
+            return Err(ToteError::InvalidInput(
+                "Clip has no saved original image to revert to".to_string(),
+            ));
+        };
+        let mut cleanup_candidates = Vec::new();
+        if let Some(prev) = existing.image_path.as_deref()
+            && prev != original_path
+        {
+            cleanup_candidates.push(prev.to_string());
+        }
+        let preview = match (width, height) {
+            (Some(w), Some(h)) => format!("Image {w}×{h}"),
+            _ => existing.preview.clone(),
+        };
+
+        let tx = self.conn.unchecked_transaction()?;
+        let mut dup_stmt = tx.prepare(
+            "SELECT id, image_path, original_image_path FROM clips WHERE content_hash = ?1 AND id != ?2",
+        )?;
+        let dup_rows: Vec<(String, Option<String>, Option<String>)> = dup_stmt
+            .query_map(params![content_hash, id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(dup_stmt);
+        for (dup_id, dup_img, dup_orig) in dup_rows {
+            tx.execute("DELETE FROM clips WHERE id = ?1", params![dup_id])?;
+            if let Some(p) = dup_img
+                && p != original_path
+            {
+                cleanup_candidates.push(p);
+            }
+            if let Some(p) = dup_orig
+                && p != original_path
+            {
+                cleanup_candidates.push(p);
+            }
+        }
+
+        tx.execute(
+            "UPDATE clips
+             SET image_path = ?1, original_image_path = NULL, annotations_json = NULL,
+                 ocr_text = NULL,
+                 width = COALESCE(?2, width), height = COALESCE(?3, height),
+                 byte_size = ?4, content_hash = ?5, preview = ?6, updated_at = ?7
+             WHERE id = ?8",
+            params![
+                original_path,
+                width,
+                height,
+                byte_size,
+                content_hash,
+                preview,
+                now_ms(),
+                id
+            ],
+        )?;
+        tx.commit()?;
+        Ok((self.fetch_clip_or_not_found(id)?, cleanup_candidates))
+    }
+
+    /// Persists non-destructive annotation metadata on a clip (used by encrypted backup import).
+    pub fn set_clip_annotation_state(
+        &self,
+        id: &str,
+        original_image_path: Option<&str>,
+        annotations_json: Option<&str>,
+    ) -> ToteResult<()> {
+        self.conn.execute(
+            "UPDATE clips
+             SET original_image_path = COALESCE(?1, original_image_path),
+                 annotations_json = COALESCE(?2, annotations_json)
+             WHERE id = ?3",
+            params![original_image_path, annotations_json, id],
+        )?;
+        Ok(())
     }
 
     pub fn get_latest_clip(&self) -> ToteResult<Option<Clip>> {
@@ -1322,6 +1535,8 @@ fn row_to_clip(row: &Row<'_>) -> rusqlite::Result<Clip> {
         expires_at: row.get(16)?,
         created_at: row.get(17)?,
         updated_at: row.get(18)?,
+        original_image_path: row.get(19)?,
+        annotations_json: row.get(20)?,
     })
 }
 
@@ -2010,5 +2225,168 @@ mod tests {
             .update_clip_content(&saved.id, "Hello **world**")
             .unwrap();
         assert_eq!(updated.html_content, None);
+    }
+
+    #[test]
+    fn non_destructive_annotation_save_revert_and_permanent_flatten() {
+        let db = Db::open_in_memory().unwrap();
+        let saved = db
+            .upsert_clip_at(
+                NewClip {
+                    id: None,
+                    kind: ClipKind::Image,
+                    content: "Image 100×100".into(),
+                    preview: "Image 100×100".into(),
+                    language: Some("IMG".into()),
+                    image_path: Some("/images/orig.png".into()),
+                    width: Some(100),
+                    height: Some(100),
+                    byte_size: 100,
+                    ocr_text: None,
+                    html_content: None,
+                    source_app: None,
+                    content_hash: "orig-hash".into(),
+                    pinned: false,
+                    collection: None,
+                    mcp_shared: true,
+                    expires_at: None,
+                },
+                1000,
+            )
+            .unwrap();
+
+        // First non-destructive save preserves orig.png and stores annotations_json.
+        let (v1, cleanup1) = db
+            .update_clip_annotated_image(
+                &saved.id,
+                "/images/annot-1.png",
+                120,
+                120,
+                140,
+                "hash-v1",
+                Some(r#"{"version":1,"annotations":[]}"#),
+                false,
+            )
+            .unwrap();
+        assert!(cleanup1.is_empty());
+        assert_eq!(v1.image_path.as_deref(), Some("/images/annot-1.png"));
+        assert_eq!(v1.original_image_path.as_deref(), Some("/images/orig.png"));
+        assert_eq!(
+            v1.annotations_json.as_deref(),
+            Some(r#"{"version":1,"annotations":[]}"#)
+        );
+        assert!(db.is_image_path_referenced("/images/orig.png").unwrap());
+        assert!(db.is_image_path_referenced("/images/annot-1.png").unwrap());
+
+        // MCP projection never exposes original_image_path or annotations_json.
+        let mcp_clips = db.list_mcp_allowed_clips_at(10, 1000).unwrap();
+        assert_eq!(mcp_clips.len(), 1);
+        assert_eq!(mcp_clips[0].original_image_path, None);
+        assert_eq!(mcp_clips[0].annotations_json, None);
+
+        // Second non-destructive save keeps orig.png and returns annot-1.png for cleanup.
+        let (v2, cleanup2) = db
+            .update_clip_annotated_image(
+                &saved.id,
+                "/images/annot-2.png",
+                120,
+                120,
+                150,
+                "hash-v2",
+                Some(r#"{"version":1,"annotations":[{"id":"a1"}]}"#),
+                false,
+            )
+            .unwrap();
+        assert_eq!(cleanup2, vec!["/images/annot-1.png".to_string()]);
+        assert_eq!(v2.original_image_path.as_deref(), Some("/images/orig.png"));
+
+        // Permanent flatten clears original_image_path & annotations_json and returns both old paths.
+        let (flat, cleanup3) = db
+            .update_clip_annotated_image(
+                &saved.id,
+                "/images/flat.png",
+                120,
+                120,
+                160,
+                "hash-flat",
+                None,
+                true,
+            )
+            .unwrap();
+        assert_eq!(flat.original_image_path, None);
+        assert_eq!(flat.annotations_json, None);
+        assert!(cleanup3.contains(&"/images/annot-2.png".to_string()));
+        assert!(cleanup3.contains(&"/images/orig.png".to_string()));
+        assert!(!db.is_image_path_referenced("/images/orig.png").unwrap());
+
+        // Save again non-destructively then revert back to flat.png.
+        let _ = db
+            .update_clip_annotated_image(
+                &saved.id,
+                "/images/annot-3.png",
+                120,
+                120,
+                170,
+                "hash-v3",
+                Some(r#"{"version":1}"#),
+                false,
+            )
+            .unwrap();
+        let (reverted, cleanup4) = db
+            .revert_clip_to_original(&saved.id, Some(120), Some(120), 160, "hash-flat")
+            .unwrap();
+        assert_eq!(reverted.image_path.as_deref(), Some("/images/flat.png"));
+        assert_eq!(reverted.original_image_path, None);
+        assert_eq!(reverted.annotations_json, None);
+        assert_eq!(reverted.ocr_text, None);
+        assert_eq!(cleanup4, vec!["/images/annot-3.png".to_string()]);
+
+        // Content-hash collision on revert & save resolves cleanly without UNIQUE error,
+        // and stale ocr_text is cleared on edit.
+        db.update_clip_ocr(&saved.id, "Sensitive secret OCR text")
+            .unwrap();
+        let (edited, _) = db
+            .update_clip_annotated_image(
+                &saved.id,
+                "/images/annot-4.png",
+                120,
+                120,
+                180,
+                "hash-annot-4",
+                Some(r#"{"version":2}"#),
+                false,
+            )
+            .unwrap();
+        assert_eq!(edited.ocr_text, None);
+        // Re-copying the original creates another clip with "hash-flat".
+        let _dup = db
+            .upsert_clip_at(
+                NewClip {
+                    id: None,
+                    kind: ClipKind::Image,
+                    content: "Image 120×120".into(),
+                    preview: "Image 120×120".into(),
+                    language: Some("IMG".into()),
+                    image_path: Some("/images/dup-flat.png".into()),
+                    width: Some(120),
+                    height: Some(120),
+                    byte_size: 160,
+                    ocr_text: None,
+                    html_content: None,
+                    source_app: None,
+                    content_hash: "hash-flat".into(),
+                    pinned: false,
+                    collection: None,
+                    mcp_shared: false,
+                    expires_at: None,
+                },
+                2000,
+            )
+            .unwrap();
+        let (rev2, cleanup5) = db
+            .revert_clip_to_original(&saved.id, Some(120), Some(120), 160, "hash-flat")
+            .unwrap();
+        assert_eq!(rev2.content_hash, "hash-flat");
+        assert!(cleanup5.contains(&"/images/dup-flat.png".to_string()));
     }
 }

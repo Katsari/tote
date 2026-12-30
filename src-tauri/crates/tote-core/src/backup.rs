@@ -112,31 +112,38 @@ pub fn export_encrypted_backup(
 
     let mut images = Vec::new();
     let mut seen_files = HashSet::new();
-    for clip in &clips {
-        let Some(raw_path) = clip.image_path.as_deref() else {
-            continue;
-        };
+    let canonical_images_dir = images_dir.canonicalize().ok();
+    let mut push_image = |raw_path: &str| {
         let Some(file_name) = raw_path
             .rsplit(['/', '\\'])
             .next()
             .filter(|n| !n.is_empty() && *n != "." && *n != "..")
         else {
-            continue;
+            return;
         };
-        let path = Path::new(raw_path);
         if !seen_files.insert(file_name.to_string()) {
-            continue;
+            return;
         }
-        let disk_path = if path.is_file() {
-            path.to_path_buf()
-        } else {
-            images_dir.join(file_name)
-        };
+        let disk_path = images_dir.join(file_name);
+        if let Some(ref canon_dir) = canonical_images_dir
+            && let Ok(canon_file) = disk_path.canonicalize()
+            && !canon_file.starts_with(canon_dir)
+        {
+            return;
+        }
         if let Ok(bytes) = std::fs::read(&disk_path) {
             images.push(BackupImage {
                 file_name: file_name.to_string(),
                 data_b64: B64.encode(bytes),
             });
+        }
+    };
+    for clip in &clips {
+        if let Some(raw_path) = clip.image_path.as_deref() {
+            push_image(raw_path);
+        }
+        if let Some(orig_path) = clip.original_image_path.as_deref() {
+            push_image(orig_path);
         }
     }
 
@@ -227,10 +234,16 @@ pub fn import_encrypted_backup(
     std::fs::create_dir_all(images_dir)?;
     let mut restored_images = 0usize;
     for img in &payload.images {
-        // Block path traversal from tampered backup archives.
-        if img.file_name.contains('/')
+        // Block path traversal and Windows drive-relative paths from tampered backup archives.
+        let mut comps = Path::new(&img.file_name).components();
+        let single_normal = matches!(
+            (comps.next(), comps.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        );
+        if !single_normal
+            || img.file_name.contains('/')
             || img.file_name.contains('\\')
-            || img.file_name.contains("..")
+            || img.file_name.contains(':')
         {
             continue;
         }
@@ -245,14 +258,18 @@ pub fn import_encrypted_backup(
     }
 
     let mut restored_clips = 0usize;
-    for clip in &payload.clips {
-        let remapped_image = clip.image_path.as_deref().and_then(|raw_path| {
+    let remap_image_path = |raw: Option<&str>| -> Option<String> {
+        raw.and_then(|raw_path| {
             let name = raw_path
                 .rsplit(['/', '\\'])
                 .next()
                 .filter(|n| !n.is_empty() && *n != "." && *n != "..")?;
             Some(images_dir.join(name).to_string_lossy().into_owned())
-        });
+        })
+    };
+    for clip in &payload.clips {
+        let remapped_image = remap_image_path(clip.image_path.as_deref());
+        let remapped_original = remap_image_path(clip.original_image_path.as_deref());
         let existing_same_id = db.get_clip(&clip.id)?.is_some();
         let new_clip = NewClip {
             // Avoid PK collisions if a clip with the same ID was edited/annotated locally
@@ -275,7 +292,14 @@ pub fn import_encrypted_backup(
             mcp_shared: clip.mcp_shared,
             expires_at: clip.expires_at,
         };
-        db.upsert_clip_at(new_clip, clip.updated_at)?;
+        let stored = db.upsert_clip_at(new_clip, clip.updated_at)?;
+        if remapped_original.is_some() || clip.annotations_json.is_some() {
+            db.set_clip_annotation_state(
+                &stored.id,
+                remapped_original.as_deref(),
+                clip.annotations_json.as_deref(),
+            )?;
+        }
         restored_clips += 1;
     }
 
@@ -528,6 +552,81 @@ mod tests {
         .unwrap();
         assert_eq!(tampered_res.image_count, 0);
         assert!(!base.join("escape.png").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn encrypted_backup_preserves_non_destructive_originals_and_annotations() {
+        let base = std::env::temp_dir().join(format!("tote-backup-annot-{}", uuid::Uuid::new_v4()));
+        let src_images = base.join("src-images");
+        let dst_images = base.join("dst-images");
+        std::fs::create_dir_all(&src_images).unwrap();
+
+        let orig_path = src_images.join("orig.png");
+        let annot_path = src_images.join("annot.png");
+        std::fs::write(&orig_path, b"orig-png-bytes").unwrap();
+        std::fs::write(&annot_path, b"annot-png-bytes").unwrap();
+
+        let db1 = Db::open_in_memory().unwrap();
+        let saved = db1
+            .upsert_clip_at(
+                NewClip {
+                    id: None,
+                    kind: crate::classifier::ClipKind::Image,
+                    content: "Image 10×10".into(),
+                    preview: "Image 10×10".into(),
+                    language: Some("IMG".into()),
+                    image_path: Some(orig_path.to_string_lossy().into_owned()),
+                    width: Some(10),
+                    height: Some(10),
+                    byte_size: 14,
+                    ocr_text: None,
+                    html_content: None,
+                    source_app: None,
+                    content_hash: "orig-hash".into(),
+                    pinned: false,
+                    collection: None,
+                    mcp_shared: false,
+                    expires_at: None,
+                },
+                1000,
+            )
+            .unwrap();
+        let payload_json = r#"{"version":1,"annotations":[{"id":"s1","kind":"step"}]}"#;
+        db1.update_clip_annotated_image(
+            &saved.id,
+            &annot_path.to_string_lossy(),
+            10,
+            10,
+            15,
+            "annot-hash",
+            Some(payload_json),
+            false,
+        )
+        .unwrap();
+
+        let archive = base.join("annot.tote-backup");
+        let exp =
+            export_encrypted_backup(&db1, &src_images, &archive, "strong-passphrase").unwrap();
+        assert_eq!(exp.image_count, 2);
+
+        let db2 = Db::open_in_memory().unwrap();
+        let imp =
+            import_encrypted_backup(&db2, &dst_images, &archive, "strong-passphrase").unwrap();
+        assert_eq!(imp.image_count, 2);
+        let restored = db2.get_clip(&saved.id).unwrap().unwrap();
+        assert_eq!(
+            restored.image_path.as_deref(),
+            Some(dst_images.join("annot.png").to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            restored.original_image_path.as_deref(),
+            Some(dst_images.join("orig.png").to_string_lossy().as_ref())
+        );
+        assert_eq!(restored.annotations_json.as_deref(), Some(payload_json));
+        assert!(dst_images.join("orig.png").is_file());
+        assert!(dst_images.join("annot.png").is_file());
 
         let _ = std::fs::remove_dir_all(&base);
     }

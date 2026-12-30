@@ -748,9 +748,9 @@ export function useToteBridge() {
     }
   }
 
-  async function readClipImageBytes(clipId: string): Promise<Uint8Array | null> {
+  async function readClipImageBytes(clipId: string, original = false): Promise<Uint8Array | null> {
     if (!isTauri()) return null
-    const raw = await tauriInvoke<number[]>('read_clip_image_bytes', { clipId })
+    const raw = await tauriInvoke<number[]>('read_clip_image_bytes', { clipId, original })
     return new Uint8Array(raw)
   }
 
@@ -761,6 +761,9 @@ export function useToteBridge() {
     height: number
     copyToClipboard: boolean
     pasteAfter: boolean
+    annotationsJson?: string | null
+    saveAsNewClip?: boolean
+    flattenPermanently?: boolean
   }): Promise<Clip> {
     if (isTauri()) {
       return tauriInvoke<Clip>('save_annotated_image', {
@@ -770,18 +773,94 @@ export function useToteBridge() {
         height: params.height,
         copyToClipboard: params.copyToClipboard,
         pasteAfter: params.pasteAfter,
+        annotationsJson: params.annotationsJson ?? null,
+        saveAsNewClip: params.saveAsNewClip ?? false,
+        flattenPermanently: params.flattenPermanently ?? false,
       })
     }
     const { clips } = await ensureMocks()
     const clip = clips.find(c => c.id === params.clipId)
     if (!clip) throw new Error('Clip not found')
     const blob = new Blob([new Uint8Array(params.pngBytes)], { type: 'image/png' })
-    clip.imagePath = URL.createObjectURL(blob)
+    const nextUrl = URL.createObjectURL(blob)
+    if (params.saveAsNewClip) {
+      const created: Clip = {
+        ...clip,
+        id: `img-copy-${Date.now()}`,
+        imagePath: nextUrl,
+        originalImagePath: null,
+        annotationsJson: null,
+        width: params.width,
+        height: params.height,
+        byteSize: params.pngBytes.byteLength,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      }
+      clips.unshift(created)
+      return { ...created }
+    }
+    if (params.flattenPermanently) {
+      clip.originalImagePath = null
+      clip.annotationsJson = null
+    }
+    else {
+      clip.originalImagePath = clip.originalImagePath ?? clip.imagePath
+      clip.annotationsJson = params.annotationsJson ?? null
+    }
+    clip.imagePath = nextUrl
     clip.width = params.width
     clip.height = params.height
     clip.byteSize = params.pngBytes.byteLength
     clip.updatedAt = Date.now()
     return { ...clip }
+  }
+
+  async function revertClipImage(clipId: string): Promise<Clip> {
+    if (isTauri()) {
+      return tauriInvoke<Clip>('revert_clip_image', { clipId })
+    }
+    const { clips } = await ensureMocks()
+    const clip = clips.find(c => c.id === clipId)
+    if (!clip || !clip.originalImagePath) throw new Error('Clip has no saved original image')
+    clip.imagePath = clip.originalImagePath
+    clip.originalImagePath = null
+    clip.annotationsJson = null
+    clip.updatedAt = Date.now()
+    return { ...clip }
+  }
+
+  async function copyImageBytes(pngBytes: Uint8Array): Promise<void> {
+    if (isTauri()) {
+      await tauriInvoke<void>('copy_image_bytes', { pngBytes: Array.from(pngBytes) })
+      return
+    }
+    if (typeof navigator !== 'undefined' && navigator.clipboard && 'write' in navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+      const blob = new Blob([new Uint8Array(pngBytes)], { type: 'image/png' })
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+    }
+  }
+
+  async function saveExportedImageFile(params: {
+    bytes: Uint8Array
+    extension: 'png' | 'webp' | 'jpg'
+    suggestedName?: string
+  }): Promise<string | null> {
+    if (isTauri()) {
+      return tauriInvoke<string | null>('save_exported_image_file', {
+        bytes: Array.from(params.bytes),
+        extension: params.extension,
+        suggestedName: params.suggestedName ?? null,
+      })
+    }
+    const mime = params.extension === 'webp' ? 'image/webp' : params.extension === 'jpg' ? 'image/jpeg' : 'image/png'
+    const blob = new Blob([new Uint8Array(params.bytes)], { type: mime })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${params.suggestedName || 'tote-screenshot'}.${params.extension}`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    return a.download
   }
 
   async function openExternalUrl(url: string): Promise<void> {
@@ -926,6 +1005,9 @@ export function useToteBridge() {
     runClipOcr,
     readClipImageBytes,
     saveAnnotatedImage,
+    revertClipImage,
+    copyImageBytes,
+    saveExportedImageFile,
     getOcrStatus,
     fetchUrlPreview,
     openExternalUrl,

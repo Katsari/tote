@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::backup::{
@@ -278,6 +278,12 @@ pub fn restore_clip(state: State<'_, AppState>, mut clip: Clip) -> ToteResult<Cl
     {
         let safe = resolve_safe_image_path(&state.images_dir, img_path)?;
         clip.image_path = Some(strip_windows_verbatim_prefix(&safe));
+    }
+    if let Some(ref orig_path) = clip.original_image_path
+        && !orig_path.trim().is_empty()
+    {
+        let safe = resolve_safe_image_path(&state.images_dir, orig_path)?;
+        clip.original_image_path = Some(strip_windows_verbatim_prefix(&safe));
     }
     state.lock_db()?.restore_clip(&clip)
 }
@@ -1074,8 +1080,40 @@ pub async fn run_clip_ocr(state: State<'_, AppState>, clip_id: String) -> ToteRe
     state.lock_db()?.update_clip_ocr(&clip_id, &result.text)
 }
 
+fn parse_png_dimensions(bytes: &[u8]) -> Option<(i64, i64)> {
+    const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if bytes.len() < 24 || &bytes[0..8] != PNG_SIG || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?) as i64;
+    let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?) as i64;
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+fn cleanup_unreferenced_image_files(
+    images_dir: &std::path::Path,
+    db: &crate::db::Db,
+    candidates: &[String],
+) {
+    for raw in candidates {
+        let Ok(safe_path) = resolve_safe_image_path(images_dir, raw) else {
+            continue;
+        };
+        let safe_str = strip_windows_verbatim_prefix(&safe_path);
+        let referenced = db.is_image_path_referenced(&safe_str).unwrap_or(true)
+            || db.is_image_path_referenced(raw).unwrap_or(true);
+        if !referenced {
+            let _ = std::fs::remove_file(&safe_path);
+        }
+    }
+}
+
 #[tauri::command]
-pub fn read_clip_image_bytes(state: State<'_, AppState>, clip_id: String) -> ToteResult<Vec<u8>> {
+pub fn read_clip_image_bytes(
+    state: State<'_, AppState>,
+    clip_id: String,
+    original: Option<bool>,
+) -> ToteResult<Vec<u8>> {
     let image_path = {
         let db = state.lock_db()?;
         let clip = db
@@ -1084,9 +1122,14 @@ pub fn read_clip_image_bytes(state: State<'_, AppState>, clip_id: String) -> Tot
         if clip.kind != ClipKind::Image {
             return Err(ToteError::InvalidInput("Clip is not an image".to_string()));
         }
-        let raw_path = clip
-            .image_path
-            .ok_or_else(|| ToteError::NotFound(format!("image path for clip {clip_id}")))?;
+        let raw_path = if original.unwrap_or(false) {
+            clip.original_image_path
+                .or(clip.image_path)
+                .ok_or_else(|| ToteError::NotFound(format!("image path for clip {clip_id}")))?
+        } else {
+            clip.image_path
+                .ok_or_else(|| ToteError::NotFound(format!("image path for clip {clip_id}")))?
+        };
         resolve_safe_image_path(&state.images_dir, &raw_path)?
     };
     std::fs::read(&image_path).map_err(ToteError::Io)
@@ -1103,6 +1146,9 @@ pub async fn save_annotated_image(
     height: i32,
     copy_to_clipboard: bool,
     paste_after: bool,
+    annotations_json: Option<String>,
+    save_as_new_clip: Option<bool>,
+    flatten_permanently: Option<bool>,
 ) -> ToteResult<Clip> {
     if png_bytes.is_empty() {
         return Err(ToteError::InvalidInput(
@@ -1124,19 +1170,69 @@ pub async fn save_annotated_image(
     let content_hash = hash_bytes(&png_bytes);
     let byte_size = png_bytes.len() as i64;
 
-    let updated = {
-        state.lock_db()?.update_clip_image(
+    let updated_res: ToteResult<Clip> = if save_as_new_clip.unwrap_or(false) {
+        let preview = format!("Image {width}×{height}");
+        let db = state.lock_db()?;
+        let source_clip = db.get_clip(&clip_id)?;
+        let new_clip = crate::db::NewClip {
+            id: None,
+            kind: ClipKind::Image,
+            content: preview.clone(),
+            preview,
+            language: Some("IMG".to_string()),
+            image_path: Some(new_path_str.clone()),
+            width: Some(width as i64),
+            height: Some(height as i64),
+            byte_size,
+            ocr_text: None,
+            html_content: None,
+            source_app: source_clip
+                .as_ref()
+                .and_then(|c| c.source_app.clone())
+                .or_else(|| Some("Tote Editor".to_string())),
+            content_hash,
+            pinned: false,
+            collection: source_clip.and_then(|c| c.collection),
+            mcp_shared: false,
+            expires_at: None,
+        };
+        let inserted = db.upsert_clip(new_clip);
+        if let Ok(ref clip) = inserted
+            && clip.image_path.as_deref() != Some(new_path_str.as_str())
+        {
+            // Deduplicated onto an existing clip; clean up the unused file we wrote.
+            let _ = std::fs::remove_file(&new_path);
+        }
+        inserted
+    } else {
+        let flatten = flatten_permanently.unwrap_or(false);
+        let db = state.lock_db()?;
+        db.update_clip_annotated_image(
             &clip_id,
             &new_path_str,
             width,
             height,
             byte_size,
             &content_hash,
-        )?
+            annotations_json.as_deref(),
+            flatten,
+        )
+        .map(|(clip, cleanup_candidates)| {
+            cleanup_unreferenced_image_files(&state.images_dir, &db, &cleanup_candidates);
+            clip
+        })
+    };
+
+    let updated = match updated_res {
+        Ok(clip) => clip,
+        Err(err) => {
+            let _ = std::fs::remove_file(&new_path);
+            return Err(err);
+        }
     };
 
     if copy_to_clipboard || paste_after {
-        state.paste_backend.copy_image(&new_path)?;
+        state.paste_backend.copy_image_bytes(&png_bytes)?;
     }
 
     if paste_after {
@@ -1157,6 +1253,156 @@ pub async fn save_annotated_image(
     }
 
     Ok(updated)
+}
+
+#[tauri::command]
+pub fn revert_clip_image(state: State<'_, AppState>, clip_id: String) -> ToteResult<Clip> {
+    let db = state.lock_db()?;
+    let existing = db
+        .get_clip(&clip_id)?
+        .ok_or_else(|| ToteError::NotFound(format!("clip {clip_id}")))?;
+    let Some(raw_orig) = existing.original_image_path.as_deref() else {
+        return Err(ToteError::InvalidInput(
+            "Clip has no saved original image to revert to".to_string(),
+        ));
+    };
+    let safe_orig = resolve_safe_image_path(&state.images_dir, raw_orig)?;
+    let bytes = std::fs::read(&safe_orig)?;
+    let dims = parse_png_dimensions(&bytes).or_else(|| {
+        use clipboard_rs::common::RustImage;
+        clipboard_rs::RustImageData::from_bytes(&bytes)
+            .ok()
+            .map(|img| {
+                let (w, h) = img.get_size();
+                (w as i64, h as i64)
+            })
+            .filter(|(w, h)| *w > 0 && *h > 0)
+    });
+    let content_hash = hash_bytes(&bytes);
+    let byte_size = bytes.len() as i64;
+    let (updated, cleanup_candidates) = db.revert_clip_to_original(
+        &clip_id,
+        dims.map(|d| d.0),
+        dims.map(|d| d.1),
+        byte_size,
+        &content_hash,
+    )?;
+    cleanup_unreferenced_image_files(&state.images_dir, &db, &cleanup_candidates);
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn copy_image_bytes(state: State<'_, AppState>, png_bytes: Vec<u8>) -> ToteResult<()> {
+    state.paste_backend.copy_image_bytes(&png_bytes)
+}
+
+#[tauri::command]
+pub async fn save_exported_image_file(
+    app: AppHandle,
+    bytes: Vec<u8>,
+    extension: String,
+    suggested_name: Option<String>,
+) -> ToteResult<Option<String>> {
+    if bytes.is_empty() {
+        return Err(ToteError::InvalidInput("Image bytes are empty".to_string()));
+    }
+    let ext = match extension.to_ascii_lowercase().as_str() {
+        "png" => "png",
+        "webp" => "webp",
+        "jpg" | "jpeg" => "jpg",
+        other => {
+            return Err(ToteError::InvalidInput(format!(
+                "Unsupported image format: {other}"
+            )));
+        }
+    };
+    let stem: String = suggested_name
+        .unwrap_or_else(|| {
+            format!(
+                "tote-screenshot-{}",
+                chrono::Utc::now().format("%Y%m%d-%H%M%S")
+            )
+        })
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect();
+    let base_stem = if stem.is_empty() {
+        "tote-screenshot"
+    } else {
+        &stem
+    };
+    let file_name = format!("{base_stem}.{ext}");
+
+    let default_dir = app
+        .path()
+        .picture_dir()
+        .or_else(|_| app.path().download_dir())
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("Tote");
+    std::fs::create_dir_all(&default_dir)?;
+    let default_path = default_dir.join(&file_name);
+
+    let (dest, from_dialog): (Option<std::path::PathBuf>, bool) =
+        tokio::task::spawn_blocking(move || {
+            #[cfg(target_os = "linux")]
+            {
+                // Omit `--confirm-overwrite` (removed in Zenity 4); Zenity 3 & 4 both support `--save`.
+                if let Ok(output) = std::process::Command::new("zenity")
+                    .args([
+                        "--file-selection",
+                        "--save",
+                        "--title=Save screenshot",
+                        &format!("--filename={}", default_path.display()),
+                    ])
+                    .output()
+                {
+                    if output.status.success() {
+                        let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                        if !chosen.is_empty() {
+                            return (Some(std::path::PathBuf::from(chosen)), true);
+                        }
+                    }
+                    // User cancelled or closed the dialog — never silently write.
+                    return (None, true);
+                }
+            }
+            (Some(default_path), false)
+        })
+        .await
+        .map_err(|err| ToteError::InvalidInput(format!("Save dialog task failed: {err}")))?;
+
+    let Some(mut target) = dest else {
+        return Ok(None);
+    };
+    let appended_ext = target.extension().is_none();
+    if appended_ext {
+        target.set_extension(ext);
+    }
+    // Avoid silently overwriting an existing file when falling back without a dialog or
+    // when appending an extension onto a stem that collides with an existing file.
+    if (!from_dialog || appended_ext) && target.exists() {
+        let parent = target.parent().unwrap_or(&default_dir).to_path_buf();
+        let orig_stem = target
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(base_stem)
+            .to_string();
+        for idx in 2..=999 {
+            let candidate = parent.join(format!("{orig_stem}-{idx}.{ext}"));
+            if !candidate.exists() {
+                target = candidate;
+                break;
+            }
+        }
+    }
+    if let Some(parent) = target.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&target, &bytes)?;
+    Ok(Some(target.to_string_lossy().into_owned()))
 }
 
 #[tauri::command]
@@ -1283,6 +1529,8 @@ mod tests {
             preview: "Image 640×360".into(),
             language: Some("IMG".into()),
             image_path: Some(img.to_string_lossy().into_owned()),
+            original_image_path: None,
+            annotations_json: None,
             width: Some(640),
             height: Some(360),
             byte_size: 3,

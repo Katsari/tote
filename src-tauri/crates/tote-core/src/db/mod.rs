@@ -92,6 +92,8 @@ impl Db {
                 preview TEXT NOT NULL,
                 language TEXT,
                 image_path TEXT,
+                original_image_path TEXT,
+                annotations_json TEXT,
                 width INTEGER,
                 height INTEGER,
                 byte_size INTEGER NOT NULL DEFAULT 0,
@@ -215,6 +217,8 @@ impl Db {
         )?;
 
         self.ensure_column("clips", "html_content", "TEXT")?;
+        self.ensure_column("clips", "original_image_path", "TEXT")?;
+        self.ensure_column("clips", "annotations_json", "TEXT")?;
         self.ensure_column("scratchpads", "archived", "INTEGER NOT NULL DEFAULT 0")?;
         self.ensure_column("mcp_clients", "can_read", "INTEGER NOT NULL DEFAULT 1")?;
         self.ensure_column("mcp_clients", "can_push", "INTEGER NOT NULL DEFAULT 1")?;

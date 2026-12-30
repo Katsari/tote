@@ -8,6 +8,8 @@ export interface Clip {
   preview: string
   language: string | null
   imagePath: string | null
+  originalImagePath?: string | null
+  annotationsJson?: string | null
   width: number | null
   height: number | null
   byteSize: number

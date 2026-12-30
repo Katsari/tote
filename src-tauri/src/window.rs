@@ -190,6 +190,7 @@ impl WindowState {
     /// immediately transfers focus to another window.
     pub fn should_hide_on_focus_loss(&self) -> bool {
         !self.is_docked()
+            && !self.is_editor_expanded()
             && !self.is_hover_focus_active()
             && !self.within_focus_grace()
             && !self.is_dragging()
@@ -1083,14 +1084,9 @@ pub fn set_editor_window_expanded(
             );
 
             state.mark_shown();
-            // Position before expanding so X11/Mutter doesn't clamp or shove
-            // the larger window at the old edge before moving it.
-            if target_x != cur_pos.x || target_y != cur_pos.y {
-                let _ = window.set_position(tauri::PhysicalPosition::new(target_x, target_y));
-            }
-            if target_w != cur_size.width || target_h != cur_size.height {
-                let _ = window.set_size(tauri::PhysicalSize::new(target_w, target_h));
-            }
+            apply_window_bounds_atomically(
+                &window, cur_pos, cur_size, target_x, target_y, target_w, target_h,
+            );
         }
     } else if let Some((pos, size)) = state
         .saved_editor_bounds
@@ -1099,18 +1095,80 @@ pub fn set_editor_window_expanded(
         .and_then(|mut g| g.take())
     {
         state.mark_shown();
-        let cur_pos = window.outer_position().ok();
-        let cur_size = window.outer_size().ok();
-        // Shrink before restoring position so the smaller window never flashes outside bounds.
-        if cur_size != Some(size) {
-            let _ = window.set_size(size);
-        }
-        if cur_pos != Some(pos) {
-            let _ = window.set_position(pos);
-        }
+        let cur_pos = window.outer_position().unwrap_or(pos);
+        let cur_size = window.outer_size().unwrap_or(size);
+        apply_window_bounds_atomically(
+            &window,
+            cur_pos,
+            cur_size,
+            pos.x,
+            pos.y,
+            size.width,
+            size.height,
+        );
     }
 
     Ok(())
+}
+
+/// Applies position + size together on the UI main thread (or via a single `SetWindowPos`
+/// call on Windows) so X11/Mutter and Windows do not paint an intermediate moved-before-resized frame.
+fn apply_window_bounds_atomically(
+    window: &tauri::WebviewWindow,
+    cur_pos: tauri::PhysicalPosition<i32>,
+    cur_size: tauri::PhysicalSize<u32>,
+    target_x: i32,
+    target_y: i32,
+    target_w: u32,
+    target_h: u32,
+) {
+    let pos_changed = target_x != cur_pos.x || target_y != cur_pos.y;
+    let size_changed = target_w != cur_size.width || target_h != cur_size.height;
+    if !pos_changed && !size_changed {
+        return;
+    }
+
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        };
+        // SAFETY: `hwnd.0` is a valid HWND owned by Tauri for the main window.
+        let ok = unsafe {
+            SetWindowPos(
+                hwnd.0 as _,
+                std::ptr::null_mut(),
+                target_x,
+                target_y,
+                target_w as i32,
+                target_h as i32,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+        if ok != 0 {
+            return;
+        }
+    }
+
+    let win = window.clone();
+    let growing = target_w > cur_size.width || target_h > cur_size.height;
+    let _ = window.run_on_main_thread(move || {
+        if growing {
+            if pos_changed {
+                let _ = win.set_position(tauri::PhysicalPosition::new(target_x, target_y));
+            }
+            if size_changed {
+                let _ = win.set_size(tauri::PhysicalSize::new(target_w, target_h));
+            }
+        } else {
+            if size_changed {
+                let _ = win.set_size(tauri::PhysicalSize::new(target_w, target_h));
+            }
+            if pos_changed {
+                let _ = win.set_position(tauri::PhysicalPosition::new(target_x, target_y));
+            }
+        }
+    });
 }
 
 pub fn toggle_main_window(app: &AppHandle, state: &WindowState) -> ToteResult<()> {

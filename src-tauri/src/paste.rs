@@ -45,6 +45,7 @@ pub struct PasteResult {
 pub trait PasteBackend: Send + Sync {
     fn copy_text(&self, text: &str) -> ToteResult<()>;
     fn copy_image(&self, image_path: &Path) -> ToteResult<()>;
+    fn copy_image_bytes(&self, png_bytes: &[u8]) -> ToteResult<()>;
     fn copy_files(&self, paths: &[String]) -> ToteResult<()>;
     fn trigger_paste(&self, opts: &PasteOptions) -> PasteResult;
 }
@@ -178,6 +179,26 @@ impl PasteBackend for SystemPasteBackend {
 
         self.with_clipboard_context(|ctx| {
             let image = RustImageData::from_path(path_str)?;
+            ctx.set_image(image)
+        })
+    }
+
+    fn copy_image_bytes(&self, png_bytes: &[u8]) -> ToteResult<()> {
+        if png_bytes.is_empty() {
+            return Err(ToteError::InvalidInput("Image bytes are empty".to_string()));
+        }
+        self.suppressor.suppress_for_ms(SUPPRESS_PASTE_MS);
+
+        #[cfg(target_os = "linux")]
+        if let Some(res) = try_wayland_copy(
+            png_bytes.to_vec(),
+            wl_clipboard_rs::copy::MimeType::Specific("image/png".to_string()),
+        ) {
+            return res;
+        }
+
+        self.with_clipboard_context(|ctx| {
+            let image = RustImageData::from_bytes(png_bytes)?;
             ctx.set_image(image)
         })
     }

@@ -147,12 +147,15 @@ export function useToteClips({
     }
   }
 
-  function scheduleImageCleanup(clipId: string, imagePath: string | null) {
-    if (!imagePath?.trim()) return
+  function scheduleImageCleanup(clipId: string, paths: Array<string | null | undefined>) {
+    const cleanPaths = [...new Set(paths.map(p => p?.trim()).filter((p): p is string => Boolean(p)))]
+    if (cleanPaths.length === 0) return
     cancelPendingImageCleanup(clipId)
     const timer = setTimeout(() => {
       pendingImageCleanups.delete(clipId)
-      void bridge.cleanupOrphanedImage(imagePath).catch(() => {})
+      for (const p of cleanPaths) {
+        void bridge.cleanupOrphanedImage(p).catch(() => {})
+      }
     }, 10_000)
     pendingImageCleanups.set(clipId, timer)
   }
@@ -256,7 +259,10 @@ export function useToteClips({
 
   function replaceLocalClip(updated: Clip) {
     const idx = clipIndexById.value.get(updated.id)
-    if (idx === undefined) return
+    if (idx === undefined) {
+      prependOrBumpClip(updated)
+      return
+    }
     const next = clips.value.slice()
     next[idx] = updated
     clips.value = orderClips(next)
@@ -651,8 +657,8 @@ export function useToteClips({
           const nextIdx = Math.min(Math.max(idx, 0), next.length - 1)
           selectedClipId.value = next[nextIdx]?.id ?? null
         }
-        if (snapshot.kind === 'image' && snapshot.imagePath) {
-          scheduleImageCleanup(snapshot.id, snapshot.imagePath)
+        if (snapshot.kind === 'image' && (snapshot.imagePath || snapshot.originalImagePath)) {
+          scheduleImageCleanup(snapshot.id, [snapshot.imagePath, snapshot.originalImagePath])
         }
         deletedBatch.count += 1
         if (!snapshot.summary) {
