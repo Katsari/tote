@@ -7,6 +7,24 @@ and Tote follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-30
+
+Tote `v0.3.1` moves encrypted backups to a smaller, faster streaming format with a cleaner Backup panel, fixes screenshot editor Copy and Save As errors, adds **Show in file manager**, fixes underscore escaping in **To Markdown**, and routes custom AI prompts to the Complex model.
+
+### Backups
+
+- **Smaller, faster encrypted backups:** Replaced the old JSON backup format with a compact encrypted binary archive that compresses metadata and stores images directly without Base64 overhead. Restores now run in a single database transaction with automatic rollback if anything fails.
+- **Redesigned Backup settings:** Split Export and Restore into separate sections with native **Choose location** and **Choose file** pickers, background export and restore so the window stays responsive, and a summary strip showing archive size, time, and an **Open folder** button.
+- **Include unpinned images toggle:** Turned off by default so temporary screenshots do not bloat backups. Images that are pinned, in a collection, or shared with agents are always included.
+
+### Fixes and polish
+
+- **Screenshot editor Copy and Save As:** Fixed the `"Missing image bytes. Try again."` error when copying or saving screenshots as PNG, WebP, or JPEG.
+- **Show in file manager:** Added **Show in file manager** to the preview and right-click menu for local files and images, and removed the duplicate **Copy file** button from file previews.
+- **Cleaner preview toolbar:** Removed the **Redact** button from the preview toolbar (`Redact secrets` stays in `Ctrl+K` and the right-click menu).
+- **To Markdown underscores:** Stopped escaping underscores inside words (such as `API_KEY=abc` or `snake_case`) when converting copied HTML to Markdown.
+- **Custom AI prompts:** Routed custom prompts to the **Complex** model and reasoning effort.
+
 ## [0.3.0] - 2026-12-30
 
 Tote `v0.3.0` rebuilds the screenshot editor with editable layers, new drawing tools, gradient backdrops, an upgraded color picker with a live eyedropper, faster image copy and export, transforms and AI actions in Scratchpad tabs, a redesigned color preview, and cleaner MCP and text unwrap tools.

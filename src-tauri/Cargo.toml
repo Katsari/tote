@@ -3,7 +3,7 @@ members = [".", "crates/tote-core"]
 resolver = "2"
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 license = "GPL-3.0-or-later"
 edition = "2024"
 rust-version = "1.95"
@@ -32,6 +32,7 @@ tauri-build = { version = "2", features = [] }
 tote-core = { path = "crates/tote-core" }
 tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset"] }
 tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
 tauri-plugin-drag = "2"
 tauri-plugin-global-shortcut = "2"
 serde = { version = "1", features = ["derive"] }

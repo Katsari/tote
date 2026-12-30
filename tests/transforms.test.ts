@@ -248,6 +248,12 @@ describe('deterministic offline transforms', () => {
       '## Title\n\nHello **world**',
     )
 
+    // Intraword underscores (env vars, identifiers) stay unescaped while boundary underscores stay escaped.
+    expect(await htmlToMarkdown('API_KEY=abc', '<p>API_KEY=abc</p>')).toBe('API_KEY=abc')
+    expect(await htmlToMarkdown('foo_bar_baz and a__b', '<p>foo_bar_baz and a__b and _literal_</p>')).toBe(
+      'foo_bar_baz and a__b and \\_literal\\_',
+    )
+
     // TSV spreadsheet fallback with pipe escaping, jagged row padding, and leading-tab pivot headers.
     expect(await htmlToMarkdown('Name\tNotes\tOwner\nTote\tFast | local\nOnly one')).toBe(
       '| Name | Notes | Owner |\n| --- | --- | --- |\n| Tote | Fast \\| local |  |\n| Only one |  |  |',

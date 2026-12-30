@@ -1,4 +1,4 @@
-import type { Clip } from '~/types/tote'
+import type { BackupSummary, Clip } from '~/types/tote'
 
 const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
 const SHORT_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
@@ -24,6 +24,35 @@ export function formatBytes(bytes: number): string {
   if (kb < 1024) return `${kb.toFixed(kb >= 100 ? 0 : 1)} KB`
   const mb = kb / 1024
   return `${mb.toFixed(1)} MB`
+}
+
+export function formatDurationMs(durationMs: number): string {
+  const safe = Math.max(0, Math.round(durationMs))
+  if (safe < 1000) return `${safe} ms`
+  return `${(safe / 1000).toFixed(1)} s`
+}
+
+export function formatBackupResultMeta(
+  summary: Pick<BackupSummary, 'archiveBytes' | 'durationMs' | 'clipCount' | 'imageCount' | 'scratchpadCount' | 'ruleCount'>,
+): string {
+  const counts: string[] = [
+    `${summary.clipCount} ${summary.clipCount === 1 ? 'clip' : 'clips'}`,
+  ]
+  if (summary.imageCount > 0) {
+    counts.push(`${summary.imageCount} ${summary.imageCount === 1 ? 'image' : 'images'}`)
+  }
+  if (summary.scratchpadCount > 0) {
+    counts.push(`${summary.scratchpadCount} ${summary.scratchpadCount === 1 ? 'scratchpad' : 'scratchpads'}`)
+  }
+  if (summary.ruleCount > 0) {
+    counts.push(`${summary.ruleCount} ${summary.ruleCount === 1 ? 'rule' : 'rules'}`)
+  }
+
+  const timing = formatDurationMs(summary.durationMs)
+  const prefix = summary.archiveBytes > 0
+    ? `${formatBytes(summary.archiveBytes)} in ${timing}`
+    : `Done in ${timing}`
+  return `${prefix}: ${counts.join(', ')}`
 }
 
 export function formatExpiryRemaining(expiresAtMs: number | null, nowMs = Date.now()): string | null {

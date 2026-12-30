@@ -47,6 +47,7 @@ export const AI_CLIP_TRANSFORMS: readonly AiClipTransformDefinition[] = [
 export const COMPLEX_AI_ACTIONS = new Set<AiActionId>([
   'clear-writing',
   'polish-bundle',
+  'custom-prompt',
 ])
 
 export const DEFAULT_GLOBAL_SHORTCUT = 'Super+Alt+V'

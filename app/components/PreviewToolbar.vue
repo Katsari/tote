@@ -127,17 +127,6 @@ const isBundleClip = computed(() => props.clip.sourceApp === 'Context Bundle')
         To Markdown
       </UButton>
       <UButton
-        v-if="props.clip.kind !== 'image' && props.clip.kind !== 'file'"
-        size="xs"
-        color="neutral"
-        variant="ghost"
-        icon="i-coolicons-shield-check-round"
-        :disabled="props.editing"
-        @click="emit('transform', 'redact-secrets')"
-      >
-        Redact
-      </UButton>
-      <UButton
         v-if="props.clip.kind !== 'image' && props.clip.kind !== 'file' && props.aiConfigured"
         size="xs"
         color="neutral"

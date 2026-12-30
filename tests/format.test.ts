@@ -3,6 +3,8 @@ import type { Clip } from '~/types/tote'
 import {
   activeModifiersFromKeyboardEvent,
   clipTypeIcon,
+  formatBackupResultMeta,
+  formatDurationMs,
   formatShortcutKeyCap,
   formatShortcutLabel,
   formatUserError,
@@ -244,5 +246,49 @@ describe('shortcutFromKeyboardEvent', () => {
     expect(formatShortcutKeyCap('Super', 'x11')).toBe('Super')
     expect(formatShortcutLabel('Super+Alt+V', 'windows')).toBe('Win+Alt+V')
     expect(formatShortcutLabel('Super+Alt+V', 'wayland')).toBe('Super+Alt+V')
+  })
+})
+
+describe('backup summary formatting', () => {
+  it('formats durations in ms below one second and seconds above', () => {
+    expect(formatDurationMs(0)).toBe('0 ms')
+    expect(formatDurationMs(184.4)).toBe('184 ms')
+    expect(formatDurationMs(1000)).toBe('1.0 s')
+    expect(formatDurationMs(2450)).toBe('2.5 s')
+  })
+
+  it('formats archive size, timing, and item counts without middle dots', () => {
+    const full = formatBackupResultMeta({
+      archiveBytes: 1_500_000,
+      durationMs: 180,
+      clipCount: 420,
+      imageCount: 18,
+      scratchpadCount: 3,
+      ruleCount: 2,
+    })
+    expect(full).toBe('1.4 MB in 180 ms: 420 clips, 18 images, 3 scratchpads, 2 rules')
+    expect(full).not.toContain('·')
+
+    expect(
+      formatBackupResultMeta({
+        archiveBytes: 2048,
+        durationMs: 1200,
+        clipCount: 1,
+        imageCount: 1,
+        scratchpadCount: 0,
+        ruleCount: 0,
+      }),
+    ).toBe('2.0 KB in 1.2 s: 1 clip, 1 image')
+
+    expect(
+      formatBackupResultMeta({
+        archiveBytes: 0,
+        durationMs: 42,
+        clipCount: 0,
+        imageCount: 0,
+        scratchpadCount: 0,
+        ruleCount: 0,
+      }),
+    ).toBe('Done in 42 ms: 0 clips')
   })
 })

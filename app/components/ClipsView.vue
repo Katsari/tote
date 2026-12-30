@@ -8,7 +8,7 @@ import {
   moveCollectionSibling,
   reorderCollectionSibling,
 } from '~/utils/collections'
-import { formatShortcutKeyCap, splitShortcutKeys } from '~/utils/format'
+import { formatShortcutKeyCap, formatUserError, splitShortcutKeys } from '~/utils/format'
 
 const ClipImageGrid = defineAsyncComponent(() => import('~/components/ClipImageGrid.vue'))
 const ClipPreviewPane = defineAsyncComponent(() => import('~/components/ClipPreviewPane.vue'))
@@ -18,6 +18,32 @@ const ROW_HEIGHT = 36
 const HEADER_HEIGHT = 26
 const HEADER_HEIGHT_SPACED = 36
 const store = useToteStore()
+const bridge = useToteBridge()
+const toast = useToast()
+
+async function handleRevealInFileManager(clip: Clip) {
+  try {
+    let targetPath: string | null = null
+    if (clip.kind === 'image') {
+      targetPath = clip.imagePath && !clip.imagePath.startsWith('data:') ? clip.imagePath : null
+    }
+    else if (clip.kind === 'file') {
+      const fullClip = clip.summary || !clip.content.trim()
+        ? (await bridge.getClip(clip.id)) ?? clip
+        : clip
+      targetPath = fullClip.content.split('\n').map(l => l.trim()).find(Boolean) ?? null
+    }
+    if (!targetPath) return
+    await bridge.revealInFileManager(targetPath)
+  }
+  catch (err) {
+    toast.add({
+      title: 'Could not open file manager',
+      description: formatUserError(err, 'Check that the file still exists on disk.'),
+      color: 'error',
+    })
+  }
+}
 
 const searchInputRef = ref<{ inputRef?: HTMLInputElement | null } | null>(null)
 const listContainerRef = ref<HTMLElement | null>(null)
@@ -1068,6 +1094,7 @@ function handleListContextMenuCapture(event: MouseEvent) {
         @paste="c => void store.pasteClip(c)"
         @paste-plain="c => void store.pasteClip(c, { plainText: true, shiftPaste: true })"
         @copy-only="c => void store.pasteClip(c, { copyOnly: true })"
+        @reveal-in-file-manager="c => void handleRevealInFileManager(c)"
         @toggle-preview="c => { store.selectedClipId.value = c.id; store.previewOpen.value = !store.previewOpen.value }"
         @transform="c => { store.selectedClipId.value = c.id; store.paletteOpen.value = true }"
         @redact-and-copy="c => void store.applyTransform(c, 'redact-secrets', 'copy')"

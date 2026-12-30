@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { UrlPreview } from '~/types/tote'
-import { resolveImageSrc, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
+import { isTauri, resolveImageSrc, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
 import { type EditorLang, hasMarkdownSyntax, normalizeEditorLang } from '~/utils/cmLanguages'
 import { type ParsedColor, getColorSurfaceContrast, parseColorDetails } from '~/utils/colors'
 import { clipTypeIcon, formatBytes, formatUserError } from '~/utils/format'
@@ -26,7 +26,26 @@ const copiedField = ref<string | null>(null)
 const savingEdit = ref(false)
 const imageFailed = ref(false)
 const annotateOpen = ref(false)
+const revealingFile = ref(false)
 const markdownPreview = ref(true)
+
+async function revealInFileManager(path: string) {
+  if (revealingFile.value || !path.trim()) return
+  revealingFile.value = true
+  try {
+    await bridge.revealInFileManager(path)
+  }
+  catch (err) {
+    toast.add({
+      title: 'Could not open file manager',
+      description: formatUserError(err, 'Check that the file still exists on disk.'),
+      color: 'error',
+    })
+  }
+  finally {
+    revealingFile.value = false
+  }
+}
 let copiedFieldTimer: ReturnType<typeof setTimeout> | null = null
 let urlPreviewTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -594,11 +613,22 @@ async function runTextCleanup() {
             Annotate
           </UButton>
           <UButton
+            v-if="isTauri() && clip.imagePath && !clip.imagePath.startsWith('data:') && !imageFailed"
+            size="xs"
+            color="neutral"
+            variant="ghost"
+            icon="i-coolicons-folder-open-round"
+            :disabled="revealingFile"
+            @click="void revealInFileManager(clip.imagePath)"
+          >
+            Show in file manager
+          </UButton>
+          <UButton
             v-if="clip.imagePath && !clip.imagePath.startsWith('data:')"
             size="xs"
             :color="copiedField === 'path' ? 'primary' : 'neutral'"
             :variant="copiedField === 'path' ? 'soft' : 'ghost'"
-            :icon="copiedField === 'path' ? 'i-coolicons-check-round' : 'i-coolicons-folder-open-round'"
+            :icon="copiedField === 'path' ? 'i-coolicons-check-round' : 'i-coolicons-copy-round'"
             @click="void copyText(clip.imagePath, 'path')"
           >
             {{ copiedField === 'path' ? 'Copied' : 'Copy path' }}
@@ -676,13 +706,15 @@ async function runTextCleanup() {
 
         <div class="flex flex-wrap items-center gap-1.5">
           <UButton
+            v-if="isTauri() && filePaths.length === 1 && filePaths[0]"
             size="sm"
-            color="primary"
+            color="neutral"
             variant="soft"
-            icon="i-coolicons-copy-round"
-            @click="void store.pasteClip(clip, { copyOnly: true })"
+            icon="i-coolicons-folder-open-round"
+            :disabled="revealingFile"
+            @click="void revealInFileManager(filePaths[0])"
           >
-            {{ filePaths.length > 1 ? 'Copy files' : 'Copy file' }}
+            Show in file manager
           </UButton>
           <UButton
             size="sm"
@@ -703,9 +735,23 @@ async function runTextCleanup() {
             <li
               v-for="filePath in filePaths"
               :key="filePath"
-              class="tote-meta-mono break-all rounded-md bg-[var(--tote-surface-subtle)] px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-[var(--tote-text)]"
+              class="flex items-center justify-between gap-2 rounded-md bg-[var(--tote-surface-subtle)] px-2.5 py-1.5"
             >
-              {{ filePath }}
+              <span class="tote-meta-mono min-w-0 flex-1 break-all font-mono text-[11px] leading-relaxed text-[var(--tote-text)]">
+                {{ filePath }}
+              </span>
+              <UTooltip v-if="isTauri() && filePaths.length > 1" text="Show in file manager">
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  icon="i-coolicons-folder-open-round"
+                  aria-label="Show in file manager"
+                  class="shrink-0"
+                  :disabled="revealingFile"
+                  @click="void revealInFileManager(filePath)"
+                />
+              </UTooltip>
             </li>
           </ul>
         </div>

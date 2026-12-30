@@ -568,18 +568,28 @@ export function useToteBridge() {
   async function exportEncryptedBackup(
     passphrase: string,
     path?: string | null,
+    includeUnpinnedImages = true,
   ): Promise<BackupSummary> {
     if (isTauri()) {
-      return tauriInvoke<BackupSummary>('export_encrypted_backup', { passphrase, path: path ?? null })
+      return tauriInvoke<BackupSummary>('export_encrypted_backup', {
+        passphrase,
+        path: path ?? null,
+        includeUnpinnedImages,
+      })
     }
     if (passphrase.length < 6) throw new Error('Passphrase must be at least 6 characters.')
     const { clips, scratchpads } = await ensureMocks()
+    const includedClips = includeUnpinnedImages
+      ? clips
+      : clips.filter(c => c.kind !== 'image' || c.pinned || c.mcpShared || Boolean(c.collection?.trim()))
     return {
-      clipCount: clips.length,
-      imageCount: clips.filter(c => c.kind === 'image').length,
+      clipCount: includedClips.length,
+      imageCount: includedClips.filter(c => c.kind === 'image').length,
       scratchpadCount: scratchpads.length,
       ruleCount: mockCollectionRules?.length ?? 0,
       path: path?.trim() || '~/tote-backup-preview.tote-backup',
+      archiveBytes: includeUnpinnedImages ? 184_320 : 28_672,
+      durationMs: 95,
     }
   }
 
@@ -598,7 +608,37 @@ export function useToteBridge() {
       scratchpadCount: 0,
       ruleCount: 0,
       path: path.trim(),
+      archiveBytes: 0,
+      durationMs: 42,
     }
+  }
+
+  async function pickBackupSavePath(currentPath?: string | null): Promise<string | null> {
+    if (isTauri()) {
+      return tauriInvoke<string | null>('pick_backup_save_path', { currentPath: currentPath ?? null })
+    }
+    return currentPath?.trim() || '~/tote-backup-preview.tote-backup'
+  }
+
+  async function pickBackupOpenPath(currentPath?: string | null): Promise<string | null> {
+    if (isTauri()) {
+      return tauriInvoke<string | null>('pick_backup_open_path', { currentPath: currentPath ?? null })
+    }
+    return currentPath?.trim() || '~/tote-backup-preview.tote-backup'
+  }
+
+  async function openBackupFolder(path: string): Promise<string> {
+    if (isTauri()) {
+      return tauriInvoke<string>('open_backup_folder', { path })
+    }
+    return path.trim()
+  }
+
+  async function revealInFileManager(path: string): Promise<string> {
+    if (isTauri()) {
+      return tauriInvoke<string>('reveal_in_file_manager', { path })
+    }
+    return path.trim()
   }
 
   async function listMcpAuditLog(limit = 50): Promise<McpAuditEntry[]> {
@@ -1001,6 +1041,10 @@ export function useToteBridge() {
     deleteCollectionRule,
     exportEncryptedBackup,
     importEncryptedBackup,
+    pickBackupSavePath,
+    pickBackupOpenPath,
+    openBackupFolder,
+    revealInFileManager,
     getAppSettings,
     setAppSettings,
     saveActiveBundle,

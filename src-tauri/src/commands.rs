@@ -4,10 +4,11 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
 
 use crate::backup::{
-    BackupSummary, export_encrypted_backup as run_export_backup,
-    import_encrypted_backup as run_import_backup,
+    BackupSummary, apply_staged_backup, read_and_stage_encrypted_backup, snapshot_backup_data,
+    write_encrypted_backup,
 };
 use crate::classifier::{ClipKind, hash_bytes};
 use crate::clipboard::{ClipboardSuppressor, ClipboardWatcherHandle, remove_orphaned_images};
@@ -26,8 +27,9 @@ use crate::paste::{PasteBackend, PasteOptions, PasteResult, current_session_type
 use crate::updater::{InstallUpdateResult, is_updater_available};
 use crate::url_preview::{UrlPreview, fetch_url_preview as load_url_preview};
 use crate::window::{
-    WindowState, hide_main_window, prepare_windows_focus_handoff, rebind_global_shortcut,
-    set_docked, set_editor_window_expanded, shortcut_from_env,
+    MAIN_WINDOW_LABEL, WindowState, begin_modal_dialog, hide_main_window,
+    prepare_windows_focus_handoff, rebind_global_shortcut, set_docked, set_editor_window_expanded,
+    shortcut_from_env,
 };
 
 pub struct AppState {
@@ -579,26 +581,227 @@ fn expand_home_path(raw: &str) -> PathBuf {
     PathBuf::from(raw)
 }
 
-#[tauri::command]
-pub fn export_encrypted_backup(
-    state: State<'_, AppState>,
-    path: Option<String>,
-    passphrase: String,
-) -> ToteResult<BackupSummary> {
-    let dest = match path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(custom) => expand_home_path(custom),
+fn default_backup_filename() -> String {
+    let stamp = chrono::Utc::now().format("%Y-%m-%d");
+    format!("tote-backup-{stamp}.tote-backup")
+}
+
+fn ensure_backup_extension(mut path: PathBuf) -> PathBuf {
+    if path.extension().is_none() {
+        path.set_extension("tote-backup");
+    }
+    path
+}
+
+fn resolve_export_destination(path: Option<&str>) -> PathBuf {
+    let mut dest = match path.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => {
+            let expanded = expand_home_path(custom);
+            if expanded.is_dir() || custom.ends_with('/') || custom.ends_with('\\') {
+                expanded.join(default_backup_filename())
+            } else {
+                expanded
+            }
+        }
         None => {
             let base_dir = user_home_dir().unwrap_or_else(std::env::temp_dir);
-            let stamp = chrono::Utc::now().format("%Y-%m-%d");
-            base_dir.join(format!("tote-backup-{stamp}.tote-backup"))
+            base_dir.join(default_backup_filename())
         }
     };
-    let db = state.lock_db()?;
-    run_export_backup(&db, &state.images_dir, &dest, &passphrase)
+    if dest.is_relative()
+        && let Ok(cwd) = std::env::current_dir()
+    {
+        dest = cwd.join(dest);
+    }
+    dest
+}
+
+fn resolve_folder_to_open(raw_path: &str) -> ToteResult<PathBuf> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err(ToteError::InvalidInput(
+            "Enter a backup file or folder path.".to_string(),
+        ));
+    }
+    let expanded = expand_home_path(trimmed);
+    let candidate = if expanded.is_dir() {
+        expanded
+    } else if let Some(parent) = expanded.parent() {
+        if parent.as_os_str().is_empty() {
+            std::env::current_dir()?
+        } else {
+            parent.to_path_buf()
+        }
+    } else {
+        std::env::current_dir()?
+    };
+    if !candidate.is_dir() {
+        return Err(ToteError::NotFound(format!(
+            "Folder not found: {}",
+            candidate.display()
+        )));
+    }
+    let canonical = std::fs::canonicalize(&candidate)?;
+    Ok(PathBuf::from(strip_windows_verbatim_prefix(&canonical)))
+}
+
+fn open_folder_in_file_manager(folder: &Path) -> ToteResult<String> {
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(folder);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.args(["-a", "Finder"]);
+        c.arg(folder);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("explorer");
+        c.arg(folder);
+        c
+    };
+
+    cmd.spawn()
+        .map_err(|err| ToteError::InvalidInput(format!("Could not open folder: {err}")))?;
+    Ok(folder.to_string_lossy().into_owned())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RevealTarget {
+    File(PathBuf),
+    Folder(PathBuf),
+}
+
+fn resolve_reveal_target(raw_path: &str) -> ToteResult<RevealTarget> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err(ToteError::InvalidInput(
+            "Enter a file or folder path.".to_string(),
+        ));
+    }
+    let expanded = expand_home_path(trimmed);
+    if expanded.is_file() {
+        let canonical = std::fs::canonicalize(&expanded)?;
+        return Ok(RevealTarget::File(PathBuf::from(
+            strip_windows_verbatim_prefix(&canonical),
+        )));
+    }
+    if expanded.is_dir() {
+        let canonical = std::fs::canonicalize(&expanded)?;
+        return Ok(RevealTarget::Folder(PathBuf::from(
+            strip_windows_verbatim_prefix(&canonical),
+        )));
+    }
+    let folder = resolve_folder_to_open(trimmed)?;
+    Ok(RevealTarget::Folder(folder))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn path_to_file_uri(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut encoded = String::with_capacity(raw.len() + 7);
+    encoded.push_str("file://");
+    for byte in raw.as_bytes() {
+        match *byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                encoded.push(*byte as char);
+            }
+            other => {
+                encoded.push_str(&format!("%{other:02X}"));
+            }
+        }
+    }
+    encoded
+}
+
+fn reveal_target_in_file_manager(target: &RevealTarget) -> ToteResult<String> {
+    match target {
+        RevealTarget::Folder(folder) => open_folder_in_file_manager(folder),
+        RevealTarget::File(file) => {
+            #[cfg(target_os = "linux")]
+            {
+                let uri = path_to_file_uri(file);
+                let dbus_ok = std::process::Command::new("dbus-send")
+                    .args([
+                        "--session",
+                        "--print-reply",
+                        "--dest=org.freedesktop.FileManager1",
+                        "--type=method_call",
+                        "/org/freedesktop/FileManager1",
+                        "org.freedesktop.FileManager1.ShowItems",
+                        &format!("array:string:{uri}"),
+                        "string:",
+                    ])
+                    .output()
+                    .is_ok_and(|out| out.status.success());
+                if !dbus_ok {
+                    let parent = file.parent().unwrap_or_else(|| Path::new("/"));
+                    open_folder_in_file_manager(parent)?;
+                }
+                Ok(file.to_string_lossy().into_owned())
+            }
+            #[cfg(target_os = "macos")]
+            {
+                std::process::Command::new("open")
+                    .arg("-R")
+                    .arg(file)
+                    .spawn()
+                    .map_err(|err| {
+                        ToteError::InvalidInput(format!("Could not show file in Finder: {err}"))
+                    })?;
+                Ok(file.to_string_lossy().into_owned())
+            }
+            #[cfg(target_os = "windows")]
+            {
+                let mut select_arg = std::ffi::OsString::from("/select,");
+                select_arg.push(file.as_os_str());
+                std::process::Command::new("explorer")
+                    .arg(select_arg)
+                    .spawn()
+                    .map_err(|err| {
+                        ToteError::InvalidInput(format!(
+                            "Could not show file in File Explorer: {err}"
+                        ))
+                    })?;
+                Ok(file.to_string_lossy().into_owned())
+            }
+        }
+    }
 }
 
 #[tauri::command]
-pub fn import_encrypted_backup(
+pub async fn export_encrypted_backup(
+    state: State<'_, AppState>,
+    path: Option<String>,
+    passphrase: String,
+    include_unpinned_images: Option<bool>,
+) -> ToteResult<BackupSummary> {
+    if passphrase.len() < 6 {
+        return Err(ToteError::InvalidInput(
+            "Passphrase must be at least 6 characters.".to_string(),
+        ));
+    }
+    let include_unpinned = include_unpinned_images.unwrap_or(true);
+    let dest = resolve_export_destination(path.as_deref());
+    let snapshot = {
+        let db = state.lock_db()?;
+        snapshot_backup_data(&db, &state.images_dir, include_unpinned)?
+    };
+    let images_dir = state.images_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        write_encrypted_backup(snapshot, &images_dir, &dest, &passphrase)
+    })
+    .await
+    .map_err(|err| ToteError::InvalidInput(format!("Backup export task failed: {err}")))?
+}
+
+#[tauri::command]
+pub async fn import_encrypted_backup(
     app: AppHandle,
     state: State<'_, AppState>,
     path: String,
@@ -611,9 +814,16 @@ pub fn import_encrypted_backup(
         ));
     }
     let resolved = expand_home_path(trimmed);
+    let images_dir = state.images_dir.clone();
+    let staged = tokio::task::spawn_blocking(move || {
+        read_and_stage_encrypted_backup(&images_dir, &resolved, &passphrase)
+    })
+    .await
+    .map_err(|err| ToteError::InvalidInput(format!("Backup restore task failed: {err}")))??;
+
     let (summary, open_at_cursor, pinned_first, imported_docked, imported_shortcut) = {
         let db = state.lock_db()?;
-        let summary = run_import_backup(&db, &state.images_dir, &resolved, &passphrase)?;
+        let summary = apply_staged_backup(&db, &state.images_dir, staged)?;
         let open_at_cursor = db
             .get_setting(setting_keys::OPEN_AT_CURSOR)?
             .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
@@ -650,6 +860,126 @@ pub fn import_encrypted_backup(
     }
 
     Ok(summary)
+}
+
+#[tauri::command]
+pub async fn pick_backup_save_path(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    current_path: Option<String>,
+) -> ToteResult<Option<String>> {
+    let _dialog_guard = begin_modal_dialog(&app, &state.window_state);
+    let mut builder = app
+        .dialog()
+        .file()
+        .set_title("Save Tote backup")
+        .add_filter("Tote backup", &["tote-backup"]);
+
+    if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        builder = builder.set_parent(&win);
+    }
+
+    let mut initial_dir = user_home_dir().unwrap_or_else(std::env::temp_dir);
+    let mut initial_name = default_backup_filename();
+    if let Some(raw) = current_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let expanded = expand_home_path(raw);
+        if expanded.is_dir() {
+            initial_dir = expanded;
+        } else {
+            if let Some(parent) = expanded.parent().filter(|p| p.is_dir()) {
+                initial_dir = parent.to_path_buf();
+            }
+            if let Some(name) = expanded.file_name().and_then(|n| n.to_str())
+                && !name.is_empty()
+            {
+                initial_name = name.to_string();
+            }
+        }
+    }
+    if initial_dir.is_dir() {
+        builder = builder.set_directory(initial_dir);
+    }
+    builder = builder.set_file_name(initial_name);
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    builder.save_file(move |picked| {
+        let _ = tx.send(picked);
+    });
+    let picked = rx
+        .await
+        .map_err(|_| ToteError::InvalidInput("Save dialog did not return a result.".to_string()))?;
+
+    Ok(picked
+        .and_then(|fp| fp.into_path().ok())
+        .map(ensure_backup_extension)
+        .map(|p| p.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub async fn pick_backup_open_path(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    current_path: Option<String>,
+) -> ToteResult<Option<String>> {
+    let _dialog_guard = begin_modal_dialog(&app, &state.window_state);
+    let mut builder = app
+        .dialog()
+        .file()
+        .set_title("Choose Tote backup")
+        .add_filter("Tote backup", &["tote-backup"]);
+
+    if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        builder = builder.set_parent(&win);
+    }
+
+    let mut initial_dir = user_home_dir().unwrap_or_else(std::env::temp_dir);
+    if let Some(raw) = current_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let expanded = expand_home_path(raw);
+        if expanded.is_dir() {
+            initial_dir = expanded;
+        } else if let Some(parent) = expanded.parent().filter(|p| p.is_dir()) {
+            initial_dir = parent.to_path_buf();
+        }
+    }
+    if initial_dir.is_dir() {
+        builder = builder.set_directory(initial_dir);
+    }
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    builder.pick_file(move |picked| {
+        let _ = tx.send(picked);
+    });
+    let picked = rx
+        .await
+        .map_err(|_| ToteError::InvalidInput("Open dialog did not return a result.".to_string()))?;
+
+    Ok(picked
+        .and_then(|fp| fp.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub async fn open_backup_folder(path: String) -> ToteResult<String> {
+    let target = resolve_reveal_target(&path)?;
+    tokio::task::spawn_blocking(move || reveal_target_in_file_manager(&target))
+        .await
+        .map_err(|err| ToteError::InvalidInput(format!("Could not open folder: {err}")))?
+}
+
+#[tauri::command]
+pub async fn reveal_in_file_manager(path: String) -> ToteResult<String> {
+    let target = resolve_reveal_target(&path)?;
+    tokio::task::spawn_blocking(move || reveal_target_in_file_manager(&target))
+        .await
+        .map_err(|err| ToteError::InvalidInput(format!("Could not open file manager: {err}")))?
 }
 
 #[tauri::command]
@@ -1296,17 +1626,12 @@ pub fn revert_clip_image(state: State<'_, AppState>, clip_id: String) -> ToteRes
     Ok(updated)
 }
 
-#[tauri::command]
-pub async fn copy_image_bytes(
-    state: State<'_, AppState>,
-    request: tauri::ipc::Request<'_>,
-) -> ToteResult<()> {
-    let png_bytes = match request.body() {
-        tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
+fn extract_image_request_bytes(body: &tauri::ipc::InvokeBody) -> ToteResult<Vec<u8>> {
+    let bytes = match body {
+        tauri::ipc::InvokeBody::Raw(raw) => raw.clone(),
         tauri::ipc::InvokeBody::Json(val) => {
             let arr = val
-                .get("pngBytes")
-                .and_then(|v| v.as_array())
+                .as_array()
                 .ok_or_else(|| ToteError::InvalidInput("Missing image bytes".to_string()))?;
             arr.iter()
                 .map(|v| {
@@ -1317,6 +1642,36 @@ pub async fn copy_image_bytes(
                 .collect::<ToteResult<Vec<u8>>>()?
         }
     };
+    if bytes.is_empty() {
+        return Err(ToteError::InvalidInput("Image bytes are empty".to_string()));
+    }
+    Ok(bytes)
+}
+
+fn extract_export_image_request(
+    body: &tauri::ipc::InvokeBody,
+    headers: &tauri::http::HeaderMap,
+) -> ToteResult<(Vec<u8>, String, Option<String>)> {
+    let bytes = extract_image_request_bytes(body)?;
+    let extension = headers
+        .get("x-tote-ext")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("png")
+        .to_string();
+    let suggested_name = headers
+        .get("x-tote-name")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+        .filter(|s| !s.is_empty());
+    Ok((bytes, extension, suggested_name))
+}
+
+#[tauri::command]
+pub async fn copy_image_bytes(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> ToteResult<()> {
+    let png_bytes = extract_image_request_bytes(request.body())?;
     let paste_backend = Arc::clone(&state.paste_backend);
     tokio::task::spawn_blocking(move || paste_backend.copy_image_bytes(&png_bytes))
         .await
@@ -1328,50 +1683,8 @@ pub async fn save_exported_image_file(
     app: AppHandle,
     request: tauri::ipc::Request<'_>,
 ) -> ToteResult<Option<String>> {
-    let (bytes, extension, suggested_name) = match request.body() {
-        tauri::ipc::InvokeBody::Raw(raw) => {
-            let ext = request
-                .headers()
-                .get("x-tote-ext")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("png")
-                .to_string();
-            let name = request
-                .headers()
-                .get("x-tote-name")
-                .and_then(|v| v.to_str().ok())
-                .map(|s| s.to_string())
-                .filter(|s| !s.is_empty());
-            (raw.clone(), ext, name)
-        }
-        tauri::ipc::InvokeBody::Json(val) => {
-            let ext = val
-                .get("extension")
-                .and_then(|v| v.as_str())
-                .unwrap_or("png")
-                .to_string();
-            let name = val
-                .get("suggestedName")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let arr = val
-                .get("bytes")
-                .and_then(|v| v.as_array())
-                .ok_or_else(|| ToteError::InvalidInput("Image bytes are empty".to_string()))?;
-            let parsed = arr
-                .iter()
-                .map(|v| {
-                    v.as_u64()
-                        .and_then(|n| u8::try_from(n).ok())
-                        .ok_or_else(|| ToteError::InvalidInput("Invalid image byte".to_string()))
-                })
-                .collect::<ToteResult<Vec<u8>>>()?;
-            (parsed, ext, name)
-        }
-    };
-    if bytes.is_empty() {
-        return Err(ToteError::InvalidInput("Image bytes are empty".to_string()));
-    }
+    let (bytes, extension, suggested_name) =
+        extract_export_image_request(request.body(), request.headers())?;
     let ext = match extension.to_ascii_lowercase().as_str() {
         "png" => "png",
         "webp" => "webp",
@@ -1697,6 +2010,121 @@ mod tests {
     }
 
     #[test]
+    fn backup_path_helpers_resolve_parent_folder_and_append_extension() {
+        let base =
+            std::env::temp_dir().join(format!("tote-backup-folder-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&base).unwrap();
+        let file_path = base.join("archive.tote-backup");
+        std::fs::write(&file_path, b"test").unwrap();
+
+        let canonical_base = PathBuf::from(strip_windows_verbatim_prefix(
+            &std::fs::canonicalize(&base).unwrap(),
+        ));
+        assert_eq!(
+            resolve_folder_to_open(&file_path.to_string_lossy()).unwrap(),
+            canonical_base
+        );
+        assert_eq!(
+            resolve_folder_to_open(&base.to_string_lossy()).unwrap(),
+            canonical_base
+        );
+        // Bare relative filename resolves to current working directory cleanly.
+        let expected_cwd = PathBuf::from(strip_windows_verbatim_prefix(
+            &std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap(),
+        ));
+        assert_eq!(
+            resolve_folder_to_open("my-backup.tote-backup").unwrap(),
+            expected_cwd
+        );
+        // Existing directory destination gets the default dated backup filename appended.
+        let dir_dest = resolve_export_destination(Some(&base.to_string_lossy()));
+        assert_eq!(dir_dest.parent(), Some(base.as_path()));
+        assert_eq!(
+            dir_dest.extension().and_then(|e| e.to_str()),
+            Some("tote-backup")
+        );
+        // Relative custom destination resolves to an absolute path.
+        assert!(resolve_export_destination(Some("plain-backup.tote-backup")).is_absolute());
+        assert!(resolve_folder_to_open("   ").is_err());
+        assert!(
+            resolve_folder_to_open(&base.join("missing/archive.tote-backup").to_string_lossy())
+                .is_err()
+        );
+
+        assert_eq!(
+            ensure_backup_extension(PathBuf::from("/tmp/my-backup")),
+            PathBuf::from("/tmp/my-backup.tote-backup")
+        );
+        assert_eq!(
+            ensure_backup_extension(PathBuf::from("/tmp/my-backup.tote-backup")),
+            PathBuf::from("/tmp/my-backup.tote-backup")
+        );
+
+        let canonical_file = PathBuf::from(strip_windows_verbatim_prefix(
+            &std::fs::canonicalize(&file_path).unwrap(),
+        ));
+        assert_eq!(
+            resolve_reveal_target(&file_path.to_string_lossy()).unwrap(),
+            RevealTarget::File(canonical_file)
+        );
+        assert_eq!(
+            resolve_reveal_target(&base.to_string_lossy()).unwrap(),
+            RevealTarget::Folder(canonical_base.clone())
+        );
+        assert_eq!(
+            resolve_reveal_target(&base.join("deleted.pdf").to_string_lossy()).unwrap(),
+            RevealTarget::Folder(canonical_base)
+        );
+        assert_eq!(
+            path_to_file_uri(Path::new("/home/user/My Docs/file 1#a.pdf")),
+            "file:///home/user/My%20Docs/file%201%23a.pdf"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn extract_image_request_handles_raw_and_postmessage_json_array() {
+        let sample = vec![137u8, 80, 78, 71];
+        let mut headers = tauri::http::HeaderMap::new();
+        headers.insert("x-tote-ext", tauri::http::HeaderValue::from_static("webp"));
+        headers.insert(
+            "x-tote-name",
+            tauri::http::HeaderValue::from_static("shot-1"),
+        );
+
+        let raw_body = tauri::ipc::InvokeBody::Raw(sample.clone());
+        let (raw_bytes, raw_ext, raw_name) =
+            extract_export_image_request(&raw_body, &headers).expect("raw export request");
+        assert_eq!(raw_bytes, sample);
+        assert_eq!(raw_ext, "webp");
+        assert_eq!(raw_name.as_deref(), Some("shot-1"));
+
+        let json_arr_body = tauri::ipc::InvokeBody::Json(serde_json::json!([137, 80, 78, 71]));
+        let (json_bytes, json_ext, json_name) =
+            extract_export_image_request(&json_arr_body, &headers).expect("json array fallback");
+        assert_eq!(json_bytes, sample);
+        assert_eq!(json_ext, "webp");
+        assert_eq!(json_name.as_deref(), Some("shot-1"));
+
+        assert!(extract_image_request_bytes(&tauri::ipc::InvokeBody::Raw(Vec::new())).is_err());
+        assert!(
+            extract_image_request_bytes(&tauri::ipc::InvokeBody::Json(serde_json::json!([])))
+                .is_err()
+        );
+        assert!(
+            extract_image_request_bytes(&tauri::ipc::InvokeBody::Json(serde_json::json!([256])))
+                .is_err()
+        );
+        assert!(
+            extract_image_request_bytes(&tauri::ipc::InvokeBody::Json(
+                serde_json::json!({"not": "array"})
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
     fn ensure_exported_image_format_transcodes_png_fallback_to_webp_and_jpeg() {
         let mut png_bytes = Vec::new();
         let img = image::RgbaImage::from_pixel(16, 12, image::Rgba([169, 133, 230, 255]));
@@ -1955,29 +2383,7 @@ pub fn open_logs_folder() -> ToteResult<String> {
     let logs_dir = crate::log_fmt::active_logs_dir()
         .ok_or_else(|| ToteError::InvalidInput("Could not resolve logs directory".to_string()))?;
     std::fs::create_dir_all(&logs_dir)?;
-
-    #[cfg(target_os = "linux")]
-    let mut cmd = {
-        let mut c = std::process::Command::new("xdg-open");
-        c.arg(&logs_dir);
-        c
-    };
-    #[cfg(target_os = "macos")]
-    let mut cmd = {
-        let mut c = std::process::Command::new("open");
-        c.arg(&logs_dir);
-        c
-    };
-    #[cfg(target_os = "windows")]
-    let mut cmd = {
-        let mut c = std::process::Command::new("explorer");
-        c.arg(&logs_dir);
-        c
-    };
-
-    cmd.spawn()
-        .map_err(|err| ToteError::InvalidInput(format!("Could not open logs folder: {err}")))?;
-    Ok(logs_dir.to_string_lossy().into_owned())
+    open_folder_in_file_manager(&logs_dir)
 }
 
 #[tauri::command]

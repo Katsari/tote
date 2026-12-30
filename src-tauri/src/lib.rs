@@ -63,6 +63,7 @@ pub fn run() {
             MacosLauncher::LaunchAgent,
             Some(vec![ipc::HIDDEN_LAUNCH_FLAG]),
         ))
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_drag::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
@@ -258,6 +259,10 @@ pub fn run() {
             commands::delete_collection_rule,
             commands::export_encrypted_backup,
             commands::import_encrypted_backup,
+            commands::pick_backup_save_path,
+            commands::pick_backup_open_path,
+            commands::open_backup_folder,
+            commands::reveal_in_file_manager,
             commands::get_app_settings,
             commands::set_app_settings,
             commands::save_active_bundle,

@@ -1249,6 +1249,16 @@ impl Db {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    pub fn list_clip_ids(&self) -> ToteResult<std::collections::HashSet<String>> {
+        let mut stmt = self.conn.prepare("SELECT id FROM clips")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut ids = std::collections::HashSet::new();
+        for row in rows {
+            ids.insert(row?);
+        }
+        Ok(ids)
+    }
+
     pub fn list_collections(&self) -> ToteResult<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT path FROM collections

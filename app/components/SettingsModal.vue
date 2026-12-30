@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import type { TabsItem } from '@nuxt/ui'
-import type { AiProvider, AiReasoningEffort, ClipSortOrder, CollectionRule, SettingsSection, UpdateCheckResult, UpdateProgressEvent } from '~/types/tote'
+import type { AiProvider, AiReasoningEffort, BackupSummary, ClipSortOrder, CollectionRule, SettingsSection, UpdateCheckResult, UpdateProgressEvent } from '~/types/tote'
 import { isTauri, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
 import { useSettingsDraft } from '~/composables/useSettingsDraft'
 import {
   activeModifiersFromKeyboardEvent,
+  formatBackupResultMeta,
   formatBytes,
   formatShortcutKeyCap,
   formatShortcutLabel,
@@ -64,7 +65,8 @@ let copiedLogsTimer: ReturnType<typeof setTimeout> | null = null
 const copiedWayland = ref(false)
 let copiedWaylandTimer: ReturnType<typeof setTimeout> | null = null
 const showApiKey = ref(false)
-const showBackupPassphrase = ref(false)
+const showExportPassphrase = ref(false)
+const showRestorePassphrase = ref(false)
 const recordingShortcut = ref(false)
 const liveShortcutModifiers = ref<string[]>([])
 const shortcutRecorderRef = ref<HTMLElement | null>(null)
@@ -82,9 +84,20 @@ const newRuleRegex = ref('')
 const newRuleCollection = ref('')
 const newRuleExpireMinutes = ref('')
 
-const backupPassphrase = ref('')
-const backupPath = ref('')
-const backupBusy = ref(false)
+const exportPassphrase = ref('')
+const exportPath = ref('')
+const exportIncludeUnpinnedImages = ref(false)
+const exportingBackup = ref(false)
+const lastExportResult = ref<BackupSummary | null>(null)
+const openingBackupFolder = ref(false)
+
+const restorePassphrase = ref('')
+const restorePath = ref('')
+const restoringBackup = ref(false)
+const lastRestoreResult = ref<BackupSummary | null>(null)
+
+const pickingBackupPath = ref(false)
+const backupActionLocked = computed(() => exportingBackup.value || restoringBackup.value || pickingBackupPath.value)
 
 const checkingUpdates = ref(false)
 const updateResult = computed<UpdateCheckResult | null>({
@@ -113,6 +126,7 @@ function clearTimers() {
 const open = computed({
   get: () => store.settingsOpen.value,
   set: (val: boolean) => {
+    if (!val && backupActionLocked.value) return
     store.settingsOpen.value = val
   },
 })
@@ -122,6 +136,7 @@ const {
   saveState,
   hydrateDraftFrom,
   persistDraft,
+  flushPendingSave,
   dispose: disposeSettingsDraft,
 } = useSettingsDraft({
   open,
@@ -132,7 +147,10 @@ const {
   onOpen: () => {
     clearTimers()
     showApiKey.value = false
-    showBackupPassphrase.value = false
+    showExportPassphrase.value = false
+    showRestorePassphrase.value = false
+    lastExportResult.value = null
+    lastRestoreResult.value = null
     store.settingsError.value = null
     aiTestStatus.value = null
     stopShortcutRecording()
@@ -140,7 +158,12 @@ const {
   },
   onClose: () => {
     showApiKey.value = false
-    showBackupPassphrase.value = false
+    showExportPassphrase.value = false
+    showRestorePassphrase.value = false
+    exportPassphrase.value = ''
+    restorePassphrase.value = ''
+    lastExportResult.value = null
+    lastRestoreResult.value = null
     stopShortcutRecording()
   },
 })
@@ -445,15 +468,81 @@ function toggleRuleEnabled(rule: CollectionRule, enabled: boolean) {
   void store.saveCollectionRule({ ...rule, enabled })
 }
 
-async function runExportBackup() {
-  if (backupBusy.value) return
-  backupBusy.value = true
+async function chooseExportPath() {
+  if (backupActionLocked.value) return
+  pickingBackupPath.value = true
   try {
-    const res = await bridge.exportEncryptedBackup(backupPassphrase.value, backupPath.value || null)
-    backupPath.value = res.path
+    const chosen = await bridge.pickBackupSavePath(exportPath.value || null)
+    if (chosen) {
+      exportPath.value = chosen
+    }
+  }
+  catch (err) {
+    toast.add({
+      title: 'Could not open save dialog',
+      description: formatUserError(err, 'Enter the backup file path manually.'),
+      color: 'error',
+    })
+  }
+  finally {
+    pickingBackupPath.value = false
+  }
+}
+
+async function chooseRestorePath() {
+  if (backupActionLocked.value) return
+  pickingBackupPath.value = true
+  try {
+    const chosen = await bridge.pickBackupOpenPath(restorePath.value || null)
+    if (chosen) {
+      restorePath.value = chosen
+    }
+  }
+  catch (err) {
+    toast.add({
+      title: 'Could not open file chooser',
+      description: formatUserError(err, 'Enter the backup file path manually.'),
+      color: 'error',
+    })
+  }
+  finally {
+    pickingBackupPath.value = false
+  }
+}
+
+async function openExportedBackupFolder(path: string) {
+  if (openingBackupFolder.value) return
+  openingBackupFolder.value = true
+  try {
+    await bridge.openBackupFolder(path)
+  }
+  catch (err) {
+    toast.add({
+      title: 'Could not open backup folder',
+      description: formatUserError(err, 'Open the folder from your file manager.'),
+      color: 'error',
+    })
+  }
+  finally {
+    openingBackupFolder.value = false
+  }
+}
+
+async function runExportBackup() {
+  if (backupActionLocked.value) return
+  lastExportResult.value = null
+  exportingBackup.value = true
+  try {
+    const res = await bridge.exportEncryptedBackup(
+      exportPassphrase.value,
+      exportPath.value || null,
+      exportIncludeUnpinnedImages.value,
+    )
+    exportPath.value = res.path
+    lastExportResult.value = res
     toast.add({
       title: 'Backup exported',
-      description: `${res.clipCount} ${res.clipCount === 1 ? 'clip' : 'clips'} saved to ${res.path}.`,
+      description: `${formatBackupResultMeta(res)}.`,
     })
   }
   catch (err) {
@@ -464,15 +553,17 @@ async function runExportBackup() {
     })
   }
   finally {
-    backupBusy.value = false
+    exportingBackup.value = false
   }
 }
 
 async function runImportBackup() {
-  if (backupBusy.value) return
-  backupBusy.value = true
+  if (backupActionLocked.value) return
+  lastRestoreResult.value = null
+  restoringBackup.value = true
   try {
-    const res = await bridge.importEncryptedBackup(backupPath.value, backupPassphrase.value)
+    await flushPendingSave()
+    const res = await bridge.importEncryptedBackup(restorePath.value, restorePassphrase.value)
     const [, , , , , freshSettings] = await Promise.all([
       store.refreshClips(),
       store.refreshCollections(),
@@ -484,20 +575,21 @@ async function runImportBackup() {
     if (freshSettings) {
       hydrateDraftFrom(freshSettings)
     }
+    lastRestoreResult.value = res
     toast.add({
-      title: 'Backup imported',
-      description: `${res.clipCount} ${res.clipCount === 1 ? 'clip' : 'clips'} and ${res.ruleCount} ${res.ruleCount === 1 ? 'rule' : 'rules'} restored.`,
+      title: 'Backup restored',
+      description: `${formatBackupResultMeta(res)}.`,
     })
   }
   catch (err) {
     toast.add({
-      title: 'Backup import failed',
+      title: 'Backup restore failed',
       description: formatUserError(err, 'Check the file path and passphrase, then try again.'),
       color: 'error',
     })
   }
   finally {
-    backupBusy.value = false
+    restoringBackup.value = false
   }
 }
 
@@ -625,6 +717,7 @@ async function openLogsFolder() {
 <template>
   <UModal
     v-model:open="open"
+    :dismissible="!backupActionLocked"
     title="Settings"
     description="Change your shortcut, AI provider, and privacy options."
     :ui="{ content: 'w-[calc(100vw-2rem)] max-w-2xl overflow-hidden p-0 bg-[var(--tote-surface)]' }"
@@ -926,7 +1019,7 @@ async function openLogsFolder() {
                     @update:model-value="(v) => { draft.historyLimit = Number(v) }"
                   />
                   <span class="text-[11px] text-[var(--tote-text-muted)]">
-                    Pinned, collected, and agent-shared clips are always kept.
+                    Clips that are pinned, in a collection, or shared with agents are always kept.
                   </span>
                 </label>
 
@@ -1141,7 +1234,7 @@ async function openLogsFolder() {
                     </label>
                   </div>
                   <span class="text-[11px] leading-snug text-[var(--tote-text-muted)]">
-                    Quick: clean up, summarize, translate, custom prompts. Complex: rewrite clearly, polish bundle.
+                    Quick: clean up, summarize, translate. Complex: rewrite clearly, polish bundle, custom prompts.
                   </span>
                 </div>
 
@@ -1199,47 +1292,203 @@ async function openLogsFolder() {
             </div>
 
             <!-- Backup -->
-            <div v-else-if="activeSection === 'backup'" class="flex flex-col gap-3">
-              <div>
-                <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Encrypted backup</h3>
-                <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Export or restore clips, images, scratchpads, and rules using a local passphrase. API keys are never exported.</p>
-              </div>
-              <label class="flex flex-col gap-1">
-                <span class="font-medium text-[var(--tote-text)]">Backup passphrase</span>
-                <UInput
-                  v-model="backupPassphrase"
-                  :type="showBackupPassphrase ? 'text' : 'password'"
-                  size="sm"
-                  placeholder="At least 6 characters"
-                  autocomplete="off"
-                  class="w-full font-mono"
-                >
-                  <template #trailing>
+            <div v-else-if="activeSection === 'backup'" class="flex flex-col gap-5">
+              <!-- Export backup -->
+              <div class="flex flex-col gap-3">
+                <div>
+                  <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Export backup</h3>
+                  <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Save clips, images, scratchpads, and rules into a compact encrypted archive. API keys are never exported.</p>
+                </div>
+                <label class="flex flex-col gap-1">
+                  <span class="font-medium text-[var(--tote-text)]">Passphrase</span>
+                  <UInput
+                    v-model="exportPassphrase"
+                    :type="showExportPassphrase ? 'text' : 'password'"
+                    size="sm"
+                    placeholder="At least 6 characters"
+                    autocomplete="off"
+                    class="w-full font-mono"
+                  >
+                    <template #trailing>
+                      <UButton
+                        type="button"
+                        size="xs"
+                        color="neutral"
+                        variant="link"
+                        :icon="showExportPassphrase ? 'i-coolicons-eye-off-round' : 'i-coolicons-eye-round'"
+                        :aria-label="showExportPassphrase ? 'Hide export passphrase' : 'Show export passphrase'"
+                        :aria-pressed="showExportPassphrase"
+                        @click="showExportPassphrase = !showExportPassphrase"
+                      />
+                    </template>
+                  </UInput>
+                </label>
+                <div class="flex flex-col gap-1">
+                  <span class="font-medium text-[var(--tote-text)]">Destination file</span>
+                  <div class="flex items-center gap-2">
+                    <UInput
+                      v-model="exportPath"
+                      size="sm"
+                      placeholder="~/tote-backup-2026-12-30.tote-backup"
+                      autocomplete="off"
+                      class="min-w-0 flex-1 font-mono"
+                    />
                     <UButton
                       type="button"
-                      size="xs"
+                      size="sm"
                       color="neutral"
-                      variant="link"
-                      :icon="showBackupPassphrase ? 'i-coolicons-eye-off-round' : 'i-coolicons-eye-round'"
-                      :aria-label="showBackupPassphrase ? 'Hide backup passphrase' : 'Show backup passphrase'"
-                      :aria-pressed="showBackupPassphrase"
-                      @click="showBackupPassphrase = !showBackupPassphrase"
+                      variant="ghost"
+                      icon="i-coolicons-folder-open-round"
+                      class="shrink-0"
+                      :disabled="backupActionLocked"
+                      @click="void chooseExportPath()"
+                    >
+                      Choose location
+                    </UButton>
+                  </div>
+                  <span class="text-[11px] text-[var(--tote-text-muted)]">Optional. Leave blank to save in your home folder.</span>
+                </div>
+                <label class="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--tote-surface-hover)]">
+                  <div class="min-w-0">
+                    <p class="font-medium text-[var(--tote-text)]">
+                      Include unpinned images
+                    </p>
+                    <p class="text-[11px] text-[var(--tote-text-muted)]">
+                      Images that are pinned, in a collection, or shared with agents are always included.
+                    </p>
+                  </div>
+                  <USwitch
+                    v-model="exportIncludeUnpinnedImages"
+                    size="sm"
+                    :disabled="backupActionLocked"
+                    class="shrink-0"
+                  />
+                </label>
+                <div class="flex items-center gap-2">
+                  <UButton
+                    type="button"
+                    size="xs"
+                    color="neutral"
+                    variant="soft"
+                    icon="i-coolicons-download-round"
+                    :loading="exportingBackup"
+                    :disabled="backupActionLocked || exportPassphrase.length < 6"
+                    @click="void runExportBackup()"
+                  >
+                    Export backup
+                  </UButton>
+                </div>
+                <div
+                  v-if="lastExportResult"
+                  role="status"
+                  aria-live="polite"
+                  class="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[var(--tote-surface-subtle)] px-2.5 py-2 text-[11px]"
+                >
+                  <div class="min-w-0 flex-1">
+                    <p class="font-medium tabular-nums text-[var(--tote-text)]">
+                      {{ formatBackupResultMeta(lastExportResult) }}
+                    </p>
+                    <p class="mt-0.5 truncate font-mono text-[var(--tote-text-muted)]" :title="lastExportResult.path">
+                      {{ lastExportResult.path }}
+                    </p>
+                  </div>
+                  <UButton
+                    v-if="isTauri()"
+                    type="button"
+                    size="xs"
+                    color="neutral"
+                    variant="ghost"
+                    icon="i-coolicons-folder-open-round"
+                    :loading="openingBackupFolder"
+                    class="shrink-0"
+                    @click="void openExportedBackupFolder(lastExportResult.path)"
+                  >
+                    Open folder
+                  </UButton>
+                </div>
+              </div>
+
+              <!-- Restore from backup -->
+              <div class="flex flex-col gap-3 border-t border-[var(--tote-border)] pt-4">
+                <div>
+                  <h3 class="text-[13px] font-semibold text-[var(--tote-text)]">Restore from backup</h3>
+                  <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">Merges clips, images, scratchpads, and rules from a backup into your current history without deleting existing clips.</p>
+                </div>
+                <div class="flex flex-col gap-1">
+                  <span class="font-medium text-[var(--tote-text)]">Backup file</span>
+                  <div class="flex items-center gap-2">
+                    <UInput
+                      v-model="restorePath"
+                      size="sm"
+                      placeholder="~/tote-backup-2026-12-30.tote-backup"
+                      autocomplete="off"
+                      class="min-w-0 flex-1 font-mono"
                     />
-                  </template>
-                </UInput>
-              </label>
-              <label class="flex flex-col gap-1">
-                <span class="font-medium text-[var(--tote-text)]">Backup file path</span>
-                <UInput v-model="backupPath" size="sm" placeholder="~/tote-backup-2026-12-22.tote-backup" autocomplete="off" class="w-full font-mono" />
-                <span class="text-[11px] text-[var(--tote-text-muted)]">Optional for export (saves to your home folder). Required for import.</span>
-              </label>
-              <div class="flex flex-wrap items-center gap-2">
-                <UButton type="button" size="xs" color="neutral" variant="soft" icon="i-coolicons-download-round" :loading="backupBusy" :disabled="backupPassphrase.length < 6" @click="void runExportBackup()">
-                  Export backup
-                </UButton>
-                <UButton type="button" size="xs" color="neutral" variant="ghost" icon="i-coolicons-upload-round" :loading="backupBusy" :disabled="backupPassphrase.length < 6 || !backupPath.trim()" @click="void runImportBackup()">
-                  Import backup
-                </UButton>
+                    <UButton
+                      type="button"
+                      size="sm"
+                      color="neutral"
+                      variant="ghost"
+                      icon="i-coolicons-folder-open-round"
+                      class="shrink-0"
+                      :disabled="backupActionLocked"
+                      @click="void chooseRestorePath()"
+                    >
+                      Choose file
+                    </UButton>
+                  </div>
+                </div>
+                <label class="flex flex-col gap-1">
+                  <span class="font-medium text-[var(--tote-text)]">Passphrase</span>
+                  <UInput
+                    v-model="restorePassphrase"
+                    :type="showRestorePassphrase ? 'text' : 'password'"
+                    size="sm"
+                    placeholder="Backup passphrase"
+                    autocomplete="off"
+                    class="w-full font-mono"
+                  >
+                    <template #trailing>
+                      <UButton
+                        type="button"
+                        size="xs"
+                        color="neutral"
+                        variant="link"
+                        :icon="showRestorePassphrase ? 'i-coolicons-eye-off-round' : 'i-coolicons-eye-round'"
+                        :aria-label="showRestorePassphrase ? 'Hide restore passphrase' : 'Show restore passphrase'"
+                        :aria-pressed="showRestorePassphrase"
+                        @click="showRestorePassphrase = !showRestorePassphrase"
+                      />
+                    </template>
+                  </UInput>
+                </label>
+                <div class="flex items-center gap-2">
+                  <UButton
+                    type="button"
+                    size="xs"
+                    color="neutral"
+                    variant="soft"
+                    icon="i-coolicons-upload-round"
+                    :loading="restoringBackup"
+                    :disabled="backupActionLocked || restorePassphrase.length < 6 || !restorePath.trim()"
+                    @click="void runImportBackup()"
+                  >
+                    Restore backup
+                  </UButton>
+                </div>
+                <div
+                  v-if="lastRestoreResult"
+                  role="status"
+                  aria-live="polite"
+                  class="rounded-md bg-[var(--tote-surface-subtle)] px-2.5 py-2 text-[11px]"
+                >
+                  <p class="font-medium tabular-nums text-[var(--tote-text)]">
+                    {{ formatBackupResultMeta(lastRestoreResult) }}
+                  </p>
+                  <p class="mt-0.5 truncate font-mono text-[var(--tote-text-muted)]" :title="lastRestoreResult.path">
+                    {{ lastRestoreResult.path }}
+                  </p>
+                </div>
               </div>
             </div>
 

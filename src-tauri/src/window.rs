@@ -50,6 +50,8 @@ pub struct WindowState {
     open_at_cursor: AtomicBool,
     pinned_first: AtomicBool,
     dragging: AtomicBool,
+    modal_dialog_open: AtomicBool,
+    modal_dialog_lock: Mutex<usize>,
     hover_focus_active: AtomicBool,
     pending_size_restore: AtomicBool,
     last_shown_ms: AtomicU64,
@@ -105,6 +107,8 @@ impl Default for WindowState {
             open_at_cursor: AtomicBool::new(true),
             pinned_first: AtomicBool::new(true),
             dragging: AtomicBool::new(false),
+            modal_dialog_open: AtomicBool::new(false),
+            modal_dialog_lock: Mutex::new(0),
             hover_focus_active: AtomicBool::new(false),
             pending_size_restore: AtomicBool::new(false),
             last_shown_ms: AtomicU64::new(current_ms()),
@@ -184,16 +188,53 @@ impl WindowState {
             .is_some_and(|g| g.is_some())
     }
 
+    pub fn is_modal_dialog_open(&self) -> bool {
+        self.modal_dialog_open.load(Ordering::SeqCst)
+    }
+
+    pub fn acquire_modal_dialog_lock(self: &Arc<Self>) -> ModalDialogLock {
+        let mut count = self
+            .modal_dialog_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let outermost = *count == 0;
+        *count += 1;
+        self.modal_dialog_open.store(true, Ordering::SeqCst);
+        ModalDialogLock {
+            state: Arc::clone(self),
+            outermost,
+            released: false,
+        }
+    }
+
+    fn release_modal_dialog_with(&self, on_last_closed: impl FnOnce()) {
+        let mut count = self
+            .modal_dialog_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if *count == 0 {
+            return;
+        }
+        self.mark_shown();
+        *count -= 1;
+        if *count == 0 {
+            self.modal_dialog_open.store(false, Ordering::SeqCst);
+            on_last_closed();
+        }
+    }
+
     /// Returns true when losing window focus should auto-hide Tote.
-    /// Skipped while docked, dragging out, inside the post-show focus grace
-    /// window, or under Hyprland `input:follow_mouse = 1` where cursor exit
-    /// immediately transfers focus to another window.
+    /// Skipped while docked, dragging out, showing a native modal dialog,
+    /// inside the post-show focus grace window, or under Hyprland
+    /// `input:follow_mouse = 1` where cursor exit immediately transfers focus
+    /// to another window.
     pub fn should_hide_on_focus_loss(&self) -> bool {
         !self.is_docked()
             && !self.is_editor_expanded()
             && !self.is_hover_focus_active()
             && !self.within_focus_grace()
             && !self.is_dragging()
+            && !self.is_modal_dialog_open()
     }
 
     pub fn refresh_hover_focus_sync(&self) -> bool {
@@ -1200,6 +1241,71 @@ pub fn format_window_mode(docked: bool) -> &'static str {
     if docked { "docked" } else { "floating" }
 }
 
+/// RAII counter guard keeping `WindowState::is_modal_dialog_open()` true while
+/// a native file picker is open, and refreshing focus grace before releasing.
+pub struct ModalDialogLock {
+    state: Arc<WindowState>,
+    outermost: bool,
+    released: bool,
+}
+
+impl ModalDialogLock {
+    pub fn is_outermost(&self) -> bool {
+        self.outermost
+    }
+
+    fn release_with(&mut self, on_last_closed: impl FnOnce()) {
+        if self.released {
+            return;
+        }
+        self.released = true;
+        self.state.release_modal_dialog_with(on_last_closed);
+    }
+}
+
+impl Drop for ModalDialogLock {
+    fn drop(&mut self) {
+        self.release_with(|| {});
+    }
+}
+
+/// RAII guard for native OS modal dialogs launched from Tote: suppresses
+/// blur-to-hide and temporarily suspends floating `always_on_top` so the OS
+/// dialog opens in front of Tote, restoring both and refocusing Tote on drop.
+pub struct ModalDialogGuard {
+    app: AppHandle,
+    state: Arc<WindowState>,
+    lock: ModalDialogLock,
+}
+
+impl Drop for ModalDialogGuard {
+    fn drop(&mut self) {
+        let app = &self.app;
+        let state = &self.state;
+        self.lock.release_with(|| {
+            if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+                let _ = win.set_always_on_top(!state.is_docked());
+                let _ = win.set_focus();
+            }
+        });
+    }
+}
+
+pub fn begin_modal_dialog(app: &AppHandle, state: &Arc<WindowState>) -> ModalDialogGuard {
+    let lock = state.acquire_modal_dialog_lock();
+    if lock.is_outermost()
+        && !state.is_docked()
+        && let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL)
+    {
+        let _ = win.set_always_on_top(false);
+    }
+    ModalDialogGuard {
+        app: app.clone(),
+        state: Arc::clone(state),
+        lock,
+    }
+}
+
 pub fn set_docked(app: &AppHandle, state: &WindowState, docked: bool) -> ToteResult<bool> {
     set_docked_with_tray_sync(app, state, docked, true)
 }
@@ -1215,7 +1321,9 @@ pub(crate) fn set_docked_with_tray_sync(
     if sync_tray {
         state.sync_dock_menu_item(docked);
     }
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL)
+        && !state.is_modal_dialog_open()
+    {
         let _ = window.set_always_on_top(!docked);
     }
     if let Some(app_state) = app.try_state::<crate::commands::AppState>() {
@@ -1689,6 +1797,32 @@ mod tests {
         state.set_docked(false);
         state.set_dragging(true);
         assert!(!state.should_hide_on_focus_loss());
+
+        state.set_dragging(false);
+        assert!(state.should_hide_on_focus_loss());
+
+        let arc_state = Arc::new(WindowState::default());
+        arc_state.last_shown_ms.store(0, Ordering::SeqCst);
+        assert!(arc_state.should_hide_on_focus_loss());
+
+        let outer = arc_state.acquire_modal_dialog_lock();
+        assert!(outer.is_outermost());
+        assert!(arc_state.is_modal_dialog_open());
+        assert!(!arc_state.should_hide_on_focus_loss());
+
+        let inner = arc_state.acquire_modal_dialog_lock();
+        assert!(!inner.is_outermost());
+        drop(inner);
+        assert!(arc_state.is_modal_dialog_open());
+        assert!(!arc_state.should_hide_on_focus_loss());
+
+        drop(outer);
+        assert!(!arc_state.is_modal_dialog_open());
+        // Fresh focus grace right after dialog close still prevents spurious blur hide.
+        assert!(!arc_state.should_hide_on_focus_loss());
+        // Once focus grace expires, normal blur-to-hide resumes.
+        arc_state.last_shown_ms.store(0, Ordering::SeqCst);
+        assert!(arc_state.should_hide_on_focus_loss());
     }
 
     #[test]

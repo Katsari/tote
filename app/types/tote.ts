@@ -162,6 +162,8 @@ export interface BackupSummary {
   scratchpadCount: number
   ruleCount: number
   path: string
+  archiveBytes: number
+  durationMs: number
 }
 
 export interface UpdateCheckResult {

@@ -620,6 +620,14 @@ async function getTurndownService(): Promise<TurndownService> {
         codeBlockStyle: 'fenced',
         bulletListMarker: '-',
       })
+      // CommonMark and GFM never parse intraword underscores (such as API_KEY or snake_case)
+      // as emphasis, so keep those unescaped while preserving escaping at word boundaries.
+      const defaultEscape = service.escape.bind(service)
+      service.escape = (text: string) =>
+        defaultEscape(text).replace(
+          /(?<=[\p{L}\p{N}])(?:\\_)+(?=[\p{L}\p{N}])/gu,
+          match => match.replace(/\\_/g, '_'),
+        )
       service.remove(['script', 'style', 'noscript', 'template', 'title'])
       if (gfmPlugin) {
         service.use(gfmPlugin)

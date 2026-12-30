@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ContextMenuItem } from '@nuxt/ui'
 import type { Clip } from '~/types/tote'
+import { isTauri } from '~/composables/useToteBridge'
 import { formatCollectionBreadcrumb } from '~/utils/collections'
 
 const props = defineProps<{
@@ -13,6 +14,7 @@ const emit = defineEmits<{
   paste: [clip: Clip]
   pastePlain: [clip: Clip]
   copyOnly: [clip: Clip]
+  revealInFileManager: [clip: Clip]
   togglePreview: [clip: Clip]
   transform: [clip: Clip]
   redactAndCopy: [clip: Clip]
@@ -48,6 +50,9 @@ const items = computed<ContextMenuItem[][]>(() => {
     },
   ]
 
+  const canRevealLocalFile = clip.kind === 'file'
+    || (clip.kind === 'image' && Boolean(clip.imagePath && !clip.imagePath.startsWith('data:')))
+
   const previewAndTransformGroup: ContextMenuItem[] = [
     {
       label: props.previewOpen ? 'Hide preview' : 'Show preview',
@@ -56,6 +61,14 @@ const items = computed<ContextMenuItem[][]>(() => {
       onSelect: () => emit('togglePreview', clip),
     },
   ]
+
+  if (isTauri() && canRevealLocalFile) {
+    previewAndTransformGroup.push({
+      label: 'Show in file manager',
+      icon: 'i-coolicons-folder-open-round',
+      onSelect: () => emit('revealInFileManager', clip),
+    })
+  }
 
   if (clip.kind !== 'image' && clip.kind !== 'file') {
     previewAndTransformGroup.push(

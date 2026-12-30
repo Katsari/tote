@@ -240,9 +240,11 @@ describe('runAiAction', () => {
     expect(reasoningEffortForAction('summarize-clip')).toBe('low')
     expect(reasoningEffortForAction('clear-writing')).toBe('medium')
     expect(reasoningEffortForAction('polish-bundle')).toBe('medium')
+    expect(reasoningEffortForAction('custom-prompt')).toBe('medium')
 
     expect(reasoningEffortForAction('cleanup-text', { aiEffortQuick: 'minimal', aiEffortComplex: 'high' })).toBe('minimal')
     expect(reasoningEffortForAction('clear-writing', { aiEffortQuick: 'minimal', aiEffortComplex: 'high' })).toBe('high')
+    expect(reasoningEffortForAction('custom-prompt', { aiEffortQuick: 'minimal', aiEffortComplex: 'high' })).toBe('high')
     expect(normalizeReasoningEffort('  PROVIDER-DEFAULT ', 'low')).toBe('provider-default')
     expect(normalizeReasoningEffort('invalid-level', 'low')).toBe('low')
   })
@@ -502,6 +504,7 @@ describe('runAiAction', () => {
     expect(resolveModelForAction('cleanup-text', splitSettings)).toBe('fast-model')
     expect(resolveModelForAction('clear-writing', splitSettings)).toBe('smart-model')
     expect(resolveModelForAction('polish-bundle', splitSettings)).toBe('smart-model')
+    expect(resolveModelForAction('custom-prompt', splitSettings)).toBe('smart-model')
     expect(resolveModelForAction('cleanup-text', { ...enabledSettings, aiModel: 'base-model' })).toBe('base-model')
 
     const shortOrder = suggestAiActionOrder('Short clip text')

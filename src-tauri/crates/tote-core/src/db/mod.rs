@@ -7,7 +7,7 @@ mod settings;
 use std::path::Path;
 
 use chrono::Utc;
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::error::ToteResult;
 
@@ -64,6 +64,13 @@ impl Db {
     pub fn optimize(&self) -> ToteResult<()> {
         self.conn.execute_batch("PRAGMA optimize;")?;
         Ok(())
+    }
+
+    pub fn with_transaction<T>(&self, f: impl FnOnce(&Self) -> ToteResult<T>) -> ToteResult<T> {
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let out = f(self)?;
+        tx.commit()?;
+        Ok(out)
     }
 
     fn ensure_column(&self, table: &str, column: &str, definition: &str) -> ToteResult<()> {
@@ -270,6 +277,10 @@ fn restrict_unix_permissions(path: &Path, mode: u32) {
 
 #[cfg(not(unix))]
 fn restrict_unix_permissions(_path: &Path, _mode: u32) {}
+
+pub(crate) fn restrict_private_dir(path: &Path) {
+    restrict_unix_permissions(path, 0o700);
+}
 
 pub fn restrict_private_file(path: &Path) {
     restrict_unix_permissions(path, 0o600);
