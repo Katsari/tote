@@ -9,136 +9,172 @@ and Tote follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.3.1] - 2026-12-30
 
-Tote `v0.3.1` moves encrypted backups to a smaller, faster streaming format with a cleaner Backup panel, fixes screenshot editor Copy and Save As errors, adds **Show in file manager**, fixes underscore escaping in **To Markdown**, and routes custom AI prompts to the Complex model.
+### Breaking
 
-### Backups
+- **Backup:** Replaced v1 JSON backups with a compact encrypted binary format (v1 archives are no longer supported).
 
-- **Smaller, faster encrypted backups:** Replaced the old JSON backup format with a compact encrypted binary archive that compresses metadata and stores images directly without Base64 overhead. Restores now run in a single database transaction with automatic rollback if anything fails.
-- **Redesigned Backup settings:** Split Export and Restore into separate sections with native **Choose location** and **Choose file** pickers, background export and restore so the window stays responsive, and a summary strip showing archive size, time, and an **Open folder** button.
-- **Include unpinned images toggle:** Turned off by default so temporary screenshots do not bloat backups. Images that are pinned, in a collection, or shared with agents are always included.
+### Added
 
-### Fixes and polish
+- **Clips:** Added **Show in file manager** to previews and the right-click menu for local files and images.
+- **Backup:** Added native location and file pickers, an **Open folder** button, and a size and duration summary.
+- **Backup:** Added an **Include unpinned images** toggle (off by default; pinned, in-collection, and shared images stay included).
 
-- **Screenshot editor Copy and Save As:** Fixed the `"Missing image bytes. Try again."` error when copying or saving screenshots as PNG, WebP, or JPEG.
-- **Show in file manager:** Added **Show in file manager** to the preview and right-click menu for local files and images, and removed the duplicate **Copy file** button from file previews.
-- **Cleaner preview toolbar:** Removed the **Redact** button from the preview toolbar (`Redact secrets` stays in `Ctrl+K` and the right-click menu).
-- **To Markdown underscores:** Stopped escaping underscores inside words (such as `API_KEY=abc` or `snake_case`) when converting copied HTML to Markdown.
-- **Custom AI prompts:** Routed custom prompts to the **Complex** model and reasoning effort.
+### Changed
+
+- **Backup:** Export and restore now run in the background, compress metadata, store raw images without Base64 overhead, and restore atomically.
+- **AI:** Routed custom prompts to the **Complex** model and reasoning effort.
+
+### Removed
+
+- **Clips:** Removed the duplicate **Copy file** button from file previews.
+- **Clips:** Removed the **Redact** button from the preview toolbar (`Redact secrets` stays in `Ctrl+K` and the right-click menu).
+
+### Fixed
+
+- **Editor:** Fixed `"Missing image bytes. Try again."` errors when copying or saving screenshots as PNG, WebP, or JPEG.
+- **Transforms:** Stopped **To Markdown** from escaping underscores inside words like `API_KEY=abc` or `snake_case`.
 
 ## [0.3.0] - 2026-12-30
 
-Tote `v0.3.0` rebuilds the screenshot editor with editable layers, new drawing tools, gradient backdrops, an upgraded color picker with a live eyedropper, faster image copy and export, transforms and AI actions in Scratchpad tabs, a redesigned color preview, and cleaner MCP and text unwrap tools.
+Rebuilt the screenshot editor with editable layers and backdrops, brought transforms and AI actions to Scratchpad, and redesigned color previews.
 
-### Screenshot editor
+### Added
 
-- **Rebuilt editor with editable layers:** Saved screenshots keep their original image and shapes so you can reopen them later to move, restyle, or delete edits. Preview, copy, and exported files now match pixel for pixel, with cursor zoom (`Ctrl+Scroll`), `Fit` and `100%` views, `Space` + drag pan, and full Undo/Redo.
-- **New tools:** Added **Select** (`V`) with multi-select, duplicate (`Ctrl+D`), and arrow-key nudge; **Circle** (`O`); curved **Arrows** (`A`); dashed strokes, fill tint, and rounded corners; 3 **Step badge** styles with auto-numbering; multi-line **Text** in 4 styles; **Redact** (`X`) with Blur, Pixelate, and Solid bars; **Spotlight** (`S`) and **Magnifier** (`M`); and interactive **Crop** (`C`) with 8 resize handles and aspect presets.
-- **Upgraded color picker and live eyedropper:** Added an opacity slider, editable hex input, recent custom colors, a Signal Red default, and a zoomed live **Eyedropper** (`I`) preview while sampling the image.
-- **Gradient backdrops and flexible export:** Added 8 layered gradient backdrops alongside Blur, Auto, and Solid modes, a **Frame width** slider, `Auto`/`16:9`/`4:3` ratios, corner radius, shadow depth, and grain toggle. The **Save** menu adds **Save as PNG/WebP/JPEG**, **Save as new clip**, **Flatten permanently**, and **Revert to original**.
-- **Faster copy, export, and smoother window behavior:** Made opening, copying, and exporting screenshots much faster across Linux and Windows, added loading and **Copied** feedback on **Copy** and **Save**, made the editor header draggable, simplified confirmation dialogs, and fixed open jump and save-dialog auto-hide issues.
+- **Editor:** Non-destructive editable layers so reopened screenshots keep their original image and shapes.
+- **Editor:** Select tool (`V`) with multi-select, duplicate (`Ctrl+D`), and arrow-key nudging.
+- **Editor:** Circle (`O`), curved arrows (`A`), Spotlight (`S`), Magnifier (`M`), dashed strokes, fill tint, and rounded corners.
+- **Editor:** Three auto-numbered step badge styles, four multi-line text styles, and Blur, Pixelate, and Solid redaction bars (`X`).
+- **Editor:** Interactive Crop (`C`) with 8 resize handles and aspect ratio presets.
+- **Editor:** Zoomed live Eyedropper (`I`), opacity slider, editable hex input, and recent custom colors.
+- **Editor:** Eight gradient backdrops plus Blur, Auto, and Solid modes, frame width, aspect ratios, radius, shadow, and grain.
+- **Editor:** Export menu with **Save as PNG/WebP/JPEG**, **Save as new clip**, **Flatten permanently**, and **Revert to original**.
+- **Scratchpad:** Offline transforms (in place with Undo) and AI actions with live preview via `Ctrl+K` or the header button.
 
-### Scratchpad, Previews, MCP, and Transforms
+### Changed
 
-- **Transforms and AI actions in Scratchpad:** Press `Ctrl+K` or click **Transform** in the header on any Scratchpad tab to run offline transforms in place with Undo, or run built-in and custom AI actions with live preview before replacing the tab.
-- **Redesigned color clip preview:** Paired the color picker and opacity bar with dark and light text readability previews and a single row of `HEX`, `RGB`, and `HSL` copy cards (including transparency).
-- **Cleaner AI Preview and image titles:** Put the AI Preview actions in one clean row with a split primary menu, and named screenshots using their filename, OCR text, or capture time instead of repeating the app name.
-- **MCP tab polish:** Replaced the text box for allowed collections with a multi-select dropdown that includes **All**, removed false hover backgrounds on client rows, and simplified empty-state copy.
-- **Better Unwrap lines:** Kept numbered lists, nested bullets, headings, dividers, and code blocks intact when unwrapping text copied from a terminal.
+- **Editor:** Set Signal Red as the default color, made the header draggable, and added loading and **Copied** states on Copy and Save.
+- **Editor:** Sped up opening, copying, and exporting screenshots across Linux and Windows with pixel-identical preview and export.
+- **Clips:** Redesigned color previews with an opacity bar, dark and light contrast checks, and one row of `HEX`, `RGB`, and `HSL` copy cards.
+- **Clips:** Named screenshots by filename, OCR text, or capture time instead of repeating the source app name.
+- **AI:** Arranged AI Preview actions into one row with a split primary menu.
+- **MCP:** Replaced the allowed-collections text input with a multi-select dropdown including **All**, and simplified empty-state copy.
+- **Transforms:** Updated **Unwrap lines** to preserve numbered lists, nested bullets, headings, dividers, and code blocks.
+
+### Fixed
+
+- **Editor:** Fixed window jump on open and auto-hide conflicts during save dialogs.
+- **MCP:** Removed false hover backgrounds on client rows.
 
 ## [0.2.2] - 2026-12-29
 
-Tote `v0.2.2` fixes Settings persistence after upgrades, makes MCP sharing strictly opt-in for pinned clips and Context Bundles, prevents duplicate delete toasts, and fixes image, shortcut, backup, and cross-platform bugs.
+### Changed
 
-### MCP and Privacy
+- **MCP:** Made sharing strictly opt-in for pinned clips and new Context Bundles, with a **Share with agents** action in the bundle toast.
+- **MCP:** Sharing a Context Bundle now grants access to its referenced screenshots and files across multiple shared bundles.
+- **Clips:** Rapid deletes now update one toast (`N clips deleted`) with batch Undo instead of stacking duplicates.
+- **MCP:** Serialized per-client permission updates and synced settings across tabs.
 
-- **Strict opt-in sharing:** Pinned clips and new Context Bundles stay private until you turn on **Share with agents** (bundles offer a one-click **Share with agents** action in the creation toast). Sharing a Context Bundle shares all screenshots and files referenced inside it with approved, unrestricted agents, across multiple shared bundles.
-- **Stronger bundle image checks:** Hardened Context Bundle image parsing against spoofed image IDs inside fenced code blocks or plain text, enforced collection scopes on bundle image grants, and prevented duplicate case-variant MCP client entries.
-- **Cleaner MCP tab:** Removed the duplicate **Allow latest clips** toggle and redundant audit status badges from the MCP tab, serialized per-client permission updates, and synced settings across tabs.
+### Removed
 
-### Settings and UI
+- **MCP:** Removed the duplicate **Allow latest clips** toggle and redundant audit status badges from the MCP tab.
 
-- **Reliable Settings persistence:** Fixed a startup crash in the Settings modal that hid saved Auto-rules and reset AI keys after updates, flushed unsaved fields when closing Settings, and prevented stale refreshes from overwriting newer edits.
-- **Deduplicated toasts with batch Undo:** Deleting multiple clips quickly now updates a single toast (`N clips deleted`) instead of stacking duplicates, and clicking **Undo** restores the whole batch.
-- **Shortcuts, editing, and Undo fixes:** Hydrated clip content before deleting or editing so Undo and inline editing never lose text, fixed `Esc` dismissing popups and self-managed modals, stopped global shortcuts from firing behind dialogs, and synced the Shortcuts modal and README.
+### Fixed
 
-### Cross-Platform and Backups
+- **Settings:** Fixed a startup crash that hid saved Auto-rules and reset AI keys after updates, and flushed unsaved fields on close.
+- **Clips:** Hydrated clip content before deleting or editing so Undo and inline editing never lose text.
+- **Desktop:** Fixed `Esc` dismissing popups and modals, blocked global shortcuts behind dialogs, and synced the Shortcuts modal and README.
+- **Desktop:** Reused one X11 clipboard context to stop connection leaks and added an `xdotool` active-window fallback on Pop!_OS and Ubuntu.
+- **Desktop:** Replaced `cmd /C` URL launching on Windows with `rundll32.exe` and stripped `\\?\` prefixes when pasting paths.
+- **Backup:** Remapped image paths across Windows and Linux, prevented ID collisions on edited clips, preserved duplicate-titled scratchpads, and synced window settings on restore.
 
-- **Linux X11 and Windows fixes:** Reused a single X11 clipboard context to stop connection leaks, added an `xdotool` fallback for active-window detection on Pop!_OS and Ubuntu, replaced `cmd /C` URL launching on Windows with `rundll32.exe url.dll,FileProtocolHandler`, and stripped Windows `\\?\` path prefixes when pasting paths.
-- **Safer encrypted backups:** Remapped Windows and Linux image paths cleanly across platforms, avoided ID collisions on locally edited clips, preserved duplicate-titled scratchpads, and synced live window settings after restore.
+### Security
+
+- **MCP:** Blocked spoofed image IDs inside code blocks or plain text, enforced collection scopes on bundle image grants, and prevented case-variant duplicate clients.
 
 ## [0.2.1] - 2026-12-29
 
-Tote `v0.2.1` adds signed one-click updates on Windows, daily update notifications on Windows and Linux, cleaner Context Bundles, and fixes for Omarchy/Hyprland window sizing, tray icons, and UI copy.
+### Added
 
-### Updates
+- **Settings:** Signed one-click `.msi` updates on Windows with live download progress in **Settings > About**.
+- **Settings:** Daily GitHub Releases check with a dismissible update toast and opt-out toggle in **Settings > About**.
+- **Settings:** Platform-specific update instructions and a **Release notes** button.
 
-- **Windows in-app updater:** Signed `.msi` updates can now be downloaded and installed directly from **Settings → About** with live download progress (for updates after `v0.2.1`).
-- **Daily update notification:** Tote checks GitHub Releases once a day and shows a dismissible toast (`Tote vX.Y.Z is available`) with an **Update** button that jumps straight to **Settings → About**. Can be turned off anytime in **Settings → About**.
-- **Clearer update instructions:** Added platform-specific update hints for Windows and Linux, with a unified **Release notes** button.
+### Changed
 
-### Context Bundles & UI
+- **Clips:** Removed generic headings from Context Bundles and grouped links, colors, and files into lists only when two or more appear together.
+- **AI:** Updated **Polish bundle** to match the cleaner Context Bundle format.
+- **MCP:** Collapsed setup instructions once a client is connected and renamed **Allow latest clip** to **Allow latest clips**.
+- **Settings:** Tightened helper copy across Settings, Transforms, and dialogs.
 
-- **Cleaner Context Bundles:** Removed generic `# Context` and `## Text N (app)` headings, grouped adjacent links, colors, and files into bullet lists only when two or more appear together, and updated the **Polish bundle** AI action to match.
-- **UI copy and MCP polish:** Collapsed MCP setup instructions once at least one client is connected, renamed **Allow latest clip** to **Allow latest clips**, and tightened descriptions across Settings, Transforms, and dialogs.
+### Fixed
 
-### Fixes
-
-- **Omarchy & Hyprland window size and tray:** Remember your resized window dimensions across close/reopen, show the Tote tray icon reliably on autostart, clear stale paste targets on an empty desktop, and show readable app names for Chromium/Vivaldi web apps.
-- **Windows tray icon:** Switched to the full-color icon so Tote stays clearly visible on both light and dark Windows taskbars.
+- **Desktop:** Saved resized window dimensions across restarts on Omarchy and Hyprland, fixed tray icon autostart, cleared stale paste targets, and improved Chromium/Vivaldi web app names.
+- **Desktop:** Switched to the full-color tray icon on Windows for visibility on light and dark taskbars.
 
 ## [0.2.0] - 2026-12-29
 
-Tote `v0.2.0` adds clipboard HTML and table conversion for **To Markdown**, trims offline transforms and AI actions down to the most useful set, improves MCP search and clipboard handoff, and fixes Hyprland focus and Scratchpad save bugs.
+Added HTML and table conversion in To Markdown, streamlined offline transforms and AI actions, and improved MCP search and Hyprland stability.
 
-### Transforms & AI
+### Added
 
-- **HTML and tables to Markdown (`Ctrl+M`):** Copy rich text, HTML, or spreadsheet cells and convert headings, links, and tables into clean Markdown (reads clipboard HTML on Linux and Windows).
-- **10 core offline transforms:** Cut the transform list from 18 to the 10 most useful tools, ordered by daily use. Removed the `Ctrl+R` shortcut (`Redact secrets` stays in the preview toolbar, right-click menu, and `Ctrl+K`).
-- **New `Rewrite clearly` AI action:** Rewrites text into plain, direct prose while keeping code, links, and names intact. Built-in AI actions are now **Clean up text**, **Rewrite clearly**, **Summarize**, **Translate**, **Polish bundle**, and custom prompts.
-- **Better AI Preview window:** Added a rendered Markdown view (with a Raw toggle), quick **Refine** buttons, **Open in Scratchpad**, `Ctrl+Enter` to apply or copy, and clean cancellation mid-stream.
+- **Transforms:** Converted copied rich text, HTML, and spreadsheet tables to Markdown (`Ctrl+M`) on Linux and Windows.
+- **AI:** Added **Rewrite clearly** to turn rough text into plain prose while keeping code, links, and names intact.
+- **AI:** Added rendered Markdown view with Raw toggle, quick **Refine** actions, **Open in Scratchpad**, `Ctrl+Enter` apply/copy, and mid-stream cancel in AI Preview.
+- **MCP:** Added `tote_get_clip` and one-click client config copy in the MCP tab.
 
-### MCP & Privacy
+### Changed
 
-- **New `tote_get_clip` tool and smarter `tote_search`:** Agents can now search `snake_case` names, fall back to partial matches when needed, read short previews by default, and fetch full clips by ID.
-- **Instant clipboard handoff and 1-click setup:** `tote_push` copies agent snippets straight to your clipboard by default so you can press `Ctrl+V` right away, and the MCP tab now copies client configs in one click.
-- **Stronger secret redaction and access checks:** Catch more cloud/AI API keys and indented `.env` secrets, and tighten MCP checks on shared collections, pushed clips, and local image paths.
+- **Transforms:** Trimmed offline transforms from 18 to the 10 most useful tools ordered by daily use.
+- **MCP:** Improved `tote_search` with `snake_case` matching, partial fallbacks, and shorter default previews.
+- **MCP:** `tote_push` now copies agent snippets to your clipboard by default for instant pasting.
 
-### Fixes
+### Removed
 
-- **Keep-Open mode and Hyprland focus:** Remember **Keep-Open** (`Ctrl+D`) across restarts, and stop hover-focus (`follow_mouse = 1` on Hyprland and Omarchy) from closing Tote when your cursor leaves the window.
-- **Scratchpad saves:** Fixed edge cases where editing during AI cleanup, closing a tab, or receiving an MCP scratchpad write could overwrite your notes.
-- **Shortcuts and clipboard stability:** Stopped clip shortcuts from firing behind open dialogs, disabled text transforms on file clips, and fixed stalled HTML reads on Wayland and extra clipboard locks on Windows.
+- **Transforms:** Removed the `Ctrl+R` shortcut (`Redact secrets` stays in `Ctrl+K` and the context menu).
+
+### Fixed
+
+- **Desktop:** Persisted **Keep-Open** (`Ctrl+D`) across restarts and stopped Hyprland hover-focus from closing Tote on pointer leave.
+- **Scratchpad:** Fixed race conditions where editing during AI cleanup, closing a tab, or receiving an MCP write could overwrite notes.
+- **Desktop:** Blocked clip shortcuts behind open dialogs, disabled text transforms on file clips, and fixed Wayland HTML stalls and Windows clipboard locks.
+
+### Security
+
+- **Transforms:** Expanded secret redaction to catch more cloud and AI API keys and indented `.env` secrets.
+- **MCP:** Tightened access checks on shared collections, pushed clips, and local image paths.
 
 ## [0.1.1] - 2026-12-24
 
 ### Added
 
-- **Smart Markdown Context Bundles:** Group adjacent links, colors, and files in user order under a `# Context` heading instead of numbered `Clip N` headers.
-- **Active Context Bundle controls in MCP:** Expand, copy, or clear the active Context Bundle from the MCP tab with a 5-second Undo toast.
-- **MCP list pagination and clip previews:** Cap **From agent**, **Shared with agents**, and **Audit log** at 5 rows with one-click **Show all** and **Show less**, show image thumbnails and color swatches, and list pinned clips alongside explicitly shared clips.
+- **Clips:** Grouped adjacent links, colors, and files in Context Bundles under a `# Context` heading instead of numbered clip headers.
+- **MCP:** Added expand, copy, and clear controls (with 5-second Undo) for the active Context Bundle.
+- **MCP:** Paginated **From agent**, **Shared with agents**, and **Audit log** to 5 rows with **Show all**, image thumbnails, and color swatches.
+
+### Changed
+
+- **Desktop:** Moved startup DB cleanup and image path repair off the main thread, batched `xdotool` calls, lazy-loaded secondary views, and paused hidden timers.
+- **Desktop:** Tuned SQLite pragmas and replaced unused indexes with composite and covering partial indexes.
 
 ### Fixed
 
-- **Linux WebKitGTK gray screens:** Disable WebKitGTK DMA-BUF rendering by default on Linux and automatically reload the webview if the WebKit web process terminates.
-- **Linux installer reliability:** Pin the GPG fingerprint check, wait on apt locks, and declare `amd64` architecture in `tote.sources`.
-- **Cursor reveal offset:** Align Tote under the cursor so the pointer lands in the center of the first clip row, with or without the **Pinned** section header.
-- **Drag crash guard and panic logs:** Limit the native file-drag plugin to local image and file clips with a single-flight guard, and log Rust panics to Tote's JSONL log files.
-- **Active bundle images over MCP:** Allow `tote_get_image` to resolve screenshots referenced in the active Context Bundle while respecting client collection scopes.
-
-### Performance
-
-- **Faster cold and warm startup:** Move startup database cleanup and image path repair off the main thread, combine `xdotool` window queries into one spawn, lazy-load secondary views and modals, and pause hidden UI timers.
-- **SQLite query optimization:** Tune SQLite pragmas and replace unused indexes with composite and covering partial indexes verified with `EXPLAIN QUERY PLAN`.
+- **Desktop:** Disabled WebKitGTK DMA-BUF by default on Linux to prevent gray screens and auto-reloaded crashed webview processes.
+- **Desktop:** Pinned the GPG fingerprint check, added apt lock waiting, and declared `amd64` architecture in the Linux installer.
+- **Desktop:** Aligned cursor reveal so the pointer lands on the center of the first clip row.
+- **Desktop:** Guarded native file dragging to local files and images and logged Rust panics to Tote's JSONL logs.
+- **MCP:** Allowed `tote_get_image` to resolve active Context Bundle screenshots within client collection scopes.
 
 ## [0.1.0] - 2026-12-23
 
-First public beta release of Tote — a fast, local-first clipboard manager, screenshot annotator, scratchpad, and local MCP bridge for Linux and Windows.
+First public beta of Tote, a local-first clipboard manager, screenshot annotator, scratchpad, and local MCP bridge for Linux and Windows.
 
-### Highlights
+### Added
 
-- **Search & paste under your cursor:** Instant clipboard history for text, code, files, links, images, and colors with quick paste (`1`–`9`), drag-and-drop, and pinning.
-- **Offline OCR & screenshot annotation:** Extract text from screenshots locally and annotate images with arrows, boxes, step numbers, labels, redactions, and crop.
-- **Transforms, collections & rules:** 18 offline text/code transforms, code editing in 12+ languages, nested collections, and auto-sort/expiry rules.
-- **Scratchpad & Context Bundles:** Draft snippets in up to 5 scratchpad tabs or combine clips into a single Markdown bundle (`Ctrl+B`).
-- **Local MCP server (`tote-mcp`) & optional AI actions:** Connect coding agents with per-client permissions, local audit logging, and automatic secret redaction.
-- **Privacy-first storage:** Local SQLite database, automatic password-manager exclusion, 2FA auto-expiry, and passphrase-encrypted backups.
+- **Clips:** Instant clipboard history for text, code, files, links, images, and colors with quick paste (`1` to `9`), drag-and-drop, pinning, nested collections, and offline OCR.
+- **Editor:** Screenshot annotation with arrows, boxes, step numbers, labels, redactions, and crop.
+- **Transforms:** Offline text and code transforms, syntax-highlighted editing in 12+ languages, and automatic secret redaction.
+- **Scratchpad:** Up to 5 scratchpad tabs and Markdown Context Bundles (`Ctrl+B`).
+- **MCP:** Local `tote-mcp` server with per-client permissions and hash-chained audit logging.
+- **AI:** Optional AI actions using your own provider key.
+- **Backup:** Passphrase-encrypted backup export and restore.
+- **Settings:** Local SQLite storage, automatic password-manager exclusion, 2FA auto-expiry, and auto-sort rules.
