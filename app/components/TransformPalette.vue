@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { CommandPaletteGroup } from '@nuxt/ui'
-import type { AiActionId, Clip } from '~/types/tote'
+import type { AiActionId, TransformTarget } from '~/types/tote'
 import type { AiRefineOption } from '~/components/AiPreviewModal.vue'
 import { writeSystemClipboard } from '~/composables/useToteBridge'
 import { resolveModelForAction, suggestAiActionOrder } from '~/utils/aiConfig'
@@ -50,7 +50,7 @@ const previewOutput = ref('')
 const previewError = ref<string | null>(null)
 const previewRunning = ref(false)
 const previewCancelled = ref(false)
-const previewTargetClip = ref<Clip | null>(null)
+const previewTarget = ref<TransformTarget | null>(null)
 const previewActionIcon = ref('i-coolicons-sparkles-round')
 
 let activeAbort: AbortController | null = null
@@ -60,7 +60,7 @@ let lastRequest: {
   actionId: AiActionId
   label: string
   icon: string
-  clip: Clip
+  target: TransformTarget
   customPrompt?: string
   refineInstruction?: string
 } | null = null
@@ -83,7 +83,7 @@ async function launchAiPreview(
   actionId: AiActionId,
   label: string,
   icon: string,
-  clip: Clip,
+  target: TransformTarget,
   customPrompt?: string,
   refineInstruction?: string,
 ) {
@@ -98,14 +98,14 @@ async function launchAiPreview(
   const seq = ++activeSeq
   const controller = new AbortController()
   activeAbort = controller
-  lastRequest = { actionId, label, icon, clip, customPrompt, refineInstruction }
+  lastRequest = { actionId, label, icon, target, customPrompt, refineInstruction }
 
   open.value = false
   previewRequestKey.value = seq
   previewActionId.value = actionId
   previewTitle.value = label
   previewActionIcon.value = icon
-  previewTargetClip.value = clip
+  previewTarget.value = target
   previewModelLabel.value = resolveModelForAction(actionId, store.appSettings.value)
   previewOutput.value = ''
   previewError.value = null
@@ -113,23 +113,33 @@ async function launchAiPreview(
   previewRunning.value = true
   previewOpen.value = true
 
-  const hydratedClip = (clip.summary ? await store.ensureClipLoaded(clip) : clip) ?? clip
-  if (seq !== activeSeq || controller.signal.aborted) {
-    return
+  let resolvedTarget = target
+  let sourceText = ''
+
+  if (target.kind === 'clip') {
+    const hydratedClip = (target.clip.summary ? await store.ensureClipLoaded(target.clip) : target.clip) ?? target.clip
+    if (seq !== activeSeq || controller.signal.aborted) {
+      return
+    }
+    if (hydratedClip.summary) {
+      previewError.value = 'Could not load full clip content. Try selecting it again.'
+      previewRunning.value = false
+      if (activeAbort === controller) activeAbort = null
+      return
+    }
+    resolvedTarget = { kind: 'clip', clip: hydratedClip }
+    sourceText = hydratedClip.content
   }
-  if (hydratedClip.summary) {
-    previewError.value = 'Could not load full clip content. Try selecting it again.'
-    previewRunning.value = false
-    if (activeAbort === controller) activeAbort = null
-    return
+  else {
+    sourceText = target.content
   }
 
-  previewTargetClip.value = hydratedClip
-  lastRequest = { actionId, label, icon, clip: hydratedClip, customPrompt, refineInstruction }
+  previewTarget.value = resolvedTarget
+  lastRequest = { actionId, label, icon, target: resolvedTarget, customPrompt, refineInstruction }
 
   const input = actionId === 'polish-bundle'
-    ? { bundleMarkdown: hydratedClip.content }
-    : { text: hydratedClip.content, customPrompt, refineInstruction }
+    ? { bundleMarkdown: sourceText }
+    : { text: sourceText, customPrompt, refineInstruction }
 
   try {
     const finalOutput = await store.runAiAction(
@@ -170,15 +180,15 @@ watch(
     if (!req || req.seq <= lastHandledExternalSeq) return
     lastHandledExternalSeq = req.seq
     store.aiPreviewRequest.value = null
-    void launchAiPreview(req.actionId, req.label, req.icon, req.clip, req.customPrompt)
+    void launchAiPreview(req.actionId, req.label, req.icon, req.target, req.customPrompt)
   },
   { immediate: true },
 )
 
 function runCustomPromptFromBar() {
   const instruction = customPromptText.value.trim()
-  const clip = store.selectedClip.value
-  if (!instruction || !clip || clip.kind === 'image' || clip.kind === 'file') return
+  const target = activeTarget.value
+  if (!instruction || !target) return
   if (store.aiConfigured.value) {
     customPromptText.value = ''
   }
@@ -186,26 +196,32 @@ function runCustomPromptFromBar() {
     'custom-prompt',
     'Custom AI prompt',
     'i-coolicons-sparkles-round',
-    clip,
+    target,
     instruction,
   )
 }
 
 async function handlePreviewReplace() {
-  const clip = previewTargetClip.value
+  const target = previewTarget.value
   const output = previewOutput.value.trim()
-  if (!clip || !output) return
+  if (!target || !output) return
   previewOpen.value = false
+  if (target.kind === 'scratchpad') {
+    await store.replaceScratchpadWithUndo(target.id, output, {
+      toastTitle: 'Tab updated',
+    })
+    return
+  }
   if (previewActionId.value === 'polish-bundle') {
     const nextBundle = `${output}\n`
-    await store.replaceClipWithUndo(clip, nextBundle, {
+    await store.replaceClipWithUndo(target.clip, nextBundle, {
       label: 'Bundle polished and copied',
       icon: previewActionIcon.value,
       copy: true,
     })
     return
   }
-  await store.replaceClipWithUndo(clip, output, {
+  await store.replaceClipWithUndo(target.clip, output, {
     label: 'Clip replaced and copied',
     icon: previewActionIcon.value,
     copy: true,
@@ -255,7 +271,7 @@ function handlePreviewRetry() {
     lastRequest.actionId,
     lastRequest.label,
     lastRequest.icon,
-    lastRequest.clip,
+    lastRequest.target,
     lastRequest.customPrompt,
     lastRequest.refineInstruction,
   )
@@ -267,7 +283,7 @@ function handlePreviewRefine(instruction: string) {
     lastRequest.actionId,
     lastRequest.label,
     lastRequest.icon,
-    lastRequest.clip,
+    lastRequest.target,
     lastRequest.customPrompt,
     instruction,
   )
@@ -277,8 +293,15 @@ const previewPrimaryAction = computed<'copy' | 'replace'>(() =>
   previewActionId.value === 'summarize-clip' ? 'copy' : 'replace',
 )
 
-const previewReplaceLabel = computed(() =>
-  previewActionId.value === 'polish-bundle' ? 'Replace bundle and copy' : 'Replace and copy',
+const previewReplaceLabel = computed(() => {
+  if (previewTarget.value?.kind === 'scratchpad') {
+    return 'Replace tab'
+  }
+  return previewActionId.value === 'polish-bundle' ? 'Replace bundle and copy' : 'Replace and copy'
+})
+
+const previewOpenInScratchpadLabel = computed(() =>
+  previewTarget.value?.kind === 'scratchpad' ? 'Open in new tab' : 'Open in Scratchpad',
 )
 
 const previewMarkdownDefault = computed(() =>
@@ -288,6 +311,33 @@ const previewMarkdownDefault = computed(() =>
 const previewRefineOptions = computed<readonly AiRefineOption[]>(() =>
   previewActionId.value === 'summarize-clip' ? SUMMARIZE_REFINE_OPTIONS : [],
 )
+
+const isScratchpadMode = computed(() => store.activeTab.value === 'scratchpad')
+const activeTarget = computed<TransformTarget | null>(() => store.activeTransformTarget.value)
+const canRunTextAi = computed(() => activeTarget.value !== null)
+
+const palettePlaceholder = computed(() =>
+  isScratchpadMode.value
+    ? 'Search transforms for this scratchpad tab...'
+    : 'Search transforms for the selected clip...',
+)
+
+const customPromptPlaceholder = computed(() =>
+  isScratchpadMode.value
+    ? 'Ask AI to rewrite, explain, or transform this tab...'
+    : 'Ask AI to rewrite, explain, or transform this clip...',
+)
+
+const targetSummaryLabel = computed(() => {
+  if (isScratchpadMode.value) {
+    const pad = store.activeScratchpad.value
+    if (!pad) return 'No active tab'
+    return store.activeScratchpadContent.value.trim()
+      ? `Scratchpad: ${pad.title}`
+      : `${pad.title} is empty`
+  }
+  return store.selectedClip.value ? store.selectedClip.value.preview : 'No clip selected'
+})
 
 const groups = computed<CommandPaletteGroup[]>(() => {
   const canTransform = canRunTextAi.value
@@ -304,20 +354,28 @@ const groups = computed<CommandPaletteGroup[]>(() => {
         kbds: t.shortcut,
         disabled: !canTransform,
         onSelect: async () => {
-          const clip = store.selectedClip.value
-          if (!clip || clip.kind === 'image' || clip.kind === 'file') return
+          const target = activeTarget.value
+          if (!target) return
           open.value = false
-          await store.applyTransform(clip, t.id, 'replace')
+          if (target.kind === 'scratchpad') {
+            await store.applyScratchpadTransform(target.id, t.id, {
+              language: store.activeScratchpadLanguage.value,
+            })
+          }
+          else {
+            await store.applyTransform(target.clip, t.id, 'replace')
+          }
         },
       })),
     },
   ]
 
   const aiConfigured = store.aiConfigured.value
-  const selectedClip = store.selectedClip.value
-  const orderedAi = selectedClip && selectedClip.kind !== 'image' && selectedClip.kind !== 'file'
-    ? suggestAiActionOrder(selectedClip.content)
-    : suggestAiActionOrder('')
+  const target = activeTarget.value
+  const targetText = target
+    ? (target.kind === 'scratchpad' ? target.content : target.clip.content)
+    : ''
+  const orderedAi = suggestAiActionOrder(targetText)
 
   const aiItems = orderedAi.map(action => ({
     id: `ai-${action.id}`,
@@ -328,13 +386,13 @@ const groups = computed<CommandPaletteGroup[]>(() => {
     icon: action.icon,
     disabled: !canTransform || (aiConfigured && store.aiRunning.value),
     onSelect: () => {
-      const clip = store.selectedClip.value
-      if (!clip || clip.kind === 'image' || clip.kind === 'file') return
-      void launchAiPreview(action.id, action.label, action.icon, clip)
+      const current = activeTarget.value
+      if (!current) return
+      void launchAiPreview(action.id, action.label, action.icon, current)
     },
   }))
 
-  if (selectedClip?.sourceApp === 'Context Bundle') {
+  if (target?.kind === 'clip' && target.clip.sourceApp === 'Context Bundle') {
     aiItems.unshift({
       id: 'ai-polish-bundle',
       label: 'Polish bundle',
@@ -344,9 +402,9 @@ const groups = computed<CommandPaletteGroup[]>(() => {
       icon: 'i-coolicons-layers-round',
       disabled: !canTransform || (aiConfigured && store.aiRunning.value),
       onSelect: () => {
-        const clip = store.selectedClip.value
-        if (!clip || clip.kind === 'image' || clip.kind === 'file') return
-        void launchAiPreview('polish-bundle', 'Polish bundle', 'i-coolicons-sparkles-round', clip)
+        const current = activeTarget.value
+        if (!current || current.kind !== 'clip') return
+        void launchAiPreview('polish-bundle', 'Polish bundle', 'i-coolicons-sparkles-round', current)
       },
     })
   }
@@ -361,9 +419,9 @@ const groups = computed<CommandPaletteGroup[]>(() => {
       icon: 'i-coolicons-sparkles-round',
       disabled: !canTransform || (aiConfigured && store.aiRunning.value),
       onSelect: () => {
-        const clip = store.selectedClip.value
-        if (!clip || clip.kind === 'image' || clip.kind === 'file') return
-        void launchAiPreview('custom-prompt', preset.label, 'i-coolicons-sparkles-round', clip, preset.prompt)
+        const current = activeTarget.value
+        if (!current) return
+        void launchAiPreview('custom-prompt', preset.label, 'i-coolicons-sparkles-round', current, preset.prompt)
       },
     })
   }
@@ -377,11 +435,6 @@ const groups = computed<CommandPaletteGroup[]>(() => {
 
   return base
 })
-
-const canRunTextAi = computed(() => {
-  const clip = store.selectedClip.value
-  return Boolean(clip && clip.kind !== 'image' && clip.kind !== 'file')
-})
 </script>
 
 <template>
@@ -390,7 +443,7 @@ const canRunTextAi = computed(() => {
       <div class="flex min-w-0 flex-col bg-[var(--tote-surface)]">
         <UCommandPalette
           :groups="groups"
-          placeholder="Search transforms for the selected clip..."
+          :placeholder="palettePlaceholder"
           :fuse="{ fuseOptions: { keys: ['label', 'suffix', 'keywords'] } }"
           :virtualize="{ estimateSize: 36 }"
           :ui="{
@@ -421,7 +474,7 @@ const canRunTextAi = computed(() => {
             v-model="customPromptText"
             size="xs"
             icon="i-coolicons-sparkles-round"
-            placeholder="Ask AI to rewrite, explain, or transform this clip..."
+            :placeholder="customPromptPlaceholder"
             autocomplete="off"
             class="min-w-0 flex-1"
           />
@@ -438,7 +491,7 @@ const canRunTextAi = computed(() => {
 
         <div class="flex items-center justify-between gap-2 border-t border-[var(--tote-border)] px-3 py-2 text-xs text-[var(--tote-text-muted)]">
           <span dir="auto" class="min-w-0 truncate">
-            {{ store.selectedClip.value ? store.selectedClip.value.preview : 'No clip selected' }}
+            {{ targetSummaryLabel }}
           </span>
         </div>
       </div>
@@ -453,9 +506,10 @@ const canRunTextAi = computed(() => {
     :cancelled="previewCancelled"
     :output="previewOutput"
     :error="previewError"
-    :can-replace="Boolean(previewTargetClip)"
+    :can-replace="Boolean(previewTarget)"
     :primary-action="previewPrimaryAction"
     :replace-label="previewReplaceLabel"
+    :open-in-scratchpad-label="previewOpenInScratchpadLabel"
     :markdown-default="previewMarkdownDefault"
     :request-key="previewRequestKey"
     :refine-options="previewRefineOptions"

@@ -1,5 +1,5 @@
 import { createSharedComposable } from '@vueuse/core'
-import type { AiActionId, Clip, HealthStatus, PasteOptions, ToteTab } from '~/types/tote'
+import type { AiActionId, Clip, HealthStatus, PasteOptions, ToteTab, TransformTarget } from '~/types/tote'
 import { logClientEvent } from '~/utils/logger'
 import { preloadImageResolver, useToteBridge, writeSystemClipboard } from '~/composables/useToteBridge'
 import { useToteClips } from '~/composables/useToteClips'
@@ -33,7 +33,7 @@ export const useToteStore = createSharedComposable(() => {
     actionId: AiActionId
     label: string
     icon: string
-    clip: Clip
+    target: TransformTarget
     customPrompt?: string
   } | null>(null)
   let aiPreviewSeq = 0
@@ -229,6 +229,7 @@ export const useToteStore = createSharedComposable(() => {
     initSeq += 1
     clearAnnounceTimers()
     clipsStore.dispose()
+    scratchpadStore.dispose()
     settingsStore.dispose()
     for (const off of unlisteners) off()
     unlisteners = []
@@ -278,12 +279,33 @@ export const useToteStore = createSharedComposable(() => {
     }
   }
 
+  const activeTransformTarget = computed<TransformTarget | null>(() => {
+    if (activeTab.value === 'scratchpad') {
+      const pad = scratchpadStore.activeScratchpad.value
+      const content = scratchpadStore.activeScratchpadContent.value
+      if (!pad || !content.trim()) return null
+      return {
+        kind: 'scratchpad',
+        id: pad.id,
+        title: pad.title,
+        content,
+      }
+    }
+    if (activeTab.value === 'clips') {
+      const clip = clipsStore.selectedClip.value
+      if (!clip || clip.kind === 'image' || clip.kind === 'file') return null
+      return { kind: 'clip', clip }
+    }
+    return null
+  })
+
   const { dispose: _disposeClips, ...clipsApi } = clipsStore
-  const { removeBundleClip: _removeBundleClip, ...scratchpadApi } = scratchpadStore
+  const { removeBundleClip: _removeBundleClip, dispose: _disposeScratchpad, ...scratchpadApi } = scratchpadStore
   const { dispose: _disposeSettings, ...settingsApi } = settingsStore
 
   return {
     activeTab,
+    activeTransformTarget,
     docked,
     targetApp,
     health,
@@ -295,11 +317,22 @@ export const useToteStore = createSharedComposable(() => {
       actionId: AiActionId
       label: string
       icon: string
-      clip: Clip
+      target?: TransformTarget
+      clip?: Clip
       customPrompt?: string
     }) => {
+      const target: TransformTarget | null = payload.target
+        ?? (payload.clip ? { kind: 'clip', clip: payload.clip } : null)
+      if (!target) return
       aiPreviewSeq += 1
-      aiPreviewRequest.value = { seq: aiPreviewSeq, ...payload }
+      aiPreviewRequest.value = {
+        seq: aiPreviewSeq,
+        actionId: payload.actionId,
+        label: payload.label,
+        icon: payload.icon,
+        target,
+        customPrompt: payload.customPrompt,
+      }
     },
     collectionPickerClip,
     collectionManagerOpen,

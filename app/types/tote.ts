@@ -46,6 +46,10 @@ export interface Scratchpad {
   updatedAt: number
 }
 
+export type TransformTarget =
+  | { kind: 'clip', clip: Clip }
+  | { kind: 'scratchpad', id: string, title: string, content: string }
+
 export interface McpClientPermissions {
   canRead: boolean
   canPush: boolean

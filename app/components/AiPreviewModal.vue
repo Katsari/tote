@@ -19,6 +19,7 @@ const props = defineProps<{
   canReplace: boolean
   primaryAction?: 'copy' | 'replace'
   replaceLabel?: string
+  openInScratchpadLabel?: string
   markdownDefault?: boolean
   requestKey?: number
   refineOptions?: readonly AiRefineOption[]
@@ -77,7 +78,7 @@ const moreActionItems = computed<DropdownMenuItem[][]>(() => {
       onSelect: () => emit('saveAsClip'),
     },
     {
-      label: 'Open in Scratchpad',
+      label: props.openInScratchpadLabel || 'Open in Scratchpad',
       icon: 'i-coolicons-note-edit-round',
       onSelect: () => emit('openInScratchpad'),
     },

@@ -44,11 +44,22 @@ const activeTab = computed<ToteTab>({
   },
 })
 
-const transformDisabled = computed(() =>
-  !store.selectedClip.value
-  || store.selectedClip.value.kind === 'image'
-  || store.selectedClip.value.kind === 'file',
+const showTransformButton = computed(() =>
+  store.activeTab.value === 'clips' || store.activeTab.value === 'scratchpad',
 )
+
+const transformDisabled = computed(() => store.activeTransformTarget.value === null)
+
+const transformTooltip = computed(() => {
+  if (store.activeTab.value === 'scratchpad') {
+    return transformDisabled.value
+      ? 'Type or paste text in this tab to transform'
+      : 'Transform tab (Ctrl+K)'
+  }
+  return transformDisabled.value
+    ? 'Select a text or code clip to transform'
+    : 'Transform clip (Ctrl+K)'
+})
 
 const navTabsUi = {
   list: 'bg-[var(--tote-surface-subtle)] p-0.5 rounded-md',
@@ -99,8 +110,8 @@ const navTabsUi = {
 
     <div class="flex shrink-0 items-center gap-1.5">
       <UTooltip
-        v-if="store.activeTab.value === 'clips'"
-        :text="transformDisabled ? 'Select a text or code clip to transform' : 'Transform clip (Ctrl+K)'"
+        v-if="showTransformButton"
+        :text="transformTooltip"
       >
         <span class="inline-flex">
           <UButton

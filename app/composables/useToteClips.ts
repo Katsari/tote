@@ -13,7 +13,7 @@ import {
   matchesCollectionFilter,
   rewriteCollectionPrefix,
 } from '~/utils/collections'
-import { redactSecrets, runTransform } from '~/utils/transforms'
+import { formatRedactionSummary, redactSecrets, runTransform } from '~/utils/transforms'
 import { recordMcpAudit } from '~/utils/audit'
 import { formatUserError } from '~/utils/format'
 import { elapsedMs, logClientError, logClientEvent, nowMs } from '~/utils/logger'
@@ -914,26 +914,6 @@ export function useToteClips({
     finally {
       undoingTransform = false
     }
-  }
-
-  const REDACTION_CATEGORY_LABELS: Record<string, string> = {
-    PRIVATE_KEY: 'private key',
-    BEARER_TOKEN: 'bearer token',
-    BASIC_AUTH: 'Basic auth',
-    JWT: 'JWT',
-    API_KEY: 'API key',
-    URL_PASSWORD: 'URL password',
-    SECRET: 'secret',
-    PAYMENT: 'payment info',
-  }
-
-  function formatRedactionSummary(count: number, categories: string[]): string {
-    if (count === 0) return 'No secrets found'
-    const noun = count === 1 ? 'item' : 'items'
-    const uniqueCats = Array.from(new Set(categories)).map(cat => REDACTION_CATEGORY_LABELS[cat] ?? cat)
-    return uniqueCats.length > 0
-      ? `Masked ${count} ${noun}: ${uniqueCats.join(', ')}`
-      : `Masked ${count} ${noun}`
   }
 
   const TRANSFORM_LABELS: Partial<Record<TransformId, string>> = {

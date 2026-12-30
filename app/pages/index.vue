@@ -215,10 +215,9 @@ defineShortcuts({
   meta_k: {
     usingInput: true,
     handler: () => {
-      if (store.aiPreviewOpen.value || store.activeTab.value !== 'clips') return
+      if (store.aiPreviewOpen.value) return
       if (!store.paletteOpen.value && hasAnyOpenDialog()) return
-      const clip = store.selectedClip.value
-      if (clip && clip.kind !== 'image' && clip.kind !== 'file') {
+      if (store.activeTransformTarget.value) {
         store.paletteOpen.value = !store.paletteOpen.value
       }
     },
@@ -236,9 +235,13 @@ defineShortcuts({
     usingInput: true,
     handler: () => {
       if (store.aiPreviewOpen.value || hasAnyOpenDialog()) return
-      const clip = store.selectedClip.value
-      if (store.activeTab.value === 'clips' && clip && clip.kind !== 'image' && clip.kind !== 'file') {
-        void store.applyTransform(clip, 'html-to-markdown', 'copy')
+      const target = store.activeTransformTarget.value
+      if (!target) return
+      if (target.kind === 'scratchpad') {
+        void store.applyScratchpadTransform(target.id, 'html-to-markdown')
+      }
+      else {
+        void store.applyTransform(target.clip, 'html-to-markdown', 'copy')
       }
     },
   },

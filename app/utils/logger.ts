@@ -9,6 +9,7 @@ export type ClipLogOperation =
   | 'clip.update'
   | 'clip.search'
   | 'clip.ocr'
+  | 'scratchpad.transform'
   | 'bundle.compile'
   | 'ai.action'
   | 'window.mode'

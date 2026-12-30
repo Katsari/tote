@@ -5,6 +5,7 @@ import {
   decodeBase64,
   decodeUrl,
   fixWrappedLines,
+  formatRedactionSummary,
   htmlToMarkdown,
   looksLikeTsvTable,
   looksWrappedTerminalText,
@@ -98,6 +99,15 @@ describe('redactSecrets', () => {
       'URL_PASSWORD',
       'SECRET',
     ])
+  })
+
+  it('formats redaction summaries for zero, singular, plural, deduped, and unknown categories', () => {
+    expect(formatRedactionSummary(0, [])).toBe('No secrets found')
+    expect(formatRedactionSummary(1, ['API_KEY'])).toBe('Masked 1 item: API key')
+    expect(formatRedactionSummary(3, ['API_KEY', 'JWT', 'API_KEY', 'CUSTOM_RULE'])).toBe(
+      'Masked 3 items: API key, JWT, CUSTOM_RULE',
+    )
+    expect(formatRedactionSummary(2, [])).toBe('Masked 2 items')
   })
 
   it('catches modern cloud/AI keys and .env/connection-string secrets without false positives on code or URLs', () => {

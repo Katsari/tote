@@ -113,6 +113,26 @@ export function redactSecrets(input: string): RedactionResult {
   }
 }
 
+const REDACTION_CATEGORY_LABELS: Record<string, string> = {
+  PRIVATE_KEY: 'private key',
+  BEARER_TOKEN: 'bearer token',
+  BASIC_AUTH: 'Basic auth',
+  JWT: 'JWT',
+  API_KEY: 'API key',
+  URL_PASSWORD: 'URL password',
+  SECRET: 'secret',
+  PAYMENT: 'payment info',
+}
+
+export function formatRedactionSummary(count: number, categories: string[]): string {
+  if (count === 0) return 'No secrets found'
+  const noun = count === 1 ? 'item' : 'items'
+  const uniqueCats = Array.from(new Set(categories)).map(cat => REDACTION_CATEGORY_LABELS[cat] ?? cat)
+  return uniqueCats.length > 0
+    ? `Masked ${count} ${noun}: ${uniqueCats.join(', ')}`
+    : `Masked ${count} ${noun}`
+}
+
 export function prettyJson(input: string): string {
   const parsed = JSON.parse(input) as unknown
   return JSON.stringify(parsed, null, 2)
