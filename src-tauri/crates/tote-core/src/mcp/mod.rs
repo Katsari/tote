@@ -155,7 +155,7 @@ impl McpServer {
                                 "name": "tote-mcp",
                                 "version": env!("CARGO_PKG_VERSION")
                             },
-                            "instructions": "Tote local clipboard shelf and scratchpad MCP server. Use tote_read_latest to inspect the user's latest copied text, error, or screenshot (when enabled); tote_get_pinned, tote_search, tote_get_clip, tote_get_image, and tote_bundle to read clips and Context Bundles marked Share with agents; and tote_push to copy clean commands, SQL, code, or text straight to the user's system clipboard and Tote shelf. Credentials and API keys are automatically redacted."
+                            "instructions": "Tote local clipboard shelf and scratchpad MCP server. Use tote_read_latest to inspect the user's latest copied text, error, or screenshot when enabled. Use tote_get_pinned, tote_search, tote_get_clip, tote_get_image, and tote_bundle to read clips and Context Bundles marked Share with agents. Use tote_push to copy commands, SQL, code, or text to the user's system clipboard and Tote shelf. Credentials and API keys are automatically redacted."
                         }),
                     )
                 })

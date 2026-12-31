@@ -770,7 +770,7 @@ export function useToteBridge() {
       modelDir: '~/.local/share/tote/models/pp-ocrv5',
       onnxModelsPresent: false,
       tesseractAvailable: false,
-      hint: 'Offline OCR runs in the desktop app with PP-OCRv5 ONNX models or tesseract installed.',
+      hint: 'Offline text recognition runs in the desktop app.',
     }
   }
 

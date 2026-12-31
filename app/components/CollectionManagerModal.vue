@@ -261,7 +261,7 @@ async function handlePointerUp(event: PointerEvent) {
   <UModal
     v-model:open="open"
     title="Manage collections"
-    description="Drag onto a collection to nest, between siblings to reorder, or rename, merge, and remove collections."
+    description="Drag rows to reorder or nest them. Use the row buttons to rename, merge, or remove collections."
     :ui="{ content: 'max-w-xl overflow-hidden p-0 bg-[var(--tote-surface)]' }"
   >
     <template #content>
@@ -272,7 +272,7 @@ async function handlePointerUp(event: PointerEvent) {
               Manage collections
             </h2>
             <p class="text-xs text-[var(--tote-text-muted)]">
-              Drag between rows to reorder, onto a collection to nest, or rename, merge, and remove collections.
+              Drag rows to reorder or nest them. Use the row buttons to rename, merge, or remove collections.
             </p>
           </div>
           <UButton

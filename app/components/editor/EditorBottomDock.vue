@@ -233,7 +233,7 @@ const MAGNIFIER_ZOOMS: MagnifierZoom[] = [2, 2.5, 3]
       <!-- Color Swatch + Artist Color Picker + Eyedropper -->
       <template v-if="showColorControl">
         <UPopover v-model:open="colorOpen" :content="{ side: 'top', align: 'center', sideOffset: 8 }">
-          <UTooltip text="Color & Eyedropper (I)">
+          <UTooltip text="Color & eyedropper (I)">
             <button
               type="button"
               class="tote-checker inline-flex size-6 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-sm border border-[var(--tote-border-strong)] p-0.5 transition-opacity hover:opacity-90"
@@ -696,13 +696,13 @@ const MAGNIFIER_ZOOMS: MagnifierZoom[] = [2, 2.5, 3]
       aria-label="Screenshot editor tools"
       class="pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border border-[var(--tote-border-strong)] bg-[var(--tote-surface)] p-1"
     >
-      <UTooltip text="Select & Move (V)">
+      <UTooltip text="Select & move (V)">
         <UButton
           size="xs"
           :color="activeTool === 'select' ? 'primary' : 'neutral'"
           :variant="activeTool === 'select' ? 'soft' : 'ghost'"
           icon="i-coolicons-cursor-round"
-          aria-label="Select & Move"
+          aria-label="Select & move"
           :aria-pressed="activeTool === 'select'"
           @click="emit('select-tool', 'select')"
         />
@@ -721,13 +721,13 @@ const MAGNIFIER_ZOOMS: MagnifierZoom[] = [2, 2.5, 3]
           @click="emit('select-tool', 'rect')"
         />
       </UTooltip>
-      <UTooltip text="Circle / Ellipse (O)">
+      <UTooltip text="Circle / ellipse (O)">
         <UButton
           size="xs"
           :color="activeTool === 'ellipse' ? 'primary' : 'neutral'"
           :variant="activeTool === 'ellipse' ? 'soft' : 'ghost'"
           icon="i-coolicons-circle-round"
-          aria-label="Circle or Ellipse"
+          aria-label="Circle or ellipse"
           :aria-pressed="activeTool === 'ellipse'"
           @click="emit('select-tool', 'ellipse')"
         />
@@ -809,7 +809,7 @@ const MAGNIFIER_ZOOMS: MagnifierZoom[] = [2, 2.5, 3]
 
       <div class="mx-0.5 h-4 w-px shrink-0 bg-[var(--tote-border)]" />
 
-      <UTooltip text="Redact: Blur / Pixelate / Solid (X)">
+      <UTooltip text="Redact: blur / pixelate / solid (X)">
         <UButton
           size="xs"
           :color="activeTool === 'redact' ? 'primary' : 'neutral'"
@@ -820,7 +820,7 @@ const MAGNIFIER_ZOOMS: MagnifierZoom[] = [2, 2.5, 3]
           @click="emit('select-tool', 'redact')"
         />
       </UTooltip>
-      <UTooltip text="Focus: Spotlight (S) & Magnifier (M)">
+      <UTooltip text="Focus: spotlight (S) & magnifier (M)">
         <UButton
           size="xs"
           :color="isFocusTool ? 'primary' : 'neutral'"
@@ -847,7 +847,7 @@ const MAGNIFIER_ZOOMS: MagnifierZoom[] = [2, 2.5, 3]
       </UTooltip>
 
       <UPopover v-model:open="backdropOpen" :content="{ side: 'top', align: 'center', sideOffset: 8 }">
-        <UTooltip text="Backdrop & Framing (B)">
+        <UTooltip text="Backdrop & framing (B)">
           <UButton
             size="xs"
             :color="hasBackdrop ? 'primary' : 'neutral'"

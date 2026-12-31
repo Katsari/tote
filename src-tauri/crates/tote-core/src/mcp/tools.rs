@@ -170,7 +170,7 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "tote_get_image",
-        description: "Return an image clip marked Share with agents, referenced in a shared Context Bundle, or recent (when 'Allow latest clips' is enabled) as a native MCP image content block plus redacted OCR metadata.",
+        description: "Return an image clip as a native MCP image content block plus redacted OCR metadata. Works for clips marked Share with agents, referenced in a shared Context Bundle, or recent when 'Allow latest clips' is enabled.",
         scope: ToolScope::Read,
         annotations: READ_ONLY,
         input_schema: || {

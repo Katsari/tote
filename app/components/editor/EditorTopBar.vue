@@ -215,7 +215,7 @@ const saveMenuItems = computed<DropdownMenuItem[][]>(() => {
           :disabled="saving || exporting || disabled"
           @click="emit('save-and-paste')"
         >
-          Save &amp; Paste
+          Save &amp; paste
         </UButton>
       </UTooltip>
     </div>

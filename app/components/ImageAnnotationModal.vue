@@ -533,7 +533,7 @@ onBeforeUnmount(() => {
   <UModal
     v-model:open="modalOpen"
     title="Annotate screenshot"
-    description="Mark up, redact, crop, and frame screenshots with pixel-identical canvas rendering."
+    description="Mark up, redact, crop, and frame screenshots."
     :fullscreen="true"
     :transition="false"
     :dismissible="false"

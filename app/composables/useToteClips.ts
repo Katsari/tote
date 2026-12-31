@@ -520,7 +520,7 @@ export function useToteClips({
           await writeSystemClipboard(rendered)
           triggerClipPulse(fullClip.id)
           triggerClipCopied(fullClip.id)
-          toast.add({ title: 'Snippet rendered and copied' })
+          toast.add({ title: 'Filled snippet copied' })
           return
         }
       }
