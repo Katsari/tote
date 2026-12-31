@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/tote-readme-hero.png" alt="Tote: a fast, private clipboard manager, screenshot annotator and scratchpad in Carbon Graphite dark mode" width="100%" />
+  <img src="docs/assets/tote-readme-hero.png" alt="Tote: a private clipboard manager, screenshot annotator and scratchpad in Carbon Graphite dark mode" width="100%" />
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
 
 # Tote
 
-**A fast, local-first clipboard manager, screenshot annotator, and scratchpad for Linux and Windows.** Everything stays on your device, with encrypted backups when you switch machines.
+**A local-first clipboard manager, screenshot annotator, and scratchpad for Linux and Windows.** Everything stays on your device, with encrypted backups when you switch machines.
 
 https://github.com/user-attachments/assets/0963d157-8c16-46ae-9fa4-b8d10d49cb60
 
@@ -186,7 +186,7 @@ To install locally without a `.deb` (add `--autostart` to launch hidden on login
 
 ## Built with
 
-Tote uses [Rust](https://rust-lang.org/) and [Tauri](https://tauri.app/) for a fast, local-first native desktop core, and [Nuxt](https://nuxt.com/) and [Nuxt UI](https://ui.nuxt.com/) for the interface, because the Vue ecosystem is a joy to build with.
+Tote uses [Rust](https://rust-lang.org/) and [Tauri](https://tauri.app/) for a fast, local-first native desktop core, and [Nuxt](https://nuxt.com/) and [Nuxt UI](https://ui.nuxt.com/) for the interface.
 
 ## License
 

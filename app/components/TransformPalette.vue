@@ -396,7 +396,7 @@ const groups = computed<CommandPaletteGroup[]>(() => {
     aiItems.unshift({
       id: 'ai-polish-bundle',
       label: 'Polish bundle',
-      suffix: 'Organize clips cleanly and fix noise, keeping code and links exact',
+      suffix: 'Group clips and fix wraps or OCR noise, keeping code and links exact',
       keywords: ['bundle', 'polish', 'context', 'ai'],
       needsSetup: !aiConfigured,
       icon: 'i-coolicons-layers-round',

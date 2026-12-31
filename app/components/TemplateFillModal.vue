@@ -117,7 +117,7 @@ function submit() {
             variant="ghost"
             @click="emit('pasteRaw', clip)"
           >
-            {{ copyOnly ? 'Copy raw template' : 'Paste raw template' }}
+            {{ copyOnly ? 'Copy raw snippet' : 'Paste raw snippet' }}
           </UButton>
           <div class="flex items-center gap-1.5">
             <UButton

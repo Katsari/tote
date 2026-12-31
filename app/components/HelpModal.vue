@@ -146,7 +146,7 @@ const shortcutGroups = computed<ShortcutGroup[]>(() => [
               </li>
               <li class="text-pretty">
                 <strong class="font-medium text-[var(--tote-text)]">Edit screenshots and text:</strong>
-                Press <span class="whitespace-nowrap"><UKbd value="Ctrl" size="sm" /> <UKbd value="E" size="sm" /></span> on a screenshot to add arrows, steps, text, blur, or a backdrop on editable layers, or on a text or code clip to edit it directly.
+                Press <span class="whitespace-nowrap"><UKbd value="Ctrl" size="sm" /> <UKbd value="E" size="sm" /></span> on a screenshot to add arrows, steps, text, blur, or a backdrop on editable layers. Press it on a text or code clip to edit the clip directly.
               </li>
               <li class="text-pretty">
                 <strong class="font-medium text-[var(--tote-text)]">Combine clips into a bundle:</strong>
@@ -154,7 +154,7 @@ const shortcutGroups = computed<ShortcutGroup[]>(() => [
               </li>
               <li class="text-pretty">
                 <strong class="font-medium text-[var(--tote-text)]">Share with coding agents (MCP):</strong>
-                Click <span class="font-medium text-[var(--tote-text)]">Share with agents</span> on clips or bundles so approved MCP clients can read them, and let agents copy clean text straight back to your clipboard.
+                Click <span class="font-medium text-[var(--tote-text)]">Share with agents</span> on clips or bundles so approved MCP clients can read them, and let agents send text or images back to your clipboard.
               </li>
             </ul>
           </div>

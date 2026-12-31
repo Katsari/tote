@@ -951,7 +951,7 @@ async function openLogsFolder() {
                       Start on login
                     </p>
                     <p class="text-[11px] text-[var(--tote-text-muted)]">
-                      Launch Tote quietly in the tray when you sign in.
+                      Start Tote hidden in the tray when you sign in.
                     </p>
                   </div>
                   <USwitch v-model="draft.autostart" size="sm" class="shrink-0" />
@@ -1624,7 +1624,7 @@ async function openLogsFolder() {
                     Troubleshooting
                   </h3>
                   <p class="mt-0.5 text-[11px] text-[var(--tote-text-muted)]">
-                    Logs stay on this device and strip secrets before writing to disk.
+                    Logs stay on this device, and Tote strips secrets before writing them to disk.
                   </p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
