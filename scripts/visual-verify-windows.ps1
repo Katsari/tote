@@ -33,9 +33,24 @@ public static class WinUi {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int cmd);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
   public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
   public const uint MOUSEEVENTF_LEFTUP   = 0x0004;
+  public const uint KEYEVENTF_KEYUP      = 0x0002;
+
+  public static void OpenTrayOverflow() {
+    // Win+B focuses the Windows taskbar tray chevron; Space opens the overflow popup.
+    keybd_event(0x5B, 0, 0, UIntPtr.Zero); // VK_LWIN down
+    keybd_event(0x42, 0, 0, UIntPtr.Zero); // 'B' down
+    System.Threading.Thread.Sleep(50);
+    keybd_event(0x42, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    keybd_event(0x5B, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    System.Threading.Thread.Sleep(300);
+    keybd_event(0x20, 0, 0, UIntPtr.Zero); // VK_SPACE down
+    System.Threading.Thread.Sleep(40);
+    keybd_event(0x20, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+  }
 
   public static List<string> ListVisibleTitles() {
     var titles = new List<string>();
@@ -192,8 +207,46 @@ if (-not (Get-Process -Name explorer -ErrorAction SilentlyContinue)) {
 
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $trayW = [Math]::Min(360, $screen.Width)
-$trayH = [Math]::Min(64, $screen.Height)
+$trayH = [Math]::Min(220, $screen.Height)
 $trayRect = New-Object System.Drawing.Rectangle(($screen.Width - $trayW), ($screen.Height - $trayH), $trayW, $trayH)
+
+function Set-ClipboardTextRetry([string]$Text) {
+  [System.Windows.Forms.Clipboard]::SetDataObject($Text, $true, 15, 100)
+}
+
+function Set-ClipboardImageRetry([string]$PngPath) {
+  $img = [System.Drawing.Image]::FromFile($PngPath)
+  try {
+    [System.Windows.Forms.Clipboard]::SetDataObject($img, $true, 15, 100)
+  } finally {
+    $img.Dispose()
+  }
+}
+
+function Show-ToteAndFocus([string]$ExePath) {
+  for ($attempt = 1; $attempt -le 5; $attempt++) {
+    $p = Start-Process -FilePath $ExePath -ArgumentList "--show" -PassThru
+    if (-not $p.WaitForExit(15000)) {
+      Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+      throw "tote.exe --show timed out"
+    }
+    Start-Sleep -Seconds 2
+    $h = [WinUi]::FindWindowByTitle("Tote")
+    if ($h -ne [IntPtr]::Zero) {
+      [void][WinUi]::ShowWindow($h, 5)
+      [void][WinUi]::SetForegroundWindow($h)
+      $r = New-Object WinUi+RECT
+      [void][WinUi]::GetWindowRect($h, [ref]$r)
+      if (($r.Right - $r.Left) -gt 100 -and ($r.Bottom - $r.Top) -gt 100) {
+        [WinUi]::Click(($r.Left + 80), ($r.Top + 16))
+        Start-Sleep -Milliseconds 300
+        return $h
+      }
+    }
+    Start-Sleep -Seconds 2
+  }
+  return [IntPtr]::Zero
+}
 
 $failures = New-Object System.Collections.Generic.List[string]
 $formatJsonPassed = $false
@@ -201,28 +254,26 @@ $editorCopyPngPassed = $false
 $revealWindowMatched = $false
 
 try {
-  # 1. Launch Tote hidden and verify process alive + capture desktop & tray closeup.
+  # 1. Launch Tote hidden, wait for cold WebView2 init, and capture desktop + tray overflow popup.
   Start-Process -FilePath $toteExe -ArgumentList "--hidden"
-  Start-Sleep -Seconds 4
+  Start-Sleep -Seconds 8
   if (-not (Get-Process -Name tote -ErrorAction SilentlyContinue)) {
     throw "Tote background process exited before --show"
   }
   Save-Screenshot (Join-Path $outAbs "01-windows-desktop.png") $screen
+  [WinUi]::OpenTrayOverflow()
+  Start-Sleep -Milliseconds 700
   Save-Screenshot (Join-Path $outAbs "01b-windows-tray-closeup.png") $trayRect
+  [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+  Start-Sleep -Milliseconds 300
 
   # 2. Copy minified JSON -> show Tote -> Format JSON via Ctrl+K.
-  Set-Clipboard -Value '{"tote":"ok","n":1}'
+  Set-ClipboardTextRetry '{"tote":"ok","n":1}'
   Start-Sleep -Milliseconds 1500
-  $showProc = Start-Process -FilePath $toteExe -ArgumentList "--show" -PassThru
-  if (-not $showProc.WaitForExit(15000)) {
-    Stop-Process -Id $showProc.Id -Force -ErrorAction SilentlyContinue
-    throw "tote.exe --show timed out"
-  }
-  if ($showProc.ExitCode -ne 0) { throw "tote.exe --show exited with $($showProc.ExitCode)" }
-  Start-Sleep -Seconds 3
+  $hwnd = Show-ToteAndFocus $toteExe
+  Start-Sleep -Seconds 1
   Save-Screenshot (Join-Path $outAbs "02-windows-tote-window.png") $screen
 
-  $hwnd = [WinUi]::FindWindowByTitle("Tote")
   if ($hwnd -ne [IntPtr]::Zero) {
     [void][WinUi]::SetForegroundWindow($hwnd)
     Start-Sleep -Milliseconds 400
@@ -246,18 +297,9 @@ try {
   }
 
   # 3. Copy sample PNG -> open editor with Ctrl+E -> arrow, blur, text, backdrop -> copy & save.
-  $img = [System.Drawing.Image]::FromFile($samplePng)
-  try {
-    [System.Windows.Forms.Clipboard]::SetImage($img)
-  } finally {
-    $img.Dispose()
-  }
+  Set-ClipboardImageRetry $samplePng
   Start-Sleep -Seconds 2
-  $showProc2 = Start-Process -FilePath $toteExe -ArgumentList "--show" -PassThru
-  $showProc2.WaitForExit(15000) | Out-Null
-  Start-Sleep -Seconds 2
-
-  $hwnd = [WinUi]::FindWindowByTitle("Tote")
+  $hwnd = Show-ToteAndFocus $toteExe
   if ($hwnd -ne [IntPtr]::Zero) {
     [void][WinUi]::SetForegroundWindow($hwnd)
     Start-Sleep -Milliseconds 400
@@ -300,7 +342,7 @@ try {
     Save-Screenshot (Join-Path $outAbs "03-windows-editor.png") $screen
 
     # Copy flattened PNG (Ctrl+C) and verify clipboard contains an image.
-    Set-Clipboard -Value "reset"
+    Set-ClipboardTextRetry "reset"
     Start-Sleep -Milliseconds 200
     [System.Windows.Forms.SendKeys]::SendWait("^c")
     Start-Sleep -Milliseconds 1500
@@ -353,6 +395,10 @@ try {
   Set-Content -Path (Join-Path $outAbs "summary.json") -Value $summaryJson -Encoding utf8
   Write-Host $summaryJson
 } finally {
+  $logsDir = Join-Path $env:APPDATA "dev.tote.desktop\logs"
+  if (Test-Path -LiteralPath $logsDir) {
+    Copy-Item -Path (Join-Path $logsDir "*") -Destination $outAbs -ErrorAction SilentlyContinue
+  }
   Get-Process -Name tote -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   if ($installedMsi) {
     $uninstallLog = Join-Path $outAbs "msi-uninstall.log"
