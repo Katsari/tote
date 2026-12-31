@@ -50,7 +50,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 oar-ocr = { version = "0.12", default-features = false, features = ["simd"] }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "api-31"] }
-ureq = { version = "3", default-features = false, features = ["native-tls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 flate2 = "1"
 tar = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }

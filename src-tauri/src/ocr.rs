@@ -121,11 +121,8 @@ fn is_offline_mode() -> bool {
 }
 
 fn download_file(url: &str, dest: &Path, label: &str) -> ToteResult<u64> {
-    let tls = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::NativeTls)
-        .build();
     let config = ureq::Agent::config_builder()
-        .tls_config(tls)
+        .tls_config(crate::url_preview::build_rustls_tls_config())
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_global(Some(Duration::from_secs(300)))
         .build();
