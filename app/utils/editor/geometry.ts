@@ -1,5 +1,6 @@
 import {
   type AnnotationItem,
+  type MeshBloom,
   type BackdropConfig,
   type CropRect,
   getTextStyle,
@@ -683,6 +684,271 @@ export function duplicateItem(
     return { ...moved, id: newId, number: nextStepNum }
   }
   return { ...moved, id: newId }
+}
+
+export function isLightHex(hex: string): boolean {
+  const rgb = parseHexRgb(hex)
+  if (!rgb) return false
+  return relativeLuminance(rgb) > 0.36
+}
+
+export function rgbToHsl(r: number, g: number, b: number): { h: number, s: number, l: number } {
+  const rn = r / 255
+  const gn = g / 255
+  const bn = b / 255
+  const max = Math.max(rn, gn, bn)
+  const min = Math.min(rn, gn, bn)
+  const l = (max + min) / 2
+  const d = max - min
+  if (d < 1e-6) return { h: 0, s: 0, l }
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+  let h = 0
+  if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60
+  else if (max === gn) h = ((bn - rn) / d + 2) * 60
+  else h = ((rn - gn) / d + 4) * 60
+  return { h: (h + 360) % 360, s, l }
+}
+
+export function hslToHex(h: number, s: number, l: number): string {
+  const hue = ((h % 360) + 360) % 360
+  const sat = Math.max(0, Math.min(1, s))
+  const lig = Math.max(0, Math.min(1, l))
+  const c = (1 - Math.abs(2 * lig - 1)) * sat
+  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1))
+  const m = lig - c / 2
+  let r = 0
+  let g = 0
+  let b = 0
+  if (hue < 60) {
+    r = c; g = x
+  }
+  else if (hue < 120) {
+    r = x; g = c
+  }
+  else if (hue < 180) {
+    g = c; b = x
+  }
+  else if (hue < 240) {
+    g = x; b = c
+  }
+  else if (hue < 300) {
+    r = x; b = c
+  }
+  else {
+    r = c; b = x
+  }
+  return rgbToHex((r + m) * 255, (g + m) * 255, (b + m) * 255)
+}
+
+export interface AutoBackdropPalette {
+  stops: readonly [string, string, string]
+  blooms: readonly MeshBloom[]
+  isLight: boolean
+}
+
+function circularHueDistance(a: number, b: number): number {
+  const diff = Math.abs(a - b) % 360
+  return diff > 180 ? 360 - diff : diff
+}
+
+/**
+ * Extracts interior chromatic accents via a saturation-weighted 24-bucket hue histogram
+ * and builds a contrast-aware multi-bloom studio mesh that separates cleanly from the
+ * screenshot's outer border instead of camouflaging into it.
+ */
+export function extractAutoBackdropFromImageData(
+  data: Uint8ClampedArray,
+  w: number,
+  h: number,
+): AutoBackdropPalette {
+  const fallback: AutoBackdropPalette = {
+    stops: ['#222836', '#354054', '#1f2533'],
+    blooms: [
+      { x: 0.10, y: 0.12, r: 0.58, color: '#cbd5e1', alpha: 0.46 },
+      { x: 0.90, y: 0.18, r: 0.54, color: '#94a3b8', alpha: 0.34 },
+      { x: 0.84, y: 0.90, r: 0.58, color: '#64748b', alpha: 0.42 },
+      { x: 0.14, y: 0.88, r: 0.54, color: '#475569', alpha: 0.42 },
+    ],
+    isLight: false,
+  }
+  if (w <= 0 || h <= 0 || data.length < 4) return fallback
+
+  // 1. Measure outer-border luminance to determine whether the screenshot itself is dark or light.
+  let edgeLumSum = 0
+  let edgeCount = 0
+  const edgeStepX = Math.max(1, Math.floor(w / 32))
+  const edgeStepY = Math.max(1, Math.floor(h / 32))
+  const sampleEdgeLum = (px: number, py: number) => {
+    const idx = (py * w + px) * 4
+    if (idx + 3 >= data.length || data[idx + 3]! < 32) return
+    edgeLumSum += (0.299 * data[idx]! + 0.587 * data[idx + 1]! + 0.114 * data[idx + 2]!) / 255
+    edgeCount += 1
+  }
+  for (let x = 0; x < w; x += edgeStepX) {
+    sampleEdgeLum(x, 0)
+    sampleEdgeLum(x, h - 1)
+  }
+  for (let y = 0; y < h; y += edgeStepY) {
+    sampleEdgeLum(0, y)
+    sampleEdgeLum(w - 1, y)
+  }
+  const edgeLum = edgeCount > 0 ? edgeLumSum / edgeCount : 0.2
+  const darkScreenshot = edgeLum < 0.48
+
+  // 2. Build 24-bucket hue histogram over interior pixels, skipping neutrals/near-black/near-white.
+  const BUCKETS = 24
+  const weights = new Float64Array(BUCKETS)
+  const sinSum = new Float64Array(BUCKETS)
+  const cosSum = new Float64Array(BUCKETS)
+  const satSum = new Float64Array(BUCKETS)
+  const insetX = w >= 8 ? 1 : 0
+  const insetY = h >= 8 ? 1 : 0
+  const stepX = Math.max(1, Math.floor(w / 96))
+  const stepY = Math.max(1, Math.floor(h / 96))
+  let totalChromaticWeight = 0
+  let totalPixels = 0
+
+  for (let y = insetY; y < h - insetY; y += stepY) {
+    for (let x = insetX; x < w - insetX; x += stepX) {
+      const idx = (y * w + x) * 4
+      if (idx + 3 >= data.length || data[idx + 3]! < 64) continue
+      totalPixels += 1
+      const { h: hue, s, l } = rgbToHsl(data[idx]!, data[idx + 1]!, data[idx + 2]!)
+      if (s < 0.14 || l < 0.08 || l > 0.92) continue
+      const midBonus = 1 - Math.abs(l - 0.52) * 0.85
+      const weight = s * s * Math.max(0.25, midBonus)
+      const bucket = Math.floor((hue / 360) * BUCKETS) % BUCKETS
+      const rad = (hue * Math.PI) / 180
+      weights[bucket]! += weight
+      sinSum[bucket]! += Math.sin(rad) * weight
+      cosSum[bucket]! += Math.cos(rad) * weight
+      satSum[bucket]! += s * weight
+      totalChromaticWeight += weight
+    }
+  }
+
+  // Monochrome or near-neutral screenshot: pick a high-contrast architectural studio mesh.
+  if (totalPixels === 0 || totalChromaticWeight < Math.max(0.4, totalPixels * 0.0025)) {
+    if (darkScreenshot) {
+      return {
+        stops: ['#d8e0ec', '#eaeef5', '#d5dce8'],
+        blooms: [
+          { x: 0.10, y: 0.12, r: 0.58, color: '#f8fafc', alpha: 0.86 },
+          { x: 0.92, y: 0.16, r: 0.56, color: '#cbd5e1', alpha: 0.62 },
+          { x: 0.84, y: 0.92, r: 0.56, color: '#c7d2fe', alpha: 0.42 },
+          { x: 0.14, y: 0.88, r: 0.54, color: '#e2e8f0', alpha: 0.56 },
+        ],
+        isLight: true,
+      }
+    }
+    return fallback
+  }
+
+  const bucketStats = Array.from({ length: BUCKETS }, (_, i) => {
+    const wgt = weights[i]!
+    const meanHue = wgt > 0 ? ((Math.atan2(sinSum[i]!, cosSum[i]!) * 180) / Math.PI + 360) % 360 : i * 15 + 7.5
+    const meanSat = wgt > 0 ? satSum[i]! / wgt : 0.4
+    return { hue: meanHue, sat: meanSat, weight: wgt }
+  }).sort((a, b) => b.weight - a.weight)
+
+  const primary = bucketStats[0]!
+  const secondary = bucketStats.find(
+    b => b.weight >= primary.weight * 0.16 && circularHueDistance(b.hue, primary.hue) >= 28,
+  )
+  const h1 = primary.hue
+  const h2 = secondary ? secondary.hue : (h1 + 32) % 360
+  const h3 = (h1 - 24 + 360) % 360
+  const satBase = Math.max(0.36, Math.min(0.64, primary.sat * 0.82))
+  const satBloom = Math.max(0.62, Math.min(0.88, primary.sat * 1.12))
+
+  if (darkScreenshot) {
+    // Lift dark screenshots onto a luminous mid-tone studio mesh using their own accent hues.
+    return {
+      stops: [
+        hslToHex(h1, satBase * 0.85, 0.24),
+        hslToHex(h2, satBase, 0.34),
+        hslToHex(h3, satBase * 0.85, 0.22),
+      ],
+      blooms: [
+        { x: 0.08, y: 0.12, r: 0.58, color: hslToHex(h1, satBloom, 0.72), alpha: 0.72 },
+        { x: 0.92, y: 0.16, r: 0.58, color: hslToHex(h2, satBloom, 0.64), alpha: 0.68 },
+        { x: 0.84, y: 0.92, r: 0.58, color: hslToHex(h3, satBloom * 0.92, 0.60), alpha: 0.58 },
+        { x: 0.12, y: 0.88, r: 0.54, color: hslToHex(h1, satBloom * 0.85, 0.50), alpha: 0.54 },
+      ],
+      isLight: false,
+    }
+  }
+
+  // Frame light screenshots with rich, deeper chromatic contrast so bright windows stand out cleanly.
+  return {
+    stops: [
+      hslToHex(h1, satBase * 0.92, 0.21),
+      hslToHex(h2, satBase, 0.30),
+      hslToHex(h3, satBase * 0.9, 0.20),
+    ],
+    blooms: [
+      { x: 0.08, y: 0.12, r: 0.58, color: hslToHex(h1, satBloom, 0.58), alpha: 0.72 },
+      { x: 0.92, y: 0.16, r: 0.58, color: hslToHex(h2, satBloom, 0.54), alpha: 0.66 },
+      { x: 0.84, y: 0.92, r: 0.58, color: hslToHex(h3, satBloom * 0.9, 0.52), alpha: 0.56 },
+      { x: 0.12, y: 0.88, r: 0.54, color: hslToHex(h1, satBloom * 0.85, 0.44), alpha: 0.52 },
+    ],
+    isLight: false,
+  }
+}
+
+/**
+ * Boosts chroma and applies contrast-aware tonal polish directly on a blurred RGBA buffer
+ * so Blur backdrops glow with the screenshot's real accent colors on both dark and light UIs
+ * without relying on non-deterministic CSS canvas filters.
+ */
+export function enhanceBlurredBackdropRgba(data: Uint8ClampedArray): { isLight: boolean } {
+  const pixelCount = Math.floor(data.length / 4)
+  if (pixelCount === 0) return { isLight: false }
+
+  let lumSum = 0
+  for (let i = 0; i < data.length; i += 4) {
+    lumSum += (0.299 * data[i]! + 0.587 * data[i + 1]! + 0.114 * data[i + 2]!) / 255
+  }
+  const avgLum = lumSum / pixelCount
+  const satBoost = 1.45
+  // Lift deep dark screenshots softly so they do not turn into black-on-black voids;
+  // leave bright screenshots clean and airy without adding a muddy dark wash.
+  const darkLift = avgLum < 0.34 ? (0.34 - avgLum) * 95 : 0
+  const lightTrim = avgLum > 0.74 ? (avgLum - 0.74) * 18 : 0
+
+  let outLumSum = 0
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i]!
+    const g = data[i + 1]!
+    const b = data[i + 2]!
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b
+
+    let nr = lum + (r - lum) * satBoost
+    let ng = lum + (g - lum) * satBoost
+    let nb = lum + (b - lum) * satBoost
+
+    if (darkLift > 0) {
+      nr = nr * 0.90 + darkLift
+      ng = ng * 0.90 + darkLift
+      nb = nb * 0.90 + darkLift * 1.06
+    }
+    else if (lightTrim > 0) {
+      nr = nr - lightTrim
+      ng = ng - lightTrim
+      nb = nb - lightTrim * 0.75
+    }
+
+    const cr = Math.max(0, Math.min(255, Math.round(nr)))
+    const cg = Math.max(0, Math.min(255, Math.round(ng)))
+    const cb = Math.max(0, Math.min(255, Math.round(nb)))
+    data[i] = cr
+    data[i + 1] = cg
+    data[i + 2] = cb
+    data[i + 3] = 255
+    outLumSum += (0.299 * cr + 0.587 * cg + 0.114 * cb) / 255
+  }
+
+  return { isLight: outLumSum / pixelCount > 0.56 }
 }
 
 export function sampleEdgeColorFromImageData(data: Uint8ClampedArray, w: number, h: number): string {

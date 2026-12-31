@@ -192,6 +192,14 @@ impl WindowState {
         self.modal_dialog_open.load(Ordering::SeqCst)
     }
 
+    /// Returns true when the main window should sit in the OS always-on-top layer.
+    /// Floating mode stays above other windows only while acting as a quick-paste
+    /// shelf; docking, expanding the screenshot editor, or opening a native modal
+    /// dialog temporarily yields always-on-top so dialogs and other apps stay usable.
+    pub fn should_be_always_on_top(&self) -> bool {
+        !self.is_docked() && !self.is_editor_expanded() && !self.is_modal_dialog_open()
+    }
+
     pub fn acquire_modal_dialog_lock(self: &Arc<Self>) -> ModalDialogLock {
         let mut count = self
             .modal_dialog_lock
@@ -1105,6 +1113,10 @@ pub fn set_editor_window_expanded(
             *guard = Some((cur_pos, cur_size));
         }
 
+        // Drop always-on-top while the large screenshot editor is open so native Save As
+        // dialogs and other windows are never trapped behind Tote on X11, Wayland, or Windows.
+        let _ = window.set_always_on_top(false);
+
         let monitor = window
             .current_monitor()
             .ok()
@@ -1147,6 +1159,9 @@ pub fn set_editor_window_expanded(
             size.width,
             size.height,
         );
+        let _ = window.set_always_on_top(state.should_be_always_on_top());
+    } else if !expanded {
+        let _ = window.set_always_on_top(state.should_be_always_on_top());
     }
 
     Ok(())
@@ -1284,7 +1299,7 @@ impl Drop for ModalDialogGuard {
         let state = &self.state;
         self.lock.release_with(|| {
             if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-                let _ = win.set_always_on_top(!state.is_docked());
+                let _ = win.set_always_on_top(state.should_be_always_on_top());
                 let _ = win.set_focus();
             }
         });
@@ -1294,7 +1309,6 @@ impl Drop for ModalDialogGuard {
 pub fn begin_modal_dialog(app: &AppHandle, state: &Arc<WindowState>) -> ModalDialogGuard {
     let lock = state.acquire_modal_dialog_lock();
     if lock.is_outermost()
-        && !state.is_docked()
         && let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL)
     {
         let _ = win.set_always_on_top(false);
@@ -1321,10 +1335,8 @@ pub(crate) fn set_docked_with_tray_sync(
     if sync_tray {
         state.sync_dock_menu_item(docked);
     }
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL)
-        && !state.is_modal_dialog_open()
-    {
-        let _ = window.set_always_on_top(!docked);
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = window.set_always_on_top(state.should_be_always_on_top());
     }
     if let Some(app_state) = app.try_state::<crate::commands::AppState>() {
         match app_state.db.lock() {
@@ -1823,6 +1835,42 @@ mod tests {
         // Once focus grace expires, normal blur-to-hide resumes.
         arc_state.last_shown_ms.store(0, Ordering::SeqCst);
         assert!(arc_state.should_hide_on_focus_loss());
+    }
+
+    #[test]
+    fn always_on_top_yields_for_docked_editor_and_modal_dialogs() {
+        let state = Arc::new(WindowState::default());
+        assert!(state.should_be_always_on_top());
+
+        // Docked mode never uses always-on-top.
+        state.set_docked(true);
+        assert!(!state.should_be_always_on_top());
+        state.set_docked(false);
+        assert!(state.should_be_always_on_top());
+
+        // Expanding the screenshot editor yields always-on-top so OS dialogs and other apps stay reachable.
+        *state.saved_editor_bounds.lock().unwrap() = Some((
+            tauri::PhysicalPosition::new(100, 100),
+            tauri::PhysicalSize::new(860, 540),
+        ));
+        assert!(state.is_editor_expanded());
+        assert!(!state.should_be_always_on_top());
+
+        // Opening and closing a modal dialog while the editor is expanded must keep always-on-top false.
+        let guard = state.acquire_modal_dialog_lock();
+        assert!(!state.should_be_always_on_top());
+        drop(guard);
+        assert!(!state.should_be_always_on_top());
+
+        // Closing the editor restores floating always-on-top.
+        *state.saved_editor_bounds.lock().unwrap() = None;
+        assert!(state.should_be_always_on_top());
+
+        // Opening a modal dialog in floating mode (outside editor) suspends and restores always-on-top.
+        let guard = state.acquire_modal_dialog_lock();
+        assert!(!state.should_be_always_on_top());
+        drop(guard);
+        assert!(state.should_be_always_on_top());
     }
 
     #[test]

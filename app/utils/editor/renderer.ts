@@ -1,15 +1,17 @@
 import {
+  type AutoBackdropPalette,
   clampCropRect,
   computeArrowHead,
   computeBackdropCanvasSize,
+  enhanceBlurredBackdropRgba,
+  extractAutoBackdropFromImageData,
   getCurveMidpoint,
   getItemBounds,
   getTextBounds,
   hexToRgba,
   isArrowCurved,
+  isLightHex,
   measureMultilineText,
-  mixHex,
-  sampleEdgeColorFromImageData,
   stepRadius,
   strokePointsToSvgPath,
   textColorForBadge,
@@ -17,6 +19,7 @@ import {
 } from './geometry'
 import {
   type AnnotationItem,
+  type MeshBloom,
   type BackdropConfig,
   type CropRect,
   type EditorDocumentState,
@@ -322,8 +325,8 @@ export class EditorRendererCache {
   private redactedBase: { key: string, canvas: HTMLCanvasElement } | null = null
   private spotlightBase: { key: string, canvas: HTMLCanvasElement } | null = null
   private spotlightMaskCanvas: HTMLCanvasElement | null = null
-  private backdropLayer: { key: string, canvas: HTMLCanvasElement } | null = null
-  private autoColorCache: { key: string, hex: string } | null = null
+  private backdropLayer: { key: string, canvas: HTMLCanvasElement, isLight: boolean } | null = null
+  private autoPaletteCache: { key: string, palette: AutoBackdropPalette } | null = null
   private workCanvas: HTMLCanvasElement | null = null
 
   getStrokePath(
@@ -443,29 +446,31 @@ export class EditorRendererCache {
     return canvas
   }
 
-  getCroppedAutoEdgeColor(
+  getCroppedAutoPalette(
     redactedCanvas: HTMLCanvasElement,
     cropOffsetX: number,
     cropOffsetY: number,
     contentW: number,
     contentH: number,
     cacheKey: string,
-  ): string {
-    if (contentW <= 0 || contentH <= 0) return '#282d33'
-    if (this.autoColorCache && this.autoColorCache.key === cacheKey) {
-      return this.autoColorCache.hex
+  ): AutoBackdropPalette {
+    if (contentW <= 0 || contentH <= 0) {
+      return extractAutoBackdropFromImageData(new Uint8ClampedArray(0), 0, 0)
     }
-    const sampleW = Math.min(128, Math.max(8, Math.round(contentW)))
-    const sampleH = Math.min(128, Math.max(8, Math.round(contentH)))
+    if (this.autoPaletteCache && this.autoPaletteCache.key === cacheKey) {
+      return this.autoPaletteCache.palette
+    }
+    const sampleW = Math.min(96, Math.max(8, Math.round(contentW)))
+    const sampleH = Math.min(96, Math.max(8, Math.round(contentH)))
     const c = document.createElement('canvas')
     c.width = sampleW
     c.height = sampleH
     const ctx = c.getContext('2d', { willReadFrequently: true })
-    if (!ctx) return '#282d33'
+    if (!ctx) return extractAutoBackdropFromImageData(new Uint8ClampedArray(0), 0, 0)
     ctx.drawImage(redactedCanvas, cropOffsetX, cropOffsetY, contentW, contentH, 0, 0, sampleW, sampleH)
-    const hex = sampleEdgeColorFromImageData(ctx.getImageData(0, 0, sampleW, sampleH).data, sampleW, sampleH)
-    this.autoColorCache = { key: cacheKey, hex }
-    return hex
+    const palette = extractAutoBackdropFromImageData(ctx.getImageData(0, 0, sampleW, sampleH).data, sampleW, sampleH)
+    this.autoPaletteCache = { key: cacheKey, palette }
+    return palette
   }
 
   /**
@@ -477,7 +482,7 @@ export class EditorRendererCache {
     layout: RenderLayoutMetrics,
     backdrop: BackdropConfig,
     baseKey: string,
-  ): HTMLCanvasElement {
+  ): { canvas: HTMLCanvasElement, isLight: boolean } {
     const key = [
       baseKey,
       layout.canvasWidth,
@@ -497,7 +502,7 @@ export class EditorRendererCache {
     ].join('|')
 
     if (this.backdropLayer && this.backdropLayer.key === key) {
-      return this.backdropLayer.canvas
+      return { canvas: this.backdropLayer.canvas, isLight: this.backdropLayer.isLight }
     }
 
     const bgW = layout.canvasWidth
@@ -509,43 +514,21 @@ export class EditorRendererCache {
       canvas.width = bgW
       canvas.height = bgH
     }
+    let isLightBackdrop = false
     const ctx = canvas.getContext('2d')
     if (ctx) {
       ctx.clearRect(0, 0, bgW, bgH)
 
-      if (backdrop.kind === 'solid') {
-        ctx.fillStyle = backdrop.solidColor
-        ctx.fillRect(0, 0, bgW, bgH)
-      }
-      else if (backdrop.kind === 'auto') {
-        const autoKey = `${baseKey}|${layout.cropOffsetX},${layout.cropOffsetY},${layout.contentWidth},${layout.contentHeight}`
-        const edgeHex = this.getCroppedAutoEdgeColor(
-          redactedCanvas,
-          layout.cropOffsetX,
-          layout.cropOffsetY,
-          layout.contentWidth,
-          layout.contentHeight,
-          autoKey,
-        )
+      const paintMesh = (stops: readonly [string, string, string], blooms: readonly MeshBloom[]) => {
         const baseGrad = ctx.createLinearGradient(0, 0, bgW, bgH)
-        baseGrad.addColorStop(0, mixHex(edgeHex, '#0d0f13', 0.22))
-        baseGrad.addColorStop(0.5, edgeHex)
-        baseGrad.addColorStop(1, mixHex(edgeHex, '#ffffff', 0.12))
-        ctx.fillStyle = baseGrad
-        ctx.fillRect(0, 0, bgW, bgH)
-      }
-      else if (backdrop.kind === 'gradient') {
-        const preset = getBackdropGradient(backdrop.gradientId)
-        const baseGrad = ctx.createLinearGradient(0, 0, bgW, bgH)
-        baseGrad.addColorStop(0, preset.stops[0])
-        baseGrad.addColorStop(0.52, preset.stops[1])
-        baseGrad.addColorStop(1, preset.stops[2])
+        baseGrad.addColorStop(0, stops[0])
+        baseGrad.addColorStop(0.52, stops[1])
+        baseGrad.addColorStop(1, stops[2])
         ctx.fillStyle = baseGrad
         ctx.fillRect(0, 0, bgW, bgH)
 
-        // Layered atmospheric radial mesh blooms for studio depth.
         const maxDim = Math.max(bgW, bgH)
-        for (const bloom of preset.blooms) {
+        for (const bloom of blooms) {
           const cx = bloom.x * bgW
           const cy = bloom.y * bgH
           const rad = Math.max(1, bloom.r * maxDim)
@@ -557,17 +540,43 @@ export class EditorRendererCache {
           ctx.fillRect(0, 0, bgW, bgH)
         }
       }
+
+      if (backdrop.kind === 'solid') {
+        ctx.fillStyle = backdrop.solidColor
+        ctx.fillRect(0, 0, bgW, bgH)
+        isLightBackdrop = isLightHex(backdrop.solidColor)
+      }
+      else if (backdrop.kind === 'auto') {
+        const autoKey = `${baseKey}|${layout.cropOffsetX},${layout.cropOffsetY},${layout.contentWidth},${layout.contentHeight}`
+        const palette = this.getCroppedAutoPalette(
+          redactedCanvas,
+          layout.cropOffsetX,
+          layout.cropOffsetY,
+          layout.contentWidth,
+          layout.contentHeight,
+          autoKey,
+        )
+        paintMesh(palette.stops, palette.blooms)
+        isLightBackdrop = palette.isLight
+      }
+      else if (backdrop.kind === 'gradient') {
+        const preset = getBackdropGradient(backdrop.gradientId)
+        paintMesh(preset.stops, preset.blooms)
+        isLightBackdrop = Boolean(preset.isLight)
+      }
       else if (backdrop.kind === 'blur') {
         // Strictly sample the cropped redacted base so cropped-out pixels never leak into the frame.
-        const smallW = Math.min(240, Math.max(32, Math.round(bgW / 6)))
-        const smallH = Math.min(240, Math.max(32, Math.round(bgH / 6)))
+        const smallW = Math.min(180, Math.max(40, Math.round(bgW / 6)))
+        const smallH = Math.min(180, Math.max(40, Math.round(bgH / 6)))
         const tmp = document.createElement('canvas')
         tmp.width = smallW
         tmp.height = smallH
         const tctx = tmp.getContext('2d', { willReadFrequently: true })
         if (tctx) {
-          const bleedX = Math.round(smallW * 0.14)
-          const bleedY = Math.round(smallH * 0.14)
+          // 28% zoom bleed pushes interior accents out toward the visible frame border
+          // and hides outer window chrome before blurring into pure color atmosphere.
+          const bleedX = Math.round(smallW * 0.28)
+          const bleedY = Math.round(smallH * 0.28)
           tctx.drawImage(
             redactedCanvas,
             layout.cropOffsetX,
@@ -579,9 +588,11 @@ export class EditorRendererCache {
             smallW + bleedX * 2,
             smallH + bleedY * 2,
           )
-          applyDeterministicBlur(tmp, Math.max(6, Math.round(Math.min(smallW, smallH) * 0.1)))
-          tctx.fillStyle = 'rgba(12, 14, 18, 0.14)'
-          tctx.fillRect(0, 0, smallW, smallH)
+          applyDeterministicBlur(tmp, Math.max(10, Math.round(Math.min(smallW, smallH) * 0.18)))
+          const imgData = tctx.getImageData(0, 0, smallW, smallH)
+          const enhanced = enhanceBlurredBackdropRgba(imgData.data)
+          tctx.putImageData(imgData, 0, 0)
+          isLightBackdrop = enhanced.isLight
         }
         ctx.imageSmoothingEnabled = true
         ctx.imageSmoothingQuality = 'high'
@@ -589,7 +600,7 @@ export class EditorRendererCache {
       }
 
       // Subtle tactile film grain eliminates 8-bit banding on X/Twitter uploads.
-      if (backdrop.grain !== false && backdrop.kind !== 'solid') {
+      if (backdrop.grain !== false) {
         const pattern = ctx.createPattern(getStudioGrainTile(), 'repeat')
         if (pattern) {
           ctx.save()
@@ -599,7 +610,8 @@ export class EditorRendererCache {
         }
       }
 
-      // Multi-layer soft elevation shadow punched out in the interior so transparent PNGs never bleed black.
+      // Two-layer soft elevation shadow (ambient key + tight contact shadow), punched out in
+      // the interior so transparent PNGs never bleed black.
       const r = backdrop.radius
       if (backdrop.shadow !== 'none') {
         const shadowCanvas = document.createElement('canvas')
@@ -607,12 +619,30 @@ export class EditorRendererCache {
         shadowCanvas.height = bgH
         const sctx = shadowCanvas.getContext('2d')
         if (sctx) {
-          // Key drop shadow + ambient contact shadow.
+          const isDeep = backdrop.shadow === 'deep'
+          const ambientAlpha = isLightBackdrop
+            ? (isDeep ? 0.30 : 0.18)
+            : (isDeep ? 0.54 : 0.32)
+          const contactAlpha = isLightBackdrop
+            ? (isDeep ? 0.20 : 0.12)
+            : (isDeep ? 0.34 : 0.22)
+
           sctx.save()
-          sctx.shadowColor = backdrop.shadow === 'deep' ? 'rgba(0, 0, 0, 0.54)' : 'rgba(0, 0, 0, 0.30)'
-          sctx.shadowBlur = backdrop.shadow === 'deep' ? 48 : 28
+          sctx.shadowColor = `rgba(10, 12, 18, ${ambientAlpha})`
+          sctx.shadowBlur = isDeep ? 52 : 30
           sctx.shadowOffsetX = 0
-          sctx.shadowOffsetY = backdrop.shadow === 'deep' ? 20 : 12
+          sctx.shadowOffsetY = isDeep ? 22 : 13
+          sctx.fillStyle = '#000000'
+          sctx.beginPath()
+          sctx.roundRect(padX, padY, layout.contentWidth, layout.contentHeight, r)
+          sctx.fill()
+          sctx.restore()
+
+          sctx.save()
+          sctx.shadowColor = `rgba(10, 12, 18, ${contactAlpha})`
+          sctx.shadowBlur = isDeep ? 14 : 9
+          sctx.shadowOffsetX = 0
+          sctx.shadowOffsetY = isDeep ? 5 : 3
           sctx.fillStyle = '#000000'
           sctx.beginPath()
           sctx.roundRect(padX, padY, layout.contentWidth, layout.contentHeight, r)
@@ -633,8 +663,8 @@ export class EditorRendererCache {
       }
     }
 
-    this.backdropLayer = { key, canvas }
-    return canvas
+    this.backdropLayer = { key, canvas, isLight: isLightBackdrop }
+    return { canvas, isLight: isLightBackdrop }
   }
 
   getWorkCanvas(w: number, h: number): HTMLCanvasElement {
@@ -654,7 +684,7 @@ export class EditorRendererCache {
     this.spotlightMaskCanvas = releaseCanvas(this.spotlightMaskCanvas)
     this.backdropLayer = this.backdropLayer ? (releaseCanvas(this.backdropLayer.canvas), null) : null
     this.workCanvas = releaseCanvas(this.workCanvas)
-    this.autoColorCache = null
+    this.autoPaletteCache = null
   }
 }
 
@@ -1587,7 +1617,12 @@ export function renderDocumentToCanvas(
     )
   }
   else {
-    const backdropCanvas = cache.getBackdropLayer(redactedBase, layout, doc.backdrop, redactedKey)
+    const { canvas: backdropCanvas, isLight: isLightBackdrop } = cache.getBackdropLayer(
+      redactedBase,
+      layout,
+      doc.backdrop,
+      redactedKey,
+    )
     outCtx.drawImage(backdropCanvas, 0, 0)
 
     const padX = layout.backdropPadX
@@ -1612,11 +1647,10 @@ export function renderDocumentToCanvas(
     outCtx.restore()
 
     if (doc.backdrop.innerBorder !== false) {
-      const isLightPreset = doc.backdrop.kind === 'gradient' && getBackdropGradient(doc.backdrop.gradientId).isLight
       outCtx.save()
       outCtx.beginPath()
       outCtx.roundRect(padX + 0.5, padY + 0.5, layout.contentWidth - 1, layout.contentHeight - 1, r)
-      outCtx.strokeStyle = isLightPreset ? 'rgba(24, 25, 27, 0.14)' : 'rgba(255, 255, 255, 0.18)'
+      outCtx.strokeStyle = isLightBackdrop ? 'rgba(24, 25, 27, 0.16)' : 'rgba(255, 255, 255, 0.20)'
       outCtx.lineWidth = 1
       outCtx.stroke()
       outCtx.restore()

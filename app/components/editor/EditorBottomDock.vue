@@ -3,6 +3,7 @@ import {
   type AnnotationItem,
   type AnnotationTool,
   BACKDROP_GRADIENTS,
+  BACKDROP_SOLID_SWATCHES,
   type BackdropConfig,
   type BackdropShadow,
   CROP_ASPECT_PRESETS,
@@ -925,7 +926,21 @@ const MAGNIFIER_ZOOMS: MagnifierZoom[] = [2, 2.5, 3]
               </UTooltip>
             </div>
 
-            <div v-if="backdrop.kind === 'solid'" class="pt-0.5" @pointerdown.capture="syncColorPickerBounds">
+            <div v-if="backdrop.kind === 'solid'" class="flex flex-col gap-2 pt-0.5" @pointerdown.capture="syncColorPickerBounds">
+              <div class="grid grid-cols-6 gap-1.5">
+                <UTooltip v-for="swatch in BACKDROP_SOLID_SWATCHES" :key="swatch.hex" :text="swatch.label">
+                  <button
+                    type="button"
+                    class="h-6 w-full cursor-pointer rounded-sm border transition-transform hover:scale-[1.04]"
+                    :class="backdrop.solidColor.toLowerCase() === swatch.hex.toLowerCase()
+                      ? 'border-[var(--tote-accent)] ring-1 ring-[var(--tote-accent)]'
+                      : 'border-[var(--tote-border-strong)]'"
+                    :style="{ backgroundColor: swatch.hex }"
+                    :aria-label="swatch.label"
+                    @click="emit('update-backdrop', { kind: 'solid', solidColor: swatch.hex })"
+                  />
+                </UTooltip>
+              </div>
               <UColorPicker v-model="solidBackdropColor" format="hex" size="xs" :throttle="30" />
             </div>
 

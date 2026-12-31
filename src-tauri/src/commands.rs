@@ -1681,20 +1681,22 @@ pub async fn copy_image_bytes(
 #[tauri::command]
 pub async fn save_exported_image_file(
     app: AppHandle,
+    state: State<'_, AppState>,
     request: tauri::ipc::Request<'_>,
 ) -> ToteResult<Option<String>> {
     let (bytes, extension, suggested_name) =
         extract_export_image_request(request.body(), request.headers())?;
-    let ext = match extension.to_ascii_lowercase().as_str() {
-        "png" => "png",
-        "webp" => "webp",
-        "jpg" | "jpeg" => "jpg",
-        other => {
-            return Err(ToteError::InvalidInput(format!(
-                "Unsupported image format: {other}"
-            )));
-        }
-    };
+    let (ext, filter_label, filter_exts): (&str, &str, &[&str]) =
+        match extension.to_ascii_lowercase().as_str() {
+            "png" => ("png", "PNG image", &["png"]),
+            "webp" => ("webp", "WebP image", &["webp"]),
+            "jpg" | "jpeg" => ("jpg", "JPEG image", &["jpg", "jpeg"]),
+            other => {
+                return Err(ToteError::InvalidInput(format!(
+                    "Unsupported image format: {other}"
+                )));
+            }
+        };
     let stem: String = suggested_name
         .unwrap_or_else(|| {
             format!(
@@ -1720,47 +1722,39 @@ pub async fn save_exported_image_file(
         .unwrap_or_else(|_| std::env::temp_dir())
         .join("Tote");
     std::fs::create_dir_all(&default_dir)?;
-    let default_path = default_dir.join(&file_name);
 
-    let (dest, from_dialog): (Option<std::path::PathBuf>, bool) =
-        tokio::task::spawn_blocking(move || {
-            #[cfg(target_os = "linux")]
-            {
-                // Omit `--confirm-overwrite` (removed in Zenity 4); Zenity 3 & 4 both support `--save`.
-                if let Ok(output) = std::process::Command::new("zenity")
-                    .args([
-                        "--file-selection",
-                        "--save",
-                        "--title=Save screenshot",
-                        &format!("--filename={}", default_path.display()),
-                    ])
-                    .output()
-                {
-                    if output.status.success() {
-                        let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                        if !chosen.is_empty() {
-                            return (Some(std::path::PathBuf::from(chosen)), true);
-                        }
-                    }
-                    // User cancelled or closed the dialog — never silently write.
-                    return (None, true);
-                }
-            }
-            (Some(default_path), false)
-        })
+    let _dialog_guard = begin_modal_dialog(&app, &state.window_state);
+    let mut builder = app
+        .dialog()
+        .file()
+        .set_title("Save screenshot")
+        .add_filter(filter_label, filter_exts)
+        .set_file_name(&file_name);
+    if default_dir.is_dir() {
+        builder = builder.set_directory(&default_dir);
+    }
+    if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        builder = builder.set_parent(&win);
+    }
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    builder.save_file(move |picked| {
+        let _ = tx.send(picked);
+    });
+    let picked = rx
         .await
-        .map_err(|err| ToteError::InvalidInput(format!("Save dialog task failed: {err}")))?;
+        .map_err(|_| ToteError::InvalidInput("Save dialog did not return a result.".to_string()))?;
 
-    let Some(mut target) = dest else {
+    let Some(mut target) = picked.and_then(|fp| fp.into_path().ok()) else {
         return Ok(None);
     };
     let appended_ext = target.extension().is_none();
     if appended_ext {
         target.set_extension(ext);
     }
-    // Avoid silently overwriting an existing file when falling back without a dialog or
-    // when appending an extension onto a stem that collides with an existing file.
-    if (!from_dialog || appended_ext) && target.exists() {
+    // Avoid silently overwriting an existing file when appending an extension onto a stem
+    // that collides with a file the native dialog did not warn about.
+    if appended_ext && target.exists() {
         let parent = target.parent().unwrap_or(&default_dir).to_path_buf();
         let orig_stem = target
             .file_stem()

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   BACKDROP_GRADIENTS,
+  BACKDROP_SOLID_SWATCHES,
   DEFAULT_BACKDROP,
   EDITOR_COLOR_PRESETS,
   type AnnotationItem,
@@ -17,16 +18,21 @@ import {
   createEmptyDocument,
   createHistory,
   duplicateItem,
+  enhanceBlurredBackdropRgba,
+  extractAutoBackdropFromImageData,
   getBackdropGradient,
   getCurveMidpoint,
   hitTestAnnotations,
+  isLightHex,
   nextStepNumber,
   normalizeRect,
   parseEditorState,
+  parseHexRgb,
   pushHistory,
   redoHistory,
   renumberStepsAfterDelete,
   resolveTextFontSize,
+  rgbToHsl,
   sampleEdgeColorFromImageData,
   serializeEditorState,
   strokePointsToSvgPath,
@@ -117,15 +123,27 @@ describe('imageEditor helpers', () => {
     expect(useDarkTextPillBacking('#18191b')).toBe(false)
   })
 
-  it('uses 8 studio atmospheric mesh presets with Mauve default and zero legacy Pine colors', () => {
+  it('uses 8 studio atmospheric mesh presets and 6 solid swatches with clean IDs', () => {
     expect(EDITOR_COLOR_PRESETS).not.toContain('#295244')
     expect(EDITOR_COLOR_PRESETS[0]).toBe('#a985e6')
     expect(BACKDROP_GRADIENTS).toHaveLength(8)
-    expect(BACKDROP_GRADIENTS.map(g => g.id)).not.toContain('pine')
+    expect(BACKDROP_GRADIENTS.map(g => g.id)).toEqual([
+      'mauve',
+      'graphite',
+      'linen',
+      'ocean',
+      'sunset',
+      'emerald',
+      'berry',
+      'frost',
+    ])
     for (const preset of BACKDROP_GRADIENTS) {
       expect(preset.blooms.length).toBeGreaterThanOrEqual(3)
       expect(preset.css).toContain('radial-gradient')
     }
+    expect(BACKDROP_SOLID_SWATCHES).toHaveLength(6)
+    expect(isLightHex('#f2efe9')).toBe(true)
+    expect(isLightHex('#1e222a')).toBe(false)
   })
 
   it('clamps and resolves explicit, fallback, and NaN text font sizes', () => {
@@ -276,7 +294,7 @@ describe('imageEditor helpers', () => {
         { id: 'bad-rect', kind: 'rect', color: '#fff', size: 4, x: 'oops', y: 0, w: 10, h: 10 },
         { id: 'good-step', kind: 'step', color: '#a985e6', size: 6, x: 20, y: 30, number: 1, stepStyle: 'tinted' },
       ],
-      backdrop: { kind: 'gradient', gradientId: 'aurora', padding: 120, radius: 20, shadow: 'deep', frameRatio: '4:3', grain: false },
+      backdrop: { kind: 'gradient', gradientId: 'ocean', padding: 120, radius: 20, shadow: 'deep', frameRatio: '4:3', grain: false },
     }))
     expect(corrupted.annotations).toHaveLength(1)
     expect(corrupted.annotations[0]?.id).toBe('good-step')
@@ -308,5 +326,60 @@ describe('imageEditor helpers', () => {
       32, 64, 96, 255,
     ])
     expect(sampleEdgeColorFromImageData(data, 2, 2)).toBe('#204060')
+  })
+
+  it('extracts interior chromatic accents for Auto backdrops and contrasts monochrome edges', () => {
+    // 16x16 dark charcoal screenshot (#141416) with a Mauve (#a985e6) center block.
+    const w = 16
+    const h = 16
+    const data = new Uint8ClampedArray(w * h * 4)
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4
+        const isCenter = x >= 5 && x <= 10 && y >= 5 && y <= 10
+        data[idx] = isCenter ? 0xA9 : 0x14
+        data[idx + 1] = isCenter ? 0x85 : 0x14
+        data[idx + 2] = isCenter ? 0xE6 : 0x16
+        data[idx + 3] = 255
+      }
+    }
+    const autoPalette = extractAutoBackdropFromImageData(data, w, h)
+    expect(autoPalette.blooms).toHaveLength(4)
+    const primaryRgb = parseHexRgb(autoPalette.blooms[0]!.color)!
+    const primaryHsl = rgbToHsl(primaryRgb.r, primaryRgb.g, primaryRgb.b)
+    // Primary bloom should carry the purple/mauve hue (~262 deg) with strong saturation and lifted lightness.
+    expect(primaryHsl.h).toBeGreaterThan(240)
+    expect(primaryHsl.h).toBeLessThan(285)
+    expect(primaryHsl.s).toBeGreaterThan(0.55)
+    expect(primaryHsl.l).toBeGreaterThan(0.6)
+
+    // Monochrome dark screenshot flips to a light high-contrast studio mesh.
+    const monoDark = new Uint8ClampedArray(16 * 16 * 4)
+    for (let i = 0; i < monoDark.length; i += 4) {
+      monoDark[i] = 20; monoDark[i + 1] = 20; monoDark[i + 2] = 22; monoDark[i + 3] = 255
+    }
+    expect(extractAutoBackdropFromImageData(monoDark, 16, 16).isLight).toBe(true)
+
+    // Monochrome light screenshot flips to a dark high-contrast studio mesh.
+    const monoLight = new Uint8ClampedArray(16 * 16 * 4)
+    for (let i = 0; i < monoLight.length; i += 4) {
+      monoLight[i] = 248; monoLight[i + 1] = 248; monoLight[i + 2] = 246; monoLight[i + 3] = 255
+    }
+    expect(extractAutoBackdropFromImageData(monoLight, 16, 16).isLight).toBe(false)
+  })
+
+  it('enhances blurred backdrop saturation and avoids muddy darkening on bright screenshots', () => {
+    // Dark blurred buffer with faint purple tint should lift luminance and boost purple chroma.
+    const darkBuf = new Uint8ClampedArray([24, 18, 36, 255, 24, 18, 36, 255])
+    const darkRes = enhanceBlurredBackdropRgba(darkBuf)
+    expect(darkRes.isLight).toBe(false)
+    expect(darkBuf[2]!).toBeGreaterThan(45)
+    expect(darkBuf[2]! - darkBuf[1]!).toBeGreaterThan(18)
+
+    // Light blurred buffer should remain bright and report isLight = true.
+    const lightBuf = new Uint8ClampedArray([235, 232, 244, 255, 235, 232, 244, 255])
+    const lightRes = enhanceBlurredBackdropRgba(lightBuf)
+    expect(lightRes.isLight).toBe(true)
+    expect(lightBuf[0]!).toBeGreaterThan(220)
   })
 })
