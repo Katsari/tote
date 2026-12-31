@@ -302,10 +302,10 @@ impl WindowState {
 
     fn sync_dock_menu_item(&self, _docked: bool) {
         #[cfg(not(target_os = "linux"))]
-        if let Ok(guard) = self.dock_menu_item.lock() {
-            if let Some(ref item) = *guard {
-                let _ = item.set_checked(_docked);
-            }
+        if let Ok(guard) = self.dock_menu_item.lock()
+            && let Some(ref item) = *guard
+        {
+            let _ = item.set_checked(_docked);
         }
         #[cfg(target_os = "linux")]
         {
