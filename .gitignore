@@ -6,6 +6,7 @@ node_modules/
 .cache/
 dist
 dist-release/
+tmp/
 .evlog/
 evlog.map.json
 

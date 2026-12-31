@@ -4,7 +4,14 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,8 +21,72 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      rust: ${{ steps.filter.outputs.rust }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed areas
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_SHA=""
+          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          elif [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            BASE_SHA="${{ github.event.before }}"
+          fi
+
+          # Fail open on workflow_dispatch, initial push, force push, or missing base commit.
+          if [[ -z "${BASE_SHA}" || "${BASE_SHA}" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "frontend=true" >> "${GITHUB_OUTPUT}"
+            echo "rust=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          CHANGED="$(git diff --name-only "${BASE_SHA}" "${GITHUB_SHA}")"
+          echo "Changed files:"
+          echo "${CHANGED}"
+
+          FRONTEND="false"
+          RUST="false"
+          while IFS= read -r file; do
+            [[ -z "${file}" ]] && continue
+            case "${file}" in
+              *.md|docs/*)
+                ;;
+              src-tauri/src/lib.rs|src-tauri/tauri.conf.json|src-tauri/Cargo.toml|src-tauri/Cargo.lock)
+                # Guardrail tests in tests/guardrails.test.ts validate IPC registration and version sync.
+                FRONTEND="true"
+                ;;
+              src-tauri/*)
+                ;;
+              *)
+                # Fail open on frontend, shared, workflow, packaging, script, and root config edits.
+                FRONTEND="true"
+                ;;
+            esac
+            case "${file}" in
+              src-tauri/*|shared/*|.github/workflows/ci.yml)
+                RUST="true"
+                ;;
+            esac
+          done <<< "${CHANGED}"
+
+          echo "frontend=${FRONTEND}" >> "${GITHUB_OUTPUT}"
+          echo "rust=${RUST}" >> "${GITHUB_OUTPUT}"
+
   frontend:
-    runs-on: ubuntu-22.04
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -36,6 +107,8 @@ jobs:
         run: |
           pnpm lint
           sh -n packaging/install.sh
+          node scripts/daytona-verify.mjs --dry-run --os windows --artifact /tmp/fake.msi
+          node scripts/daytona-verify.mjs --dry-run --os linux --platform v2 --artifact /tmp/fake.deb
 
       - name: Typecheck
         run: pnpm typecheck
@@ -47,7 +120,9 @@ jobs:
         run: pnpm build
 
   rust-linux:
-    runs-on: ubuntu-22.04
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -58,6 +133,7 @@ jobs:
           sudo apt-get install -y \
             build-essential \
             clang \
+            dbus-x11 \
             libayatana-appindicator3-dev \
             libgtk-3-dev \
             librsvg2-dev \
@@ -65,7 +141,11 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libxdo-dev \
             mold \
-            pkg-config
+            pkg-config \
+            sway \
+            wl-clipboard \
+            xclip \
+            xvfb
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@1.95.0
@@ -91,7 +171,55 @@ jobs:
       - name: Rust unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib --bins
 
+      - name: Linux X11 clipboard integration tests
+        run: |
+          env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE \
+            xvfb-run --auto-servernum \
+            dbus-run-session -- \
+            cargo test --manifest-path src-tauri/Cargo.toml \
+              --test platform_integration x11 -- --ignored --nocapture --test-threads=1
+
+      - name: Linux Wayland clipboard integration tests (headless Sway)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="/tmp/tote-xdg-run"
+          rm -rf "${XDG_RUNTIME_DIR}"
+          mkdir -p "${XDG_RUNTIME_DIR}"
+          chmod 0700 "${XDG_RUNTIME_DIR}"
+
+          WLR_BACKENDS=headless \
+          WLR_RENDERER=pixman \
+          WLR_LIBINPUT_NO_DEVICES=1 \
+            sway -c /dev/null >/tmp/sway-ci.log 2>&1 &
+          SWAY_PID=$!
+          trap 'kill "${SWAY_PID}" 2>/dev/null || true' EXIT
+
+          SOCKET_NAME=""
+          for _ in $(seq 1 50); do
+            for sock in "${XDG_RUNTIME_DIR}"/wayland-*; do
+              if [[ -S "${sock}" ]]; then
+                SOCKET_NAME="$(basename "${sock}")"
+                break 2
+              fi
+            done
+            sleep 0.1
+          done
+
+          if [[ -z "${SOCKET_NAME}" ]]; then
+            echo "Headless Sway did not create a Wayland socket in time:" >&2
+            cat /tmp/sway-ci.log >&2 || true
+            exit 1
+          fi
+
+          export WAYLAND_DISPLAY="${SOCKET_NAME}"
+          env -u DISPLAY \
+            cargo test --manifest-path src-tauri/Cargo.toml \
+              --test platform_integration wayland -- --ignored --nocapture --test-threads=1
+
   rust-windows:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -99,6 +227,8 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          components: clippy
 
       - name: Cache Rust build
         uses: swatinem/rust-cache@v2
@@ -110,5 +240,11 @@ jobs:
         shell: pwsh
         run: New-Item -ItemType Directory -Force -Path .output/public | Out-Null
 
+      - name: Run Windows Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
+
       - name: Run Windows unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib --bins
+
+      - name: Run Windows clipboard integration tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --test platform_integration windows -- --ignored --nocapture --test-threads=1

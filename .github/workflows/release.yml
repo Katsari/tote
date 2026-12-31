@@ -384,9 +384,159 @@ jobs:
           name: release-macos
           path: dist-release/macos/*
 
+  smoke-linux-packages:
+    needs: [build-linux]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        distro:
+          - name: ubuntu-24.04
+            image: ubuntu:24.04
+            kind: deb
+          - name: ubuntu-26.04
+            image: ubuntu:26.04
+            kind: deb
+          - name: debian-stable
+            image: debian:13
+            kind: deb
+          - name: fedora-latest
+            image: fedora:latest
+            kind: rpm
+          - name: archlinux
+            image: archlinux:latest
+            kind: arch
+    steps:
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: release-linux
+          path: dist-linux
+
+      - name: Install and smoke-test package in ${{ matrix.distro.name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "${PWD}/dist-linux:/pkg:ro" \
+            -e "PKG_KIND=${{ matrix.distro.kind }}" \
+            "${{ matrix.distro.image }}" \
+            bash -euo pipefail -c '
+              case "${PKG_KIND}" in
+                deb)
+                  export DEBIAN_FRONTEND=noninteractive
+                  apt-get update
+                  apt-get install -y /pkg/*.deb
+                  ;;
+                rpm)
+                  dnf install -y /pkg/*.rpm
+                  ;;
+                arch)
+                  pacman -Syu --noconfirm
+                  pacman -U --noconfirm /pkg/*.pkg.tar.zst
+                  ;;
+                *)
+                  echo "Unknown PKG_KIND=${PKG_KIND}" >&2
+                  exit 1
+                  ;;
+              esac
+
+              for bin in /usr/bin/tote /usr/bin/tote-mcp; do
+                test -x "${bin}"
+                LDD_OUT="$(ldd "${bin}")"
+                if grep -q "not found" <<< "${LDD_OUT}"; then
+                  echo "Missing shared libraries for ${bin}:" >&2
+                  printf "%s\n" "${LDD_OUT}" >&2
+                  exit 1
+                fi
+              done
+
+              find /usr/share/applications -maxdepth 2 -iname "Tote.desktop" | grep -q .
+              find /usr/share/icons -iname "tote.*" | grep -q .
+
+              MCP_OUT="$(printf "%s\n%s\n" \
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"smoke\",\"version\":\"1.0\"}}}" \
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}" \
+                | /usr/bin/tote-mcp)"
+              grep -E -q "\"id\":2.*\"tools\":\[.*\"tote_read_latest\"" <<< "${MCP_OUT}"
+              echo "Smoke check passed on ${PKG_KIND}."
+            '
+
+  smoke-windows-packages:
+    needs: [build-windows]
+    runs-on: windows-latest
+    steps:
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: release-windows
+          path: dist-windows
+
+      - name: Smoke-test Windows portable ZIP and MSI install/uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          function Test-ToteMcp([string]$ExePath, [string]$ClientName) {
+            $req = @(
+              "{`"jsonrpc`":`"2.0`",`"id`":1,`"method`":`"initialize`",`"params`":{`"protocolVersion`":`"2025-03-26`",`"capabilities`":{},`"clientInfo`":{`"name`":`"$ClientName`",`"version`":`"1.0`"}}}"
+              '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+            ) -join "`n"
+            $out = $req | & $ExePath
+            if ($LASTEXITCODE -ne 0) {
+              throw "tote-mcp.exe exited with code $LASTEXITCODE ($ClientName): $out"
+            }
+            $toolsResp = $out | Where-Object { $_.Trim().StartsWith("{") } | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.id -eq 2 } | Select-Object -First 1
+            if (-not $toolsResp -or -not ($toolsResp.result.tools.name -contains "tote_read_latest")) {
+              throw "tote-mcp.exe tools/list handshake failed ($ClientName): $out"
+            }
+          }
+
+          function Invoke-Msi([string]$Flag, [string]$MsiPath, [string]$LogPath) {
+            $proc = Start-Process -FilePath "msiexec.exe" `
+              -ArgumentList @($Flag, "`"$MsiPath`"", "/qn", "/norestart", "/l*v", "`"$LogPath`"") `
+              -Wait -PassThru
+            if ($proc.ExitCode -ne 0) {
+              if (Test-Path $LogPath) { Get-Content $LogPath -Tail 80 }
+              throw "msiexec $Flag failed with exit code $($proc.ExitCode)"
+            }
+          }
+
+          # 1. Portable ZIP
+          $zip = Get-ChildItem -Path dist-windows -Filter "tote-*-windows-x86_64.zip" | Select-Object -First 1
+          if (-not $zip) { throw "No Windows portable zip found in dist-windows" }
+          $portableDir = Join-Path $env:RUNNER_TEMP "tote-portable-smoke"
+          if (Test-Path $portableDir) { Remove-Item -Recurse -Force $portableDir }
+          Expand-Archive -Path $zip.FullName -DestinationPath $portableDir -Force
+          foreach ($req in @("tote.exe", "tote-mcp.exe", "LICENSE")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $portableDir $req))) {
+              throw "Missing expected file in portable zip: $req"
+            }
+          }
+          Test-ToteMcp (Join-Path $portableDir "tote-mcp.exe") "smoke-zip"
+          Write-Host "Windows portable ZIP smoke check passed."
+
+          # 2. MSI install, verify, uninstall
+          $msi = Get-ChildItem -Path dist-windows -Filter "Tote_*_x64.msi" | Select-Object -First 1
+          if (-not $msi) { throw "No Windows MSI found in dist-windows" }
+          Invoke-Msi "/i" $msi.FullName (Join-Path $env:RUNNER_TEMP "tote-msi-install.log")
+
+          $candidates = @((Join-Path $env:ProgramFiles "Tote"), (Join-Path $env:LOCALAPPDATA "Programs\Tote"))
+          $installDir = $candidates | Where-Object { Test-Path -LiteralPath (Join-Path $_ "tote.exe") } | Select-Object -First 1
+          if (-not $installDir) { throw "Installed tote.exe not found in: $($candidates -join ', ')" }
+          $mcpExe = Join-Path $installDir "tote-mcp.exe"
+          if (-not (Test-Path -LiteralPath $mcpExe)) { throw "Installed tote-mcp.exe not found in $installDir" }
+          Test-ToteMcp $mcpExe "smoke-msi"
+
+          Invoke-Msi "/x" $msi.FullName (Join-Path $env:RUNNER_TEMP "tote-msi-uninstall.log")
+          if (Test-Path -LiteralPath (Join-Path $installDir "tote.exe")) {
+            throw "tote.exe still exists after MSI uninstall at $installDir"
+          }
+          Write-Host "Windows MSI install/uninstall smoke check passed."
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [verify, build-linux, build-windows]
+    needs: [verify, build-linux, build-windows, smoke-linux-packages, smoke-windows-packages]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
