@@ -743,10 +743,10 @@ fn is_valid_windows_paste_target(
         if pid == 0 || pid == own_pid {
             return None;
         }
-        if let Some(class_name) = windows_hwnd_class_name(candidate) {
-            if is_ignorable_windows_class(&class_name) {
-                return None;
-            }
+        if let Some(class_name) = windows_hwnd_class_name(candidate)
+            && is_ignorable_windows_class(&class_name)
+        {
+            return None;
         }
         Some(candidate)
     }

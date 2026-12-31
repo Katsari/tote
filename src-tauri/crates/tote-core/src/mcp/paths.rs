@@ -29,10 +29,10 @@ pub fn default_db_path() -> PathBuf {
 
     #[cfg(target_os = "windows")]
     {
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            if !appdata.trim().is_empty() {
-                return resolve_db_in_base(&PathBuf::from(appdata));
-            }
+        if let Ok(appdata) = std::env::var("APPDATA")
+            && !appdata.trim().is_empty()
+        {
+            return resolve_db_in_base(&PathBuf::from(appdata));
         }
     }
 
