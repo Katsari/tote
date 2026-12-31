@@ -434,7 +434,14 @@ pub fn normalize_clipboard_file_uri(raw: &str) -> Option<String> {
         trimmed
     };
     let decoded = percent_decode_path(without_scheme);
-    let clean = decoded.trim();
+    let trimmed_decoded = decoded.trim();
+    // file:///C:/Users/... URIs carry a leading slash before the Windows drive letter.
+    let clean = match trimmed_decoded.as_bytes() {
+        [b'/', drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic() => {
+            &trimmed_decoded[1..]
+        }
+        _ => trimmed_decoded,
+    };
     if clean.is_empty() {
         None
     } else {
@@ -1386,6 +1393,10 @@ mod tests {
         assert_eq!(
             normalize_clipboard_file_uri("file://localhost/tmp/main.ts"),
             Some("/tmp/main.ts".to_string())
+        );
+        assert_eq!(
+            normalize_clipboard_file_uri("file:///C:/Users/Jane%20Doe/Pictures/shot.png"),
+            Some("C:/Users/Jane Doe/Pictures/shot.png".to_string())
         );
     }
 

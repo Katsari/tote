@@ -18,6 +18,48 @@ pub fn is_hidden_launch() -> bool {
     is_hidden_launch_from_args(std::env::args().skip(1))
 }
 
+pub fn reveal_path_from_cli_args<I, S>(args: I) -> Option<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        let candidate = match arg.as_ref() {
+            "--reveal" => iter.next().map(|next| next.as_ref().to_string()),
+            other => other.strip_prefix("--reveal=").map(str::to_string),
+        };
+        if let Some(trimmed) = candidate
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
+pub fn handle_cli_ipc() -> bool {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(path) = reveal_path_from_cli_args(&args) {
+        if let Err(err) = crate::commands::reveal_path_blocking(&path) {
+            eprintln!("tote --reveal failed: {err}");
+            std::process::exit(1);
+        }
+        return true;
+    }
+
+    #[cfg(unix)]
+    {
+        unix::handle_unix_cli_ipc(&args)
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IpcCommand {
     Toggle,
@@ -139,9 +181,8 @@ mod unix {
 
     /// Handles `--toggle`, `--show`, `--hide`, `--hidden`, and plain single-instance launch.
     /// Returns `true` when the command was handled and the caller should exit `0`.
-    pub fn handle_cli_ipc() -> bool {
-        let args: Vec<String> = std::env::args().skip(1).collect();
-        let explicit = IpcCommand::from_cli_args(&args);
+    pub(super) fn handle_unix_cli_ipc(args: &[String]) -> bool {
+        let explicit = IpcCommand::from_cli_args(args);
         match explicit {
             Some(cmd) => {
                 if send_command(&cmd).is_ok() {
@@ -150,7 +191,7 @@ mod unix {
                 // Nothing is running to hide, so exit cleanly instead of launching.
                 cmd == IpcCommand::Hide
             }
-            None if super::is_hidden_launch_from_args(&args) => {
+            None if super::is_hidden_launch_from_args(args) => {
                 // Already running: stay quiet in the tray instead of popping open.
                 UnixStream::connect(socket_path()).is_ok()
             }
@@ -317,10 +358,6 @@ mod fallback {
     use crate::config::setting_keys;
     use crate::window::WindowState;
 
-    pub fn handle_cli_ipc() -> bool {
-        false
-    }
-
     const PENDING_COPY_TTL_MS: i64 = 10_000;
 
     fn parse_pending_copy(raw: &str, now_ms: i64) -> Option<String> {
@@ -400,28 +437,14 @@ fn dispatch_window_command(app: &AppHandle, state: &WindowState, cmd: IpcCommand
 }
 
 #[cfg(unix)]
-pub use unix::{
-    handle_cli_ipc, send_command, send_command_to, socket_path, spawn_ipc_listener,
-    start_listener_at,
-};
+pub use unix::{send_command, send_command_to, socket_path, spawn_ipc_listener, start_listener_at};
 
 #[cfg(not(unix))]
-pub use fallback::{handle_cli_ipc, spawn_ipc_listener};
+pub use fallback::spawn_ipc_listener;
 
-#[cfg(all(test, unix))]
-mod tests {
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::{UnixListener, UnixStream};
-    use std::sync::{Mutex, mpsc};
-    use std::time::Duration;
-
-    use uuid::Uuid;
-
+#[cfg(test)]
+mod cli_tests {
     use super::*;
-
-    fn temp_socket_path() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("tote-ipc-test-{}.sock", Uuid::new_v4()))
-    }
 
     #[test]
     fn parses_protocol_and_cli_args() {
@@ -459,6 +482,42 @@ mod tests {
         assert!(is_hidden_launch_from_args(["--other", "--hidden"]));
         assert!(!is_hidden_launch_from_args(["--toggle"]));
         assert!(!is_hidden_launch_from_args(Vec::<&str>::new()));
+
+        assert_eq!(
+            reveal_path_from_cli_args(["--reveal", "/tmp/My Folder/shot.png"]),
+            Some("/tmp/My Folder/shot.png".to_string())
+        );
+        assert_eq!(
+            reveal_path_from_cli_args(["--reveal=/tmp/report, 1.pdf"]),
+            Some("/tmp/report, 1.pdf".to_string())
+        );
+        assert_eq!(
+            reveal_path_from_cli_args([r"--reveal=C:\Users\Jane Doe\My Folder, Shots\shot.png"]),
+            Some(r"C:\Users\Jane Doe\My Folder, Shots\shot.png".to_string())
+        );
+        assert_eq!(
+            reveal_path_from_cli_args(["--reveal=", "--reveal", "/tmp/a"]),
+            Some("/tmp/a".to_string())
+        );
+        assert_eq!(reveal_path_from_cli_args(["--reveal", "   "]), None);
+        assert_eq!(reveal_path_from_cli_args(["--reveal"]), None);
+        assert_eq!(reveal_path_from_cli_args(["--show"]), None);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
+
+    use uuid::Uuid;
+
+    use super::*;
+
+    fn temp_socket_path() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("tote-ipc-test-{}.sock", Uuid::new_v4()))
     }
 
     #[test]

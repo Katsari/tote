@@ -1614,8 +1614,9 @@ pub fn setup_tray(app: &AppHandle, state: Arc<WindowState>) {
     #[cfg(target_os = "windows")]
     {
         // Windows does not auto-invert monochrome tray icons on Light Mode taskbars,
-        // so use the full-color rounded app badge for crisp contrast in both themes.
-        builder = builder.icon(tauri::include_image!("icons/64x64.png"));
+        // so use a dedicated full-bleed color badge (zero outer margin) that matches
+        // neighboring tray icons in size and stays legible on both dark and light taskbars.
+        builder = builder.icon(tauri::include_image!("icons/tray-icon-win.png"));
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -1918,5 +1919,23 @@ mod tests {
             humanize_app_name("vivaldi-stable").as_deref(),
             Some("Vivaldi")
         );
+    }
+
+    #[test]
+    fn windows_tray_icon_is_full_bleed_64px_rgba() {
+        let img = image::load_from_memory(include_bytes!("../icons/tray-icon-win.png"))
+            .expect("Windows tray icon PNG should decode")
+            .into_rgba8();
+        assert_eq!(img.dimensions(), (64, 64));
+
+        // Non-transparent pixels should reach all four outer edges (no macOS-style margin).
+        let mid = 32;
+        assert!(img.get_pixel(mid, 0)[3] > 0, "top edge should be opaque");
+        assert!(
+            img.get_pixel(mid, 63)[3] > 0,
+            "bottom edge should be opaque"
+        );
+        assert!(img.get_pixel(0, mid)[3] > 0, "left edge should be opaque");
+        assert!(img.get_pixel(63, mid)[3] > 0, "right edge should be opaque");
     }
 }
