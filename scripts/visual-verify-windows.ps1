@@ -177,7 +177,7 @@ $mcpReq = @(
   '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 ) -join "`n"
 $mcpOut = $mcpReq | & $mcpExe
-if ($LASTEXITCODE -ne 0) { throw "tote-mcp.exe exited with $LASTEXITCODE: $mcpOut" }
+if ($LASTEXITCODE -ne 0) { throw "tote-mcp.exe exited with ${LASTEXITCODE}: $mcpOut" }
 $toolsResp = $mcpOut | Where-Object { $_.Trim().StartsWith("{") } | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.id -eq 2 } | Select-Object -First 1
 if (-not $toolsResp -or -not ($toolsResp.result.tools.name -contains "tote_read_latest")) {
   throw "tote-mcp.exe tools/list handshake failed: $mcpOut"

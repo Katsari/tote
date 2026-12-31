@@ -92,6 +92,7 @@ env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE \
   dbus-run-session -- xvfb-run --auto-servernum -s "-screen 0 1280x720x24" bash -euo pipefail -c '
     PIDS=()
     cleanup() {
+      pkill -x xclip 2>/dev/null || true
       for pid in "${PIDS[@]}"; do
         kill "${pid}" 2>/dev/null || true
       done
@@ -147,7 +148,7 @@ env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE \
     fi
 
     # 2. Copy minified JSON -> show Tote -> run Format JSON via Ctrl+K.
-    printf "%s" "{\"tote\":\"ok\",\"n\":1}" | xclip -selection clipboard -i
+    printf "%s" "{\"tote\":\"ok\",\"n\":1}" | xclip -selection clipboard -i >/dev/null 2>&1
     sleep 1.5
     timeout 15 /usr/bin/tote --show
     sleep 2.5
@@ -177,7 +178,7 @@ env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE \
     fi
 
     # 3. Copy sample PNG -> open editor with Ctrl+E -> arrow, blur, text, backdrop -> copy & save.
-    xclip -selection clipboard -t image/png -i < "${SAMPLE_PNG}"
+    xclip -selection clipboard -t image/png -i < "${SAMPLE_PNG}" >/dev/null 2>&1
     sleep 2
     timeout 15 /usr/bin/tote --show
     sleep 1.5
@@ -225,7 +226,7 @@ env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE \
       take_shot "03-linux-editor"
 
       # Copy flattened PNG (Ctrl+C) and verify clipboard PNG > 1KB
-      printf "reset" | xclip -selection clipboard -i
+      printf "reset" | xclip -selection clipboard -i >/dev/null 2>&1
       sleep 0.2
       xdotool key --clearmodifiers ctrl+c
       sleep 1.5
