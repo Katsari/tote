@@ -7,6 +7,23 @@ and Tote follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-31
+
+### Changed
+
+- **Desktop:** Replaced the padded Windows tray icon with a full-bleed badge matching neighboring taskbar icons.
+- **Desktop:** Tightened button labels, tooltips, modal descriptions, and MCP instructions across the app for clearer reading.
+
+### Fixed
+
+- **Desktop:** Fixed **Show in file manager** on Windows so paths with spaces highlight the file instead of Documents.
+- **Desktop:** Switched HTTP TLS from system OpenSSL to `rustls` so Linux binaries run cleanly on Fedora and Arch.
+- **Desktop:** Stripped leading slashes from Windows `file://` clipboard URIs and moved folder opening off the UI thread.
+
+### Security
+
+- **Desktop:** Hardened Windows folder opening with the `explore` verb so sibling executables cannot launch instead.
+
 ## [0.3.1] - 2026-12-30
 
 ### Breaking
