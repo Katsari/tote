@@ -645,30 +645,144 @@ fn resolve_folder_to_open(raw_path: &str) -> ToteResult<PathBuf> {
     Ok(PathBuf::from(strip_windows_verbatim_prefix(&canonical)))
 }
 
-fn open_folder_in_file_manager(folder: &Path) -> ToteResult<String> {
-    #[cfg(target_os = "linux")]
-    let mut cmd = {
-        let mut c = std::process::Command::new("xdg-open");
-        c.arg(folder);
-        c
-    };
-    #[cfg(target_os = "macos")]
-    let mut cmd = {
-        let mut c = std::process::Command::new("open");
-        c.args(["-a", "Finder"]);
-        c.arg(folder);
-        c
-    };
-    #[cfg(target_os = "windows")]
-    let mut cmd = {
-        let mut c = std::process::Command::new("explorer");
-        c.arg(folder);
-        c
-    };
+#[cfg(any(target_os = "windows", test))]
+fn windows_explorer_select_raw_arg(file: &Path) -> std::ffi::OsString {
+    let mut arg = std::ffi::OsString::from("/select,\"");
+    arg.push(file.as_os_str());
+    arg.push("\"");
+    arg
+}
 
-    cmd.spawn()
-        .map_err(|err| ToteError::InvalidInput(format!("Could not open folder: {err}")))?;
-    Ok(folder.to_string_lossy().into_owned())
+#[cfg(target_os = "windows")]
+mod windows_shell {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems, ShellExecuteW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    pub(super) struct ComGuard(bool);
+
+    impl ComGuard {
+        pub(super) fn init_sta() -> Self {
+            // SAFETY: Initializes COM STA on the current blocking worker thread.
+            let hr = unsafe {
+                CoInitializeEx(
+                    std::ptr::null(),
+                    (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+                )
+            };
+            // Only pair with CoUninitialize when CoInitializeEx succeeded (S_OK or S_FALSE).
+            Self(hr >= 0)
+        }
+    }
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: Balanced with a successful CoInitializeEx on the same thread.
+                unsafe {
+                    CoUninitialize();
+                }
+            }
+        }
+    }
+
+    pub(super) fn wide_null(os: &OsStr) -> Vec<u16> {
+        os.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    pub(super) fn open_folder(folder: &Path) -> Result<(), String> {
+        let _com = ComGuard::init_sta();
+        // Use the "explore" verb and a trailing backslash so Windows Shell strictly
+        // browses the directory instead of resolving a sibling `<name>.exe/.bat/.cmd` (CWE-427).
+        let verb = wide_null(OsStr::new("explore"));
+        let mut folder_os = folder.as_os_str().to_os_string();
+        if !folder.to_string_lossy().ends_with('\\') {
+            folder_os.push("\\");
+        }
+        let target = wide_null(&folder_os);
+        // SAFETY: Null-terminated UTF-16 strings stay alive across the synchronous ShellExecuteW call.
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if result.addr() > 32 {
+            Ok(())
+        } else {
+            Err(format!("ShellExecuteW failed with code {}", result.addr()))
+        }
+    }
+
+    pub(super) fn reveal_file(file: &Path) -> Result<(), String> {
+        let _com = ComGuard::init_sta();
+        let wide_path = wide_null(file.as_os_str());
+        // SAFETY: `wide_path` is null-terminated UTF-16; `pidl` is checked for null and freed with `ILFree`.
+        unsafe {
+            let pidl = ILCreateFromPathW(wide_path.as_ptr());
+            if pidl.is_null() {
+                return Err("ILCreateFromPathW returned null".to_string());
+            }
+            // With cidl = 0, pidlFolder points to the single item to open and highlight in its parent folder.
+            let hr = SHOpenFolderAndSelectItems(pidl.cast_const(), 0, std::ptr::null(), 0);
+            ILFree(pidl.cast_const());
+            if hr >= 0 {
+                Ok(())
+            } else {
+                Err(format!(
+                    "SHOpenFolderAndSelectItems failed with HRESULT 0x{:08X}",
+                    hr as u32
+                ))
+            }
+        }
+    }
+}
+
+fn open_folder_in_file_manager(folder: &Path) -> ToteResult<String> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Err(err) = windows_shell::open_folder(folder) {
+            tracing::warn!(%err, path = %folder.display(), "ShellExecuteW folder open failed; falling back to explorer");
+            std::process::Command::new("explorer")
+                .arg(folder)
+                .spawn()
+                .map_err(|err| ToteError::InvalidInput(format!("Could not open folder: {err}")))?;
+        }
+        Ok(folder.to_string_lossy().into_owned())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        #[cfg(target_os = "linux")]
+        let mut cmd = {
+            let mut c = std::process::Command::new("xdg-open");
+            c.arg(folder);
+            c
+        };
+        #[cfg(target_os = "macos")]
+        let mut cmd = {
+            let mut c = std::process::Command::new("open");
+            c.args(["-a", "Finder"]);
+            c.arg(folder);
+            c
+        };
+
+        cmd.spawn()
+            .map_err(|err| ToteError::InvalidInput(format!("Could not open folder: {err}")))?;
+        Ok(folder.to_string_lossy().into_owned())
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -758,16 +872,20 @@ fn reveal_target_in_file_manager(target: &RevealTarget) -> ToteResult<String> {
             }
             #[cfg(target_os = "windows")]
             {
-                let mut select_arg = std::ffi::OsString::from("/select,");
-                select_arg.push(file.as_os_str());
-                std::process::Command::new("explorer")
-                    .arg(select_arg)
-                    .spawn()
-                    .map_err(|err| {
-                        ToteError::InvalidInput(format!(
-                            "Could not show file in File Explorer: {err}"
-                        ))
-                    })?;
+                if let Err(err) = windows_shell::reveal_file(file) {
+                    use std::os::windows::process::CommandExt;
+                    tracing::warn!(%err, path = %file.display(), "SHOpenFolderAndSelectItems failed; falling back to explorer /select");
+                    // explorer.exe rejects `"/select,path"` when Rust quotes the whole arg around
+                    // spaces, falling back to Documents; `raw_arg` quotes only the path itself.
+                    std::process::Command::new("explorer")
+                        .raw_arg(windows_explorer_select_raw_arg(file))
+                        .spawn()
+                        .map_err(|err| {
+                            ToteError::InvalidInput(format!(
+                                "Could not show file in File Explorer: {err}"
+                            ))
+                        })?;
+                }
                 Ok(file.to_string_lossy().into_owned())
             }
         }
@@ -966,18 +1084,21 @@ pub async fn pick_backup_open_path(
         .map(|p| p.to_string_lossy().into_owned()))
 }
 
+pub(crate) fn reveal_path_blocking(raw_path: &str) -> ToteResult<String> {
+    let target = resolve_reveal_target(raw_path)?;
+    reveal_target_in_file_manager(&target)
+}
+
 #[tauri::command]
 pub async fn open_backup_folder(path: String) -> ToteResult<String> {
-    let target = resolve_reveal_target(&path)?;
-    tokio::task::spawn_blocking(move || reveal_target_in_file_manager(&target))
+    tokio::task::spawn_blocking(move || reveal_path_blocking(&path))
         .await
         .map_err(|err| ToteError::InvalidInput(format!("Could not open folder: {err}")))?
 }
 
 #[tauri::command]
 pub async fn reveal_in_file_manager(path: String) -> ToteResult<String> {
-    let target = resolve_reveal_target(&path)?;
-    tokio::task::spawn_blocking(move || reveal_target_in_file_manager(&target))
+    tokio::task::spawn_blocking(move || reveal_path_blocking(&path))
         .await
         .map_err(|err| ToteError::InvalidInput(format!("Could not open file manager: {err}")))?
 }
@@ -2073,6 +2194,54 @@ mod tests {
             path_to_file_uri(Path::new("/home/user/My Docs/file 1#a.pdf")),
             "file:///home/user/My%20Docs/file%201%23a.pdf"
         );
+        assert_eq!(
+            windows_explorer_select_raw_arg(Path::new(
+                r"C:\Users\Jane Doe\AppData\Roaming\dev.tote.desktop\images\shot.png"
+            )),
+            std::ffi::OsString::from(
+                r#"/select,"C:\Users\Jane Doe\AppData\Roaming\dev.tote.desktop\images\shot.png""#
+            )
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_il_create_from_path_resolves_spaces_commas_and_unicode() {
+        use windows_sys::Win32::UI::Shell::{ILCreateFromPathW, ILFree};
+
+        let base = std::env::temp_dir().join(format!(
+            "tote win shell test, café {}",
+            uuid::Uuid::new_v4()
+        ));
+        let nested = base.join("My Folder, Screenshots");
+        std::fs::create_dir_all(&nested).expect("create nested temp folder");
+        let file = nested.join("capture, 01 café.png");
+        std::fs::write(&file, b"png").expect("write temp fixture file");
+
+        let RevealTarget::File(resolved) =
+            resolve_reveal_target(&file.to_string_lossy()).expect("resolve target file")
+        else {
+            panic!("expected RevealTarget::File");
+        };
+        assert!(
+            !resolved.to_string_lossy().starts_with(r"\\?\"),
+            "verbatim prefix should be stripped before passing to Shell APIs"
+        );
+
+        let _com = windows_shell::ComGuard::init_sta();
+        let wide = windows_shell::wide_null(resolved.as_os_str());
+        // SAFETY: `wide` is null-terminated UTF-16; returned PIDL is freed with `ILFree`.
+        unsafe {
+            let pidl = ILCreateFromPathW(wide.as_ptr());
+            assert!(
+                !pidl.is_null(),
+                "ILCreateFromPathW should resolve path with spaces, commas, and Unicode: {}",
+                resolved.display()
+            );
+            ILFree(pidl.cast_const());
+        }
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -2373,11 +2542,15 @@ pub fn get_diagnostic_log(
 }
 
 #[tauri::command]
-pub fn open_logs_folder() -> ToteResult<String> {
+pub async fn open_logs_folder() -> ToteResult<String> {
     let logs_dir = crate::log_fmt::active_logs_dir()
         .ok_or_else(|| ToteError::InvalidInput("Could not resolve logs directory".to_string()))?;
-    std::fs::create_dir_all(&logs_dir)?;
-    open_folder_in_file_manager(&logs_dir)
+    tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&logs_dir)?;
+        open_folder_in_file_manager(&logs_dir)
+    })
+    .await
+    .map_err(|err| ToteError::InvalidInput(format!("Could not open logs folder: {err}")))?
 }
 
 #[tauri::command]
