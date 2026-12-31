@@ -23,6 +23,7 @@ and Tote follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Backup:** Export and restore now run in the background, compress metadata, store raw images without Base64 overhead, and restore atomically.
 - **AI:** Routed custom prompts to the **Complex** model and reasoning effort.
+- **Settings:** Rewrote Help modal workflows to cover editing, bundles, and MCP without split shortcut keycaps.
 
 ### Removed
 
