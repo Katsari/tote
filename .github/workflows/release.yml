@@ -457,8 +457,11 @@ jobs:
                 fi
               done
 
-              find /usr/share/applications -maxdepth 2 -iname "Tote.desktop" | grep -q .
-              find /usr/share/icons -iname "tote.*" | grep -q .
+              shopt -s nullglob nocaseglob globstar
+              DESKTOP_FILES=(/usr/share/applications/Tote.desktop /usr/share/applications/*/Tote.desktop)
+              ICON_FILES=(/usr/share/icons/**/tote.*)
+              test "${#DESKTOP_FILES[@]}" -gt 0
+              test "${#ICON_FILES[@]}" -gt 0
 
               MCP_OUT="$(printf "%s\n%s\n" \
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"package-test\",\"version\":\"1.0\"}}}" \
