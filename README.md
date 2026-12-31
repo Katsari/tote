@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/tote-readme-hero.png" alt="Tote: local-first clipboard manager, screenshot annotator, and MCP bridge in Carbon Graphite dark mode" width="100%" />
+  <img src="docs/assets/tote-readme-hero.png" alt="Tote: a fast, private clipboard manager, screenshot annotator and scratchpad in Carbon Graphite dark mode" width="100%" />
 </p>
 
 <p align="center">
