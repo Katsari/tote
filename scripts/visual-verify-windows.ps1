@@ -12,6 +12,8 @@ $ErrorActionPreference = "Stop"
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
 
 Add-Type @"
 using System;
@@ -33,24 +35,9 @@ public static class WinUi {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int cmd);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
-  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
   public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
   public const uint MOUSEEVENTF_LEFTUP   = 0x0004;
-  public const uint KEYEVENTF_KEYUP      = 0x0002;
-
-  public static void OpenTrayOverflow() {
-    // Win+B focuses the Windows taskbar tray chevron; Space opens the overflow popup.
-    keybd_event(0x5B, 0, 0, UIntPtr.Zero); // VK_LWIN down
-    keybd_event(0x42, 0, 0, UIntPtr.Zero); // 'B' down
-    System.Threading.Thread.Sleep(50);
-    keybd_event(0x42, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-    keybd_event(0x5B, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-    System.Threading.Thread.Sleep(300);
-    keybd_event(0x20, 0, 0, UIntPtr.Zero); // VK_SPACE down
-    System.Threading.Thread.Sleep(40);
-    keybd_event(0x20, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-  }
 
   public static List<string> ListVisibleTitles() {
     var titles = new List<string>();
@@ -248,6 +235,43 @@ function Show-ToteAndFocus([string]$ExePath) {
   return [IntPtr]::Zero
 }
 
+function Open-TrayOverflowPopup {
+  try {
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $taskbarCond = New-Object System.Windows.Automation.PropertyCondition(
+      [System.Windows.Automation.AutomationElement]::ClassNameProperty,
+      "Shell_TrayWnd"
+    )
+    $taskbar = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $taskbarCond)
+    if ($taskbar) {
+      foreach ($name in @("Show Hidden Icons", "Notification Chevron")) {
+        $cond = New-Object System.Windows.Automation.PropertyCondition(
+          [System.Windows.Automation.AutomationElement]::NameProperty,
+          $name
+        )
+        $btn = $taskbar.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+        if ($btn) {
+          $r = $btn.Current.BoundingRectangle
+          if (-not $r.IsEmpty -and $r.Width -gt 0 -and $r.Height -gt 0) {
+            [WinUi]::Click([int]($r.Left + $r.Width / 2), [int]($r.Top + $r.Height / 2))
+            Write-Host "Clicked taskbar tray chevron '$name' at $([int]$r.Left),$([int]$r.Top)"
+            return $true
+          }
+          $invoke = $null
+          if ($btn.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+            $invoke.Invoke()
+            Write-Host "Invoked taskbar tray chevron '$name'"
+            return $true
+          }
+        }
+      }
+    }
+  } catch {
+    Write-Warning "UI Automation tray chevron lookup failed: $_"
+  }
+  return $false
+}
+
 $failures = New-Object System.Collections.Generic.List[string]
 $formatJsonPassed = $false
 $editorCopyPngPassed = $false
@@ -261,8 +285,8 @@ try {
     throw "Tote background process exited before --show"
   }
   Save-Screenshot (Join-Path $outAbs "01-windows-desktop.png") $screen
-  [WinUi]::OpenTrayOverflow()
-  Start-Sleep -Milliseconds 700
+  [void](Open-TrayOverflowPopup)
+  Start-Sleep -Milliseconds 800
   Save-Screenshot (Join-Path $outAbs "01b-windows-tray-closeup.png") $trayRect
   [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
   Start-Sleep -Milliseconds 300
