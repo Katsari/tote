@@ -306,12 +306,21 @@ pub fn parse_html_metadata(url: &str, domain: &str, html: &str) -> UrlPreview {
     }
 }
 
+pub(crate) fn build_rustls_tls_config() -> ureq::tls::TlsConfig {
+    // Reuse `ring` (already in Cargo.lock) so Linux binaries do not link OpenSSL
+    // and Windows builds do not require aws-lc-sys's cmake/nasm toolchain.
+    #[allow(deprecated)]
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .unversioned_rustls_crypto_provider(provider)
+        .build()
+}
+
 fn build_http_agent() -> ureq::Agent {
-    let tls = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::NativeTls)
-        .build();
     let config = ureq::Agent::config_builder()
-        .tls_config(tls)
+        .tls_config(build_rustls_tls_config())
         .timeout_connect(Some(Duration::from_secs(FETCH_TIMEOUT_SECS)))
         .timeout_global(Some(Duration::from_secs(FETCH_TIMEOUT_SECS)))
         .max_redirects(0)
@@ -506,7 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn builds_native_tls_http_agent_without_panicking() {
+    fn builds_rustls_http_agent_without_panicking() {
         let _agent = build_http_agent();
     }
 
