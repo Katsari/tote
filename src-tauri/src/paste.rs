@@ -466,25 +466,25 @@ fn send_windows_paste(opts: &PasteOptions) -> PasteResult {
         if !is_own_process_foreground(own_pid) {
             break;
         }
-        if let Some(target) = target_hwnd {
-            if restore_windows_foreground(target) {
-                break;
-            }
+        if let Some(target) = target_hwnd
+            && restore_windows_foreground(target)
+        {
+            break;
         }
         std::thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));
     }
 
     // Even if Tote already left foreground, ensure our captured target window is active
     // rather than the taskbar or desktop.
-    if let Some(target) = target_hwnd {
-        if unsafe { GetForegroundWindow() != target } {
-            let _ = restore_windows_foreground(target);
-            for _ in 0..10 {
-                if unsafe { GetForegroundWindow() == target } {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));
+    if let Some(target) = target_hwnd
+        && unsafe { GetForegroundWindow() != target }
+    {
+        let _ = restore_windows_foreground(target);
+        for _ in 0..10 {
+            if unsafe { GetForegroundWindow() == target } {
+                break;
             }
+            std::thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));
         }
     }
 

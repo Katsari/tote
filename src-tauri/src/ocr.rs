@@ -75,13 +75,13 @@ pub fn default_ocr_model_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
         for var in ["LOCALAPPDATA", "APPDATA"] {
-            if let Ok(base) = std::env::var(var) {
-                if !base.trim().is_empty() {
-                    return PathBuf::from(base)
-                        .join("tote")
-                        .join("models")
-                        .join("pp-ocrv5");
-                }
+            if let Ok(base) = std::env::var(var)
+                && !base.trim().is_empty()
+            {
+                return PathBuf::from(base)
+                    .join("tote")
+                    .join("models")
+                    .join("pp-ocrv5");
             }
         }
     }

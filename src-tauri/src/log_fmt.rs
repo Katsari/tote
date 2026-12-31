@@ -335,17 +335,17 @@ pub fn default_logs_dir() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         let base = std::env::var_os("APPDATA").map(PathBuf::from)?;
-        return Some(base.join(BUNDLE_ID).join(LOGS_DIRNAME));
+        Some(base.join(BUNDLE_ID).join(LOGS_DIRNAME))
     }
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var_os("HOME").map(PathBuf::from)?;
-        return Some(
+        Some(
             home.join("Library")
                 .join("Application Support")
                 .join(BUNDLE_ID)
                 .join(LOGS_DIRNAME),
-        );
+        )
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
