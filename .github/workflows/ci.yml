@@ -107,8 +107,9 @@ jobs:
         run: |
           pnpm lint
           sh -n packaging/install.sh
+          bash -n scripts/visual-verify-linux.sh
           node scripts/daytona-verify.mjs --dry-run --os windows --artifact /tmp/fake.msi
-          node scripts/daytona-verify.mjs --dry-run --os linux --platform v2 --artifact /tmp/fake.deb
+          node scripts/daytona-verify.mjs --dry-run --os linux --artifact /tmp/fake.deb
 
       - name: Typecheck
         run: pnpm typecheck

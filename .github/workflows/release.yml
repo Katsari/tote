@@ -403,6 +403,9 @@ jobs:
           - name: fedora-latest
             image: fedora:latest
             kind: rpm
+          - name: opensuse-tumbleweed
+            image: opensuse/tumbleweed
+            kind: zypper
           - name: archlinux
             image: archlinux:latest
             kind: arch
@@ -430,6 +433,9 @@ jobs:
                   ;;
                 rpm)
                   dnf install -y /pkg/*.rpm
+                  ;;
+                zypper)
+                  zypper --non-interactive install --allow-unsigned-rpm /pkg/*.rpm
                   ;;
                 arch)
                   pacman -Syu --noconfirm

@@ -1,0 +1,137 @@
+name: Visual Verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_os:
+        description: Target desktop OS to verify visually on GitHub Actions
+        type: choice
+        default: both
+        options:
+          - both
+          - linux
+          - windows
+      windows_format:
+        description: Windows package format to verify (msi or portable zip)
+        type: choice
+        default: msi
+        options:
+          - msi
+          - zip
+      release_tag:
+        description: Published GitHub Release tag (blank = latest release; ignored if release_run_id is set)
+        type: string
+        default: ""
+      release_run_id:
+        description: Optional release.yml workflow run ID to test unreleased branch artifacts
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  visual-linux:
+    if: inputs.target_os == 'linux' || inputs.target_os == 'both'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install X11 desktop and capture tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            dbus-x11 \
+            imagemagick \
+            scrot \
+            thunar \
+            x11-xserver-utils \
+            xclip \
+            xdotool \
+            xfce4-panel \
+            xfwm4 \
+            xvfb
+
+      - name: Resolve Linux .deb artifact
+        id: artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p tmp/downloaded-artifact
+          if [[ -n "${RELEASE_RUN_ID}" ]]; then
+            gh run download "${RELEASE_RUN_ID}" -n release-linux -D tmp/downloaded-artifact
+          elif [[ -n "${RELEASE_TAG}" ]]; then
+            gh release download "${RELEASE_TAG}" -p 'Tote_*_amd64.deb' -D tmp/downloaded-artifact
+          else
+            gh release download -p 'Tote_*_amd64.deb' -D tmp/downloaded-artifact
+          fi
+          FOUND="$(find tmp/downloaded-artifact -maxdepth 2 -type f -name 'Tote_*_amd64.deb' | head -n 1)"
+          if [[ -z "${FOUND}" ]]; then
+            echo "Could not find Tote_*_amd64.deb in tmp/downloaded-artifact" >&2
+            ls -la tmp/downloaded-artifact >&2
+            exit 1
+          fi
+          echo "path=${FOUND}" >> "${GITHUB_OUTPUT}"
+
+      - name: Run Linux visual verification
+        run: bash scripts/visual-verify-linux.sh --artifact "${{ steps.artifact.outputs.path }}" --output tmp/visual-verify/linux
+
+      - name: Upload Linux screenshots and summary
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: visual-screenshots-linux
+          path: tmp/visual-verify/linux/**
+          retention-days: 7
+
+  visual-windows:
+    if: inputs.target_os == 'windows' || inputs.target_os == 'both'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Resolve Windows installer artifact
+        id: artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          WINDOWS_FORMAT: ${{ inputs.windows_format }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path tmp/downloaded-artifact | Out-Null
+          $pattern = if ($env:WINDOWS_FORMAT -eq "zip") { "tote-*-windows-x86_64.zip" } else { "Tote_*_x64.msi" }
+          if ($env:RELEASE_RUN_ID) {
+            gh run download $env:RELEASE_RUN_ID -n release-windows -D tmp/downloaded-artifact
+          } elseif ($env:RELEASE_TAG) {
+            gh release download $env:RELEASE_TAG -p $pattern -D tmp/downloaded-artifact
+          } else {
+            gh release download -p $pattern -D tmp/downloaded-artifact
+          }
+          $found = Get-ChildItem -Path tmp/downloaded-artifact -Recurse -File -Filter $pattern | Select-Object -First 1
+          if (-not $found) {
+            Get-ChildItem -Path tmp/downloaded-artifact -Recurse | Out-Host
+            throw "Could not find $pattern in tmp/downloaded-artifact"
+          }
+          "path=$($found.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Run Windows visual verification
+        shell: pwsh
+        run: pwsh -NoProfile -STA -File scripts/visual-verify-windows.ps1 -Artifact "${{ steps.artifact.outputs.path }}" -OutputDir tmp/visual-verify/windows
+
+      - name: Upload Windows screenshots and summary
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: visual-screenshots-windows
+          path: tmp/visual-verify/windows/**
+          retention-days: 7
