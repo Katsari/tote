@@ -198,13 +198,29 @@ $trayH = [Math]::Min(220, $screen.Height)
 $trayRect = New-Object System.Drawing.Rectangle(($screen.Width - $trayW), ($screen.Height - $trayH), $trayW, $trayH)
 
 function Set-ClipboardTextRetry([string]$Text) {
-  [System.Windows.Forms.Clipboard]::SetDataObject($Text, $true, 15, 100)
+  for ($i = 1; $i -le 10; $i++) {
+    try {
+      Set-Clipboard -Value $Text
+      return
+    } catch {
+      if ($i -eq 10) { throw }
+      Start-Sleep -Milliseconds 250
+    }
+  }
 }
 
 function Set-ClipboardImageRetry([string]$PngPath) {
   $img = [System.Drawing.Image]::FromFile($PngPath)
   try {
-    [System.Windows.Forms.Clipboard]::SetDataObject($img, $true, 15, 100)
+    for ($i = 1; $i -le 10; $i++) {
+      try {
+        [System.Windows.Forms.Clipboard]::SetDataObject($img, $true, 5, 100)
+        return
+      } catch {
+        if ($i -eq 10) { throw }
+        Start-Sleep -Milliseconds 250
+      }
+    }
   } finally {
     $img.Dispose()
   }
