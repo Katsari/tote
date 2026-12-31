@@ -25,7 +25,7 @@ const HELP_TEXT = `Usage: node scripts/daytona-verify.mjs [options]
 
 Options:
   --os <windows|linux>       Target OS sandbox (default: windows)
-  --platform <auto|v0|v2>    Daytona platform version (default: auto -> v0 for windows, v2 for linux)
+  --platform <auto|v0|v2>    Daytona platform version (default: auto -> v0 for Linux and Windows)
   --artifact <path|url>      Path or HTTPS URL to Tote installer (.msi, .zip, or .deb)
   --snapshot <name>          Optional Daytona snapshot/image override (default: windows-small on v0 windows)
   --output <dir>             Output directory for screenshots & summary (default: tmp/daytona-verify/<os>-<ts>)
@@ -72,7 +72,7 @@ function resolveTarget(opts) {
   if (!['auto', 'v0', 'v2'].includes(opts.platform)) {
     throw new Error(`Unsupported --platform: ${opts.platform} (expected auto, v0, or v2)`)
   }
-  const platform = opts.platform === 'auto' ? (opts.os === 'windows' ? 'v0' : 'v2') : opts.platform
+  const platform = opts.platform === 'auto' ? 'v0' : opts.platform
   if (opts.os === 'windows' && platform === 'v2') {
     throw new Error('Daytona v2 Windows sandboxes are not generally available yet; use --platform v0 for Windows.')
   }
@@ -138,7 +138,9 @@ async function createSession(daytona, { platform, os, snapshot }) {
       displaySize: async () => {
         const info = await sandbox.computerUse.display.getInfo()
         const d = info?.primary_display ?? info?.displays?.[0]
-        return { width: d?.width ?? 1280, height: d?.height ?? 720 }
+        const width = Number(d?.width) > 0 ? Number(d.width) : 1280
+        const height = Number(d?.height) > 0 ? Number(d.height) : 720
+        return { width, height }
       },
       screenshot: async (outDir, name, region) => {
         const res = region
@@ -156,7 +158,7 @@ async function createSession(daytona, { platform, os, snapshot }) {
 
   // Daytona v2 (Linux Firecracker VM with XFCE desktop)
   const createOpts = {
-    resources: { cpu: 1, memory: 4, disk: 20 },
+    resources: { cpu: 1, memoryMib: 4096, diskMib: 20480 },
     desktop: { environment: 'xfce', resolution: { width: 1280, height: 720 } },
     lifecyclePolicy: { timeoutSeconds: 900, onTimeout: 'delete' },
     ...(target ? { region: target } : {}),
@@ -190,7 +192,9 @@ async function createSession(daytona, { platform, os, snapshot }) {
     displaySize: async () => {
       const info = await sandbox.computerUse.display.info()
       const d = info?.displays?.[0]
-      return { width: d?.width ?? 1280, height: d?.height ?? 720 }
+      const width = Number(d?.width) > 0 ? Number(d.width) : 1280
+      const height = Number(d?.height) > 0 ? Number(d.height) : 720
+      return { width, height }
     },
     screenshot: async (outDir, name, region) => {
       const res = await sandbox.computerUse.screen.screenshot(region ? { region } : undefined)
