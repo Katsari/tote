@@ -384,7 +384,7 @@ jobs:
           name: release-macos
           path: dist-release/macos/*
 
-  smoke-linux-packages:
+  test-linux-packages:
     needs: [build-linux]
     runs-on: ubuntu-latest
     strategy:
@@ -413,7 +413,7 @@ jobs:
           name: release-linux
           path: dist-linux
 
-      - name: Install and smoke-test package in ${{ matrix.distro.name }}
+      - name: Install and test package in ${{ matrix.distro.name }}
         shell: bash
         run: |
           set -euo pipefail
@@ -455,14 +455,14 @@ jobs:
               find /usr/share/icons -iname "tote.*" | grep -q .
 
               MCP_OUT="$(printf "%s\n%s\n" \
-                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"smoke\",\"version\":\"1.0\"}}}" \
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"package-test\",\"version\":\"1.0\"}}}" \
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}" \
                 | /usr/bin/tote-mcp)"
               grep -E -q "\"id\":2.*\"tools\":\[.*\"tote_read_latest\"" <<< "${MCP_OUT}"
-              echo "Smoke check passed on ${PKG_KIND}."
+              echo "Package test passed on ${PKG_KIND}."
             '
 
-  smoke-windows-packages:
+  test-windows-packages:
     needs: [build-windows]
     runs-on: windows-latest
     steps:
@@ -472,7 +472,7 @@ jobs:
           name: release-windows
           path: dist-windows
 
-      - name: Smoke-test Windows portable ZIP and MSI install/uninstall
+      - name: Test Windows portable ZIP and MSI install/uninstall
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -505,7 +505,7 @@ jobs:
           # 1. Portable ZIP
           $zip = Get-ChildItem -Path dist-windows -Filter "tote-*-windows-x86_64.zip" | Select-Object -First 1
           if (-not $zip) { throw "No Windows portable zip found in dist-windows" }
-          $portableDir = Join-Path $env:RUNNER_TEMP "tote-portable-smoke"
+          $portableDir = Join-Path $env:RUNNER_TEMP "tote-portable-test"
           if (Test-Path $portableDir) { Remove-Item -Recurse -Force $portableDir }
           Expand-Archive -Path $zip.FullName -DestinationPath $portableDir -Force
           foreach ($req in @("tote.exe", "tote-mcp.exe", "LICENSE")) {
@@ -513,8 +513,8 @@ jobs:
               throw "Missing expected file in portable zip: $req"
             }
           }
-          Test-ToteMcp (Join-Path $portableDir "tote-mcp.exe") "smoke-zip"
-          Write-Host "Windows portable ZIP smoke check passed."
+          Test-ToteMcp (Join-Path $portableDir "tote-mcp.exe") "test-zip"
+          Write-Host "Windows portable ZIP test passed."
 
           # 2. MSI install, verify, uninstall
           $msi = Get-ChildItem -Path dist-windows -Filter "Tote_*_x64.msi" | Select-Object -First 1
@@ -526,17 +526,17 @@ jobs:
           if (-not $installDir) { throw "Installed tote.exe not found in: $($candidates -join ', ')" }
           $mcpExe = Join-Path $installDir "tote-mcp.exe"
           if (-not (Test-Path -LiteralPath $mcpExe)) { throw "Installed tote-mcp.exe not found in $installDir" }
-          Test-ToteMcp $mcpExe "smoke-msi"
+          Test-ToteMcp $mcpExe "test-msi"
 
           Invoke-Msi "/x" $msi.FullName (Join-Path $env:RUNNER_TEMP "tote-msi-uninstall.log")
           if (Test-Path -LiteralPath (Join-Path $installDir "tote.exe")) {
             throw "tote.exe still exists after MSI uninstall at $installDir"
           }
-          Write-Host "Windows MSI install/uninstall smoke check passed."
+          Write-Host "Windows MSI install/uninstall test passed."
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [verify, build-linux, build-windows, smoke-linux-packages, smoke-windows-packages]
+    needs: [verify, build-linux, build-windows, test-linux-packages, test-windows-packages]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
