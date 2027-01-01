@@ -54,11 +54,11 @@ impl ksni::Tray for ToteLinuxTray {
         self.icon.clone()
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         let _ = toggle_main_window(&self.app, &self.state);
     }
 
-    fn secondary_activate(&mut self, _x: i32, _y: i32) {
+    fn secondary_activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         let _ = toggle_main_window(&self.app, &self.state);
     }
 
@@ -66,7 +66,7 @@ impl ksni::Tray for ToteLinuxTray {
         vec![
             StandardItem {
                 label: "Show Tote".to_string(),
-                activate: Box::new(|this: &mut Self| {
+                activate: Box::new(|this: &mut Self, _xdg_token| {
                     let _ = show_main_window(&this.app, &this.state);
                 }),
                 ..Default::default()
@@ -75,7 +75,7 @@ impl ksni::Tray for ToteLinuxTray {
             CheckmarkItem {
                 label: "Keep Window Open".to_string(),
                 checked: self.state.is_docked(),
-                activate: Box::new(|this: &mut Self| {
+                activate: Box::new(|this: &mut Self, _xdg_token| {
                     let next = !this.state.is_docked();
                     // ksni refreshes menu properties after activate returns; skip re-entrant handle.update.
                     let _ = set_docked_with_tray_sync(&this.app, &this.state, next, false);
@@ -89,7 +89,7 @@ impl ksni::Tray for ToteLinuxTray {
             MenuItem::Separator,
             StandardItem {
                 label: "Quit".to_string(),
-                activate: Box::new(|this: &mut Self| {
+                activate: Box::new(|this: &mut Self, _xdg_token| {
                     this.app.exit(0);
                 }),
                 ..Default::default()
