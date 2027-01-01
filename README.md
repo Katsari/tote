@@ -18,7 +18,8 @@
   <a href="https://github.com/Katsari/tote/releases/latest">Releases</a> ·
   <a href="#install">Install</a> ·
   <a href="#connect-a-coding-agent-mcp">MCP</a> ·
-  <a href="#privacy-and-storage">Privacy</a>
+  <a href="#privacy-and-storage">Privacy</a> ·
+  <a href="#architecture">Architecture</a>
 </p>
 
 # Tote
@@ -183,6 +184,14 @@ To install locally without a `.deb` (add `--autostart` to launch hidden on login
 
 > [!TIP]
 > Questions, bug reports, and feature ideas are welcome in [GitHub Issues](https://github.com/Katsari/tote/issues).
+
+## Architecture
+
+Tote runs as two local Rust processes sharing one SQLite database in WAL mode: the Tauri v2 desktop app (`tote`) and a standalone MCP server (`tote-mcp`) with no desktop UI dependencies.
+
+![Tote system architecture](docs/assets/tote-system-architecture.png)
+
+Read [ARCHITECTURE.md](./ARCHITECTURE.md) for component boundaries, key design decisions, and the cross-platform CI/CD pipeline.
 
 ## Built with
 
