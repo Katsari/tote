@@ -51,7 +51,8 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          shared-key: ci-linux
+          # Keep Ubuntu 22.04 artifacts separate from ci.yml's ubuntu-latest (ci-linux) cache.
+          shared-key: release-verify-linux
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install JS dependencies

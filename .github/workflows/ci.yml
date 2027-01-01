@@ -108,6 +108,7 @@ jobs:
           pnpm lint
           sh -n packaging/install.sh
           bash -n scripts/visual-verify-linux.sh
+          node --check scripts/verify-local.mjs
           node scripts/daytona-verify.mjs --dry-run --os windows --artifact /tmp/fake.msi
           node scripts/daytona-verify.mjs --dry-run --os linux --artifact /tmp/fake.deb
 
