@@ -326,7 +326,7 @@ impl<W: Write> ChunkedAeadWriter<W> {
         let ciphertext = self
             .cipher
             .encrypt(
-                Nonce::from_slice(&nonce_bytes),
+                &Nonce::from(nonce_bytes),
                 Payload {
                     msg: &self.buf,
                     aad: &aad,
@@ -452,7 +452,7 @@ impl<R: Read> ChunkedAeadReader<R> {
         let plaintext = self
             .cipher
             .decrypt(
-                Nonce::from_slice(&nonce_bytes),
+                &Nonce::from(nonce_bytes),
                 Payload {
                     msg: &ciphertext,
                     aad: &aad,
