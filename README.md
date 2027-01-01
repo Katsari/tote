@@ -30,14 +30,15 @@ https://github.com/user-attachments/assets/0963d157-8c16-46ae-9fa4-b8d10d49cb60
 
 ## Features
 
-- 🔍 **Search and paste under your cursor:** Opens right at your cursor so you stay where you are working. Search text, code, files, links, and colors (`Enter` to paste, `Ctrl+Enter` to copy, `1` to `9` to quick paste, or drag and drop).
-- 🔤 **Offline OCR:** Reads text from screenshots on your device so you can search and copy text inside images.
-- ✏️ **Screenshot annotation:** Edit any screenshot in your history (`Ctrl+E`) with curved arrows, boxes, ellipses, freehand ink, step badges, multi-line labels, blur/pixelate/solid redactions, spotlight, magnifier, interactive crop, and gradient backdrops with adjustable frame width. Edits stay re-editable in Tote history until you flatten or revert, and every copy, paste, or PNG/WebP/JPEG export outputs flattened pixels.
-- 🛠️ **Transforms and editing:** Run 10 offline text and code transforms with Undo, and edit code in 12+ languages.
-- ✨ **Optional AI actions:** Run built-in or custom AI prompts on any clip without switching apps, using your own API key (OpenAI, Anthropic, Gemini, OpenRouter, or local Ollama). Tote removes secrets before sending.
-- 📁 **Collections and rules:** Group clips into nested collections (`Work/Notes`) and set rules to sort or expire new clips by app, domain, or regex.
-- 📝 **Scratchpad and Context Bundles:** Keep up to 5 scratchpad tabs to draft snippets before pasting, or mark clips with `Ctrl+B` to combine them into one Markdown bundle.
-- 🔌 **Local MCP server:** Connects coding agents (`tote-mcp`) to the clips, screenshots, and Context Bundles you explicitly share. Agents can also send text or images back to your shelf, and Tote removes secrets before anything is shared.
+- 🔍 **Search and paste at your cursor:** Open Tote right at your cursor without leaving your current window. Search text, code, files, links, and colors, then press `Enter` to paste, `Ctrl+Enter` to copy, `1` to `9` for quick paste, or drag and drop.
+- 📁 **Collections and auto-rules:** Organize clips into nested collections (like `Work/Notes`). Add rules to automatically sort or expire new clips by source app, domain, or regex.
+- 🔤 **Offline OCR:** Read text from screenshots on your device so you can search and copy text inside images.
+- ✏️ **Screenshot editor:** Annotate any screenshot in your history (`Ctrl+E`) with arrows, shapes, freehand ink, numbered steps, labels, blur or pixelate redactions, spotlight, magnifier, crop, and gradient backdrops. Edits stay re-editable until you flatten or revert, and you can copy, paste, or export as PNG, WebP, or JPEG.
+- 🛠️ **Offline transforms:** Run 10 built-in offline transforms on text and code, with full Undo.
+- 📝 **Scratchpad:** Keep up to 5 tabs to draft notes or edit code with syntax highlighting.
+- 📦 **Context Bundles:** Mark clips with `Ctrl+B` to combine them into one structured Markdown bundle ready to paste or share with a coding agent.
+- ✨ **Optional AI actions:** Run built-in or custom AI prompts on any clip using your own API key (OpenAI, Anthropic, Gemini, OpenRouter, or local Ollama). Tote removes secrets before sending text.
+- 🔌 **Local MCP server:** Connect coding agents to Tote through `tote-mcp`. Agents can read only the clips, screenshots, scratchpads, and Context Bundles you choose to share, and they can send text or images straight to your clipboard.
 
 ## Install
 
